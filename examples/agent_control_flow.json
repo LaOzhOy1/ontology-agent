@@ -1,0 +1,70 @@
+{
+  "id": "control-flow-demo",
+  "execution": { "failure_strategy": "fail_fast" },
+  "nodes": [
+    { "id": "trigger", "type": "trigger" },
+    {
+      "id": "score",
+      "type": "code",
+      "code_config": {
+        "language": "javascript",
+        "code": "function main(inputs) { return { score: Number(inputs.score), tags: inputs.tags || [] }; }",
+        "inputs": [
+          { "name": "score", "selector": ["sys", "input", "score"] },
+          { "name": "tags", "selector": ["sys", "input", "tags"] }
+        ],
+        "outputs": {
+          "score": { "type": "number" },
+          "tags": { "type": "list", "items": { "type": "string" } }
+        },
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "id": "route",
+      "type": "if_else",
+      "if_else_config": {
+        "cases": [
+          {
+            "id": "qualified",
+            "logical_operator": "and",
+            "conditions": [
+              { "selector": ["score", "score"], "operator": ">=", "value": 80 },
+              { "selector": ["score", "tags"], "operator": "contains", "value": "vip" }
+            ]
+          }
+        ],
+        "else_case_id": "else"
+      }
+    },
+    {
+      "id": "qualified",
+      "type": "code",
+      "code_config": {
+        "language": "javascript",
+        "code": "function main() { return { decision: 'qualified' }; }",
+        "outputs": { "decision": { "type": "string" } },
+        "timeout_ms": 5000
+      }
+    },
+    {
+      "id": "fallback",
+      "type": "code",
+      "code_config": {
+        "language": "javascript",
+        "code": "function main() { return { decision: 'manual_review' }; }",
+        "outputs": { "decision": { "type": "string" } },
+        "timeout_ms": 5000
+      }
+    },
+    { "id": "end", "type": "end" }
+  ],
+  "edges": [
+    { "from": "trigger", "to": "score" },
+    { "from": "score", "to": "route" },
+    { "from": "route", "to": "qualified", "source_handle": "qualified" },
+    { "from": "route", "to": "fallback", "source_handle": "else" },
+    { "from": "qualified", "to": "end" },
+    { "from": "fallback", "to": "end" }
+  ]
+}

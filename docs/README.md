@@ -11,6 +11,7 @@
 ## 架构
 
 - [Agent 节点与 DSL](architecture/agent-node-dsl.html)
+- [工作流变量与 Code / If-Else / For 节点规范](architecture/workflow-variables-and-control-nodes.md)
 - [基础设施](architecture/infrastructure.html)
 - [编排引擎](architecture/orchestration-engine.html)
 - [早期架构草图（已废弃）](architecture/legacy-overview.html)
