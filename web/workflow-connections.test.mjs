@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { bezierPath, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
@@ -60,4 +61,11 @@ test("connection validation detects a graph cycle", () => {
 
 test("bezierPath bends correctly even when the target is behind the source", () => {
   assert.equal(bezierPath({ x: 300, y: 20 }, { x: 100, y: 80 }), "M 300 20 C 400 20, 0 80, 100 80");
+});
+
+test("the transparent node layer does not block edge hit targets", () => {
+  const styles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+  assert.match(styles, /\.node-layer\s*\{[^}]*pointer-events:\s*none/s);
+  assert.match(styles, /\.workflow-node\s*\{[^}]*pointer-events:\s*auto/s);
+  assert.match(styles, /\.edge-hit-area\s*\{[^}]*pointer-events:\s*stroke/s);
 });

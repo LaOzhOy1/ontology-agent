@@ -1207,6 +1207,10 @@ select {
   pointer-events: none;
 }
 
+.node-layer {
+  pointer-events: none;
+}
+
 .workflow-node {
   position: absolute;
   top: 0;
@@ -1222,6 +1226,7 @@ select {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   transition: border-color 130ms ease, background 130ms ease, box-shadow 130ms ease;
   cursor: grab;
+  pointer-events: auto;
   user-select: none;
 }
 
