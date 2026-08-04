@@ -19,10 +19,18 @@ import {
   nodeDefinition,
   setUICatalog,
 } from "./ui-catalog.js";
-import { contentHash, draftPayload, layeredLayout, normalizeAgentConfig, normalizeState, toDslNode } from "./workflow-state.js";
+import {
+  contentHash,
+  draftPayload,
+  layeredLayout,
+  normalizeNodeConfig,
+  normalizeState,
+  toDslNode,
+} from "./workflow-state.js";
+import { formatSelector, parseSelector, variableSuggestions } from "./variable-selectors.js";
 
 const NODE_DEFS = Object.fromEntries(
-  ["trigger", "agent", "end"].map((type) => [
+  ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
     type,
     {
       type,
@@ -730,24 +738,80 @@ function addNode(type, x, y) {
     x: Number.isFinite(x) ? clamp(x, 20, 900) : fallbackX,
     y: Number.isFinite(y) ? clamp(y, 20, 520) : fallbackY,
     status: "idle",
-    config:
-      type === "agent"
-        ? {
-            provider: defaultProviderID(),
-            model_id: defaultModelID(defaultProviderID()),
-            system_prompt: "",
-            temperature: 0.3,
-            skill_ids: [],
-            mcp_server_ids: [],
-            hitl: false,
-          }
-        : {},
+    config: defaultNodeConfig(type, id),
   };
   state.nodes.push(node);
   selectedNodeId = id;
   nodePanelMode = "settings";
   markDirty();
   render();
+}
+
+function defaultNodeConfig(type, nodeId) {
+  if (type === "agent") {
+    return {
+      provider: defaultProviderID(),
+      model_id: defaultModelID(defaultProviderID()),
+      system_prompt: "",
+      temperature: 0.3,
+      skill_ids: [],
+      mcp_server_ids: [],
+      hitl: false,
+    };
+  }
+  if (type === "code") {
+    return {
+      language: "javascript",
+      code: "function main(inputs) {\n  return { result: inputs.input };\n}",
+      inputs: [],
+      outputs: { result: { type: "any" } },
+      result_variable: "result",
+      timeout_ms: 5000,
+    };
+  }
+  if (type === "if_else") {
+    return {
+      cases: [{
+        id: "case_1",
+        logical_operator: "and",
+        conditions: [{ selector: ["sys", "input"], operator: "not empty" }],
+      }],
+      else_case_id: "else",
+    };
+  }
+  if (type === "for") {
+    return {
+      iterator_selector: ["sys", "input", "items"],
+      output_selector: ["transform", "result"],
+      item_variable: "item",
+      index_variable: "index",
+      parallelism: 1,
+      error_mode: "terminated",
+      max_iterations: 1000,
+      body: {
+        nodes: [
+          { id: "body_start", type: "trigger" },
+          {
+            id: "transform",
+            type: "code",
+            code_config: {
+              language: "javascript",
+              code: "function main(inputs) {\n  return { result: inputs.item };\n}",
+              inputs: [{ name: "item", selector: [nodeId, "item"] }],
+              outputs: { result: { type: "any" } },
+              timeout_ms: 5000,
+            },
+          },
+          { id: "body_end", type: "end" },
+        ],
+        edges: [
+          { from: "body_start", to: "transform" },
+          { from: "transform", to: "body_end" },
+        ],
+      },
+    };
+  }
+  return {};
 }
 
 function render() {
@@ -844,6 +908,15 @@ function renderEdges() {
     path.setAttribute("marker-end", "url(#arrow)");
     els.edgeLayer.appendChild(path);
 
+    if (edge.sourceHandle) {
+      const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      label.setAttribute("class", "edge-label");
+      label.setAttribute("x", String((sourcePoint.x + targetPoint.x) / 2));
+      label.setAttribute("y", String((sourcePoint.y + targetPoint.y) / 2 - 8));
+      label.textContent = edge.sourceHandle;
+      els.edgeLayer.appendChild(label);
+    }
+
     if (source.status === "running" || target.status === "running") {
       const activityPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
       activityPath.setAttribute("class", "edge edge-running");
@@ -901,7 +974,20 @@ function renderInspector() {
   els.configPanelTitle.textContent = t("inspector.config");
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
+  if (selected.type !== "end") els.configContent.append(renderEdgeEditor(selected));
 
+  if (selected.type === "code") {
+    els.configContent.append(renderCodeConfig(selected), renderReadOnlyJson(selected));
+    return;
+  }
+  if (selected.type === "if_else") {
+    els.configContent.append(renderIfElseConfig(selected), renderReadOnlyJson(selected));
+    return;
+  }
+  if (selected.type === "for") {
+    els.configContent.append(renderForConfig(selected), renderReadOnlyJson(selected));
+    return;
+  }
   if (selected.type !== "agent") {
     els.configContent.append(renderReadOnlyJson(selected));
     return;
@@ -964,16 +1050,25 @@ function renderNodeLastRun(node, record) {
     <div class="invocation-list"></div>
   `;
   const invocations = Array.isArray(record.process) ? record.process : [];
-  const processItems = invocations.length ? invocations : record.events;
+  const structuredProcess = record.process && typeof record.process === "object" && !Array.isArray(record.process)
+    ? record.process
+    : null;
+  const processItems = invocations.length ? invocations : structuredProcess ? [] : record.events;
   processSection.querySelector("small").textContent = invocations.length
     ? t("run.invocations", { count: invocations.length })
-    : t("run.nodeEvents", { count: processItems.length });
+    : structuredProcess
+      ? t("run.processData")
+      : t("run.nodeEvents", { count: processItems.length });
   const invocationList = processSection.querySelector(".invocation-list");
-  processItems.forEach((item, index) => {
-    invocationList.append(
-      invocations.length ? renderInvocationItem(item, index) : renderNodeEventStep(item, index, processItems.length),
-    );
-  });
+  if (structuredProcess) {
+    invocationList.append(renderRunDataBlock(t("run.processData"), structuredProcess));
+  } else {
+    processItems.forEach((item, index) => {
+      invocationList.append(
+        invocations.length ? renderInvocationItem(item, index) : renderNodeEventStep(item, index, processItems.length),
+      );
+    });
+  }
   fragment.append(processSection);
 
   const ioSection = document.createElement("section");
@@ -1114,6 +1209,328 @@ function renderNameField(node) {
   });
   wrapper.append(input);
   return wrapper;
+}
+
+function renderEdgeEditor(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field edge-editor";
+  wrapper.innerHTML = `<label>${t("edges.outgoing")}</label>`;
+  const outgoing = state.edges.filter((edge) => edge.source === node.id);
+  const list = document.createElement("div");
+  list.className = "edge-editor-list";
+  for (const edge of outgoing) {
+    const target = state.nodes.find((candidate) => candidate.id === edge.target);
+    const row = document.createElement("div");
+    row.className = "edge-editor-row";
+    const text = document.createElement("span");
+    text.textContent = `${edge.sourceHandle ? `[${edge.sourceHandle}] ` : ""}→ ${target?.name ?? edge.target}`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.title = t("edges.remove");
+    remove.addEventListener("click", () => {
+      state.edges = state.edges.filter((candidate) => candidate !== edge);
+      markDirty();
+      render();
+    });
+    row.append(text, remove);
+    list.append(row);
+  }
+  wrapper.append(list);
+
+  const candidates = state.nodes.filter((candidate) => candidate.id !== node.id && candidate.type !== "trigger" && !outgoing.some((edge) => edge.target === candidate.id));
+  if (candidates.length) {
+    const addRow = document.createElement("div");
+    addRow.className = "edge-add-row";
+    const select = document.createElement("select");
+    for (const candidate of candidates) {
+      const option = document.createElement("option");
+      option.value = candidate.id;
+      option.textContent = candidate.name;
+      select.append(option);
+    }
+    const add = document.createElement("button");
+    add.className = "button ghost compact-button";
+    add.type = "button";
+    add.textContent = t("edges.connect");
+    add.addEventListener("click", () => {
+      const defaultHandle = node.type === "if_else" ? node.config.cases?.[0]?.id ?? node.config.else_case_id : "";
+      state.edges.push({
+        id: `edge-${Date.now().toString(36)}`,
+        source: node.id,
+        target: select.value,
+        sourceHandle: defaultHandle,
+      });
+      markDirty();
+      render();
+    });
+    addRow.append(select, add);
+    wrapper.append(addRow);
+  }
+  if (!outgoing.length) wrapper.append(hint(t("edges.empty")));
+  return wrapper;
+}
+
+function renderCodeConfig(node) {
+  const fragment = document.createDocumentFragment();
+
+  const language = document.createElement("div");
+  language.className = "field";
+  language.innerHTML = `<label>${t("code.language")}</label>`;
+  const languageSelect = document.createElement("select");
+  for (const value of ["javascript", "nodejs"]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value === "javascript" ? "JavaScript (Goja)" : "Node.js compatible";
+    languageSelect.append(option);
+  }
+  languageSelect.value = node.config.language;
+  languageSelect.addEventListener("change", () => updateNodeConfig(node, "language", languageSelect.value));
+  language.append(languageSelect, hint(t("code.sandboxHint"), "warning"));
+  fragment.append(language);
+
+  const source = document.createElement("div");
+  source.className = "field";
+  source.innerHTML = `<label>${t("code.source")}</label>`;
+  const editor = document.createElement("textarea");
+  editor.className = "code-editor";
+  editor.spellcheck = false;
+  editor.value = node.config.code;
+  editor.addEventListener("input", () => updateNodeConfig(node, "code", editor.value, false));
+  source.append(editor, hint(t("code.contract")));
+  fragment.append(source);
+
+  const bindings = document.createElement("div");
+  bindings.className = "field";
+  bindings.innerHTML = `<div class="field-label-row"><label>${t("variables.inputBindings")}</label></div>`;
+  const bindingList = document.createElement("div");
+  bindingList.className = "binding-list";
+  const renderBindings = () => {
+    bindingList.innerHTML = "";
+    for (const [index, binding] of (node.config.inputs ?? []).entries()) {
+      const row = document.createElement("div");
+      row.className = "binding-row";
+      const name = document.createElement("input");
+      name.placeholder = t("variables.namePlaceholder");
+      name.value = binding.name;
+      name.addEventListener("input", () => {
+        binding.name = name.value.trim();
+        markDirty();
+      });
+      const selector = createSelectorInput(node, binding.selector, (value) => {
+        binding.selector = value;
+        markDirty();
+      });
+      const remove = document.createElement("button");
+      remove.className = "icon-button compact";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = t("variables.removeBinding");
+      remove.addEventListener("click", () => {
+        node.config.inputs.splice(index, 1);
+        markDirty();
+        renderInspector();
+      });
+      row.append(name, selector, remove);
+      bindingList.append(row);
+    }
+  };
+  renderBindings();
+  const addBinding = document.createElement("button");
+  addBinding.className = "button ghost compact-button";
+  addBinding.type = "button";
+  addBinding.textContent = t("variables.addBinding");
+  addBinding.addEventListener("click", () => {
+    node.config.inputs.push({ name: `input_${node.config.inputs.length + 1}`, selector: ["sys", "input"] });
+    markDirty();
+    renderInspector();
+  });
+  bindings.append(bindingList, addBinding, hint(t("variables.bindingHint")));
+  fragment.append(bindings);
+
+  fragment.append(
+    renderJSONConfigField(node, "outputs", t("code.outputs"), t("code.outputsHint")),
+    renderNumberConfigField(node, "timeout_ms", t("code.timeout"), 1, 30000),
+  );
+  return fragment;
+}
+
+function renderIfElseConfig(node) {
+  const fragment = document.createDocumentFragment();
+  fragment.append(renderJSONConfigField(node, "cases", t("ifElse.cases"), t("ifElse.casesHint")));
+
+  const elseField = document.createElement("div");
+  elseField.className = "field";
+  elseField.innerHTML = `<label>${t("ifElse.elseHandle")}</label>`;
+  const input = document.createElement("input");
+  input.value = node.config.else_case_id;
+  input.addEventListener("input", () => updateNodeConfig(node, "else_case_id", input.value.trim(), false));
+  elseField.append(input, hint(t("ifElse.routeHint"), "warning"));
+  fragment.append(elseField);
+
+  const routes = document.createElement("div");
+  routes.className = "field";
+  routes.innerHTML = `<label>${t("ifElse.outgoingRoutes")}</label>`;
+  const outgoing = state.edges.filter((edge) => edge.source === node.id);
+  if (outgoing.length === 0) {
+    routes.append(hint(t("ifElse.noOutgoingRoutes"), "warning"));
+  }
+  const handles = [...(node.config.cases ?? []).map((item) => item.id), node.config.else_case_id].filter(Boolean);
+  for (const edge of outgoing) {
+    const row = document.createElement("div");
+    row.className = "route-row";
+    const target = state.nodes.find((candidate) => candidate.id === edge.target);
+    const targetLabel = document.createElement("span");
+    targetLabel.textContent = `→ ${target?.name ?? edge.target}`;
+    const select = document.createElement("select");
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = t("ifElse.selectHandle");
+    select.append(empty);
+    for (const handle of handles) {
+      const option = document.createElement("option");
+      option.value = handle;
+      option.textContent = handle;
+      select.append(option);
+    }
+    select.value = edge.sourceHandle ?? "";
+    select.addEventListener("change", () => {
+      edge.sourceHandle = select.value;
+      markDirty();
+      renderEdges();
+    });
+    row.append(targetLabel, select);
+    routes.append(row);
+  }
+  fragment.append(routes);
+  return fragment;
+}
+
+function renderForConfig(node) {
+  const fragment = document.createDocumentFragment();
+  fragment.append(
+    renderSelectorConfigField(node, "iterator_selector", t("for.iterator"), t("for.iteratorHint")),
+    renderSelectorConfigField(node, "output_selector", t("for.outputSelector"), t("for.outputHint")),
+  );
+
+  const variableRow = document.createElement("div");
+  variableRow.className = "field split-fields";
+  for (const [key, label] of [["item_variable", t("for.itemVariable")], ["index_variable", t("for.indexVariable")]]) {
+    const part = document.createElement("div");
+    part.innerHTML = `<label>${label}</label>`;
+    const input = document.createElement("input");
+    input.value = node.config[key];
+    input.addEventListener("input", () => updateNodeConfig(node, key, input.value.trim(), false));
+    part.append(input);
+    variableRow.append(part);
+  }
+  fragment.append(variableRow);
+
+  const mode = document.createElement("div");
+  mode.className = "field";
+  mode.innerHTML = `<label>${t("for.errorMode")}</label>`;
+  const select = document.createElement("select");
+  for (const value of ["terminated", "continue-on-error", "remove-abnormal-output"]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = t(`for.errorMode.${value}`);
+    select.append(option);
+  }
+  select.value = node.config.error_mode;
+  select.addEventListener("change", () => updateNodeConfig(node, "error_mode", select.value));
+  mode.append(select);
+  fragment.append(
+    mode,
+    renderNumberConfigField(node, "parallelism", t("for.parallelism"), 1, 32),
+    renderNumberConfigField(node, "max_iterations", t("for.maxIterations"), 1, 10000),
+    renderJSONConfigField(node, "body", t("for.body"), t("for.bodyHint"), "body-json-editor"),
+  );
+  return fragment;
+}
+
+function renderSelectorConfigField(node, key, label, helpText) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label>${label}</label>`;
+  wrapper.append(createSelectorInput(node, node.config[key], (value) => updateNodeConfig(node, key, value, false)));
+  if (helpText) wrapper.append(hint(helpText));
+  return wrapper;
+}
+
+function createSelectorInput(node, selector, onChange) {
+  const input = document.createElement("input");
+  const listID = `selector-${node.id}-${Math.random().toString(36).slice(2)}`;
+  input.className = "selector-input";
+  input.setAttribute("list", listID);
+  input.placeholder = "sys.input.field";
+  input.value = formatSelector(selector);
+  const list = document.createElement("datalist");
+  list.id = listID;
+  for (const suggestion of variableSuggestions(state.nodes, node.id)) {
+    const option = document.createElement("option");
+    option.value = formatSelector(suggestion.selector);
+    option.label = suggestion.type;
+    list.append(option);
+  }
+  const commit = () => {
+    const parsed = parseSelector(input.value);
+    input.setCustomValidity(parsed.length ? "" : t("variables.invalidSelector"));
+    if (parsed.length) onChange(parsed);
+  };
+  input.addEventListener("change", commit);
+  input.addEventListener("blur", commit);
+  const container = document.createElement("div");
+  container.className = "selector-control";
+  container.append(input, list);
+  return container;
+}
+
+function renderJSONConfigField(node, key, label, helpText, className = "") {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label>${label}</label>`;
+  const textarea = document.createElement("textarea");
+  textarea.className = `json-config-editor ${className}`.trim();
+  textarea.spellcheck = false;
+  textarea.value = JSON.stringify(node.config[key], null, 2);
+  const commit = () => {
+    try {
+      const value = JSON.parse(textarea.value);
+      textarea.setCustomValidity("");
+      updateNodeConfig(node, key, value, false);
+    } catch {
+      textarea.setCustomValidity(t("validation.invalidJSON"));
+    }
+  };
+  textarea.addEventListener("change", commit);
+  textarea.addEventListener("blur", commit);
+  wrapper.append(textarea);
+  if (helpText) wrapper.append(hint(helpText));
+  return wrapper;
+}
+
+function renderNumberConfigField(node, key, label, minimum, maximum) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label>${label}</label>`;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = String(minimum);
+  input.max = String(maximum);
+  input.value = node.config[key];
+  input.addEventListener("change", () => {
+    const value = clamp(Number(input.value), minimum, maximum);
+    input.value = String(value);
+    updateNodeConfig(node, key, value, false);
+  });
+  wrapper.append(input);
+  return wrapper;
+}
+
+function updateNodeConfig(node, key, value, rerenderNodes = true) {
+  node.config[key] = value;
+  markDirty();
+  if (rerenderNodes) renderNodes();
 }
 
 function renderProviderField(node) {
@@ -1392,6 +1809,7 @@ function applyDSLToEditor(dsl) {
     id: `edge-${index}`,
     source: edge.from,
     target: edge.to,
+    sourceHandle: edge.source_handle ?? "",
   }));
   const positions = layeredLayout(dsl.nodes, edges);
   state.nodes = dsl.nodes.map((node) => ({
@@ -1401,7 +1819,7 @@ function applyDSLToEditor(dsl) {
     x: positions[node.id]?.x ?? 100,
     y: positions[node.id]?.y ?? 120,
     status: "idle",
-    config: node.type === "agent" ? normalizeAgentConfig(node.config ?? {}) : {},
+    config: normalizeNodeConfig(node),
   }));
   state.edges = edges;
   state.failureStrategy = dsl.execution?.failure_strategy ?? "fail_fast";
@@ -1719,6 +2137,7 @@ function loadStoredDraft() {
           id: `edge-${index}`,
           source: edge.from,
           target: edge.to,
+          sourceHandle: edge.source_handle ?? "",
         }));
         const positions = layeredLayout(dsl.nodes ?? [], edges);
         stored.payload = {
@@ -1734,7 +2153,7 @@ function loadStoredDraft() {
             x: node.position?.x ?? positions[node.id]?.x ?? 100,
             y: node.position?.y ?? positions[node.id]?.y ?? 120,
             status: "idle",
-            config: node.type === "agent" ? normalizeAgentConfig(node.config ?? {}) : {},
+            config: normalizeNodeConfig(node),
           })),
           edges,
           saveHistory: stored.saveHistory ?? [],
@@ -1821,6 +2240,9 @@ function orderedRunnableNodes() {
 function sampleInput(node) {
   if (node.type === "trigger") return { input: state.debugInput || "debug" };
   if (node.type === "agent") return { provider: node.config.provider, model_id: node.config.model_id };
+  if (node.type === "code") return { input: parseRunInput(state.debugInput) };
+  if (node.type === "if_else") return { cases: node.config.cases.length };
+  if (node.type === "for") return { iterator_selector: node.config.iterator_selector };
   return { previous_status: "success" };
 }
 
@@ -1852,6 +2274,9 @@ function parseRunInput(value) {
 function sampleOutput(node) {
   if (node.type === "trigger") return { accepted: true };
   if (node.type === "agent") return { message: "Simulated model response", temperature: node.config.temperature };
+  if (node.type === "code") return Object.fromEntries(Object.keys(node.config.outputs ?? { result: {} }).map((key) => [key, "simulated"]));
+  if (node.type === "if_else") return { result: true, selected_case_id: node.config.cases[0]?.id ?? node.config.else_case_id };
+  if (node.type === "for") return { items: [], count: 0, successful_count: 0, errors: {} };
   return { completed: true };
 }
 
@@ -1867,6 +2292,9 @@ function nodeDetail(node) {
   if (node.type === "agent") {
     return `${node.config.provider ?? "anthropic"} · ${node.config.model_id || t("model.unconfigured")}`;
   }
+  if (node.type === "code") return `${node.config.language} · ${Object.keys(node.config.outputs ?? {}).length} ${t("code.outputCount")}`;
+  if (node.type === "if_else") return t("ifElse.caseCount", { count: node.config.cases?.length ?? 0 });
+  if (node.type === "for") return `${formatSelector(node.config.iterator_selector)} · ×${node.config.parallelism}`;
   return NODE_DEFS[node.type].detail;
 }
 
