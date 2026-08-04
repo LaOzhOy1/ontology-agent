@@ -25,8 +25,20 @@ const (
 type AgentDefinition struct {
 	ID        string          `json:"id"`
 	Execution ExecutionConfig `json:"execution,omitempty"`
+	Viewport  *Viewport       `json:"viewport,omitempty"`
 	Nodes     []Node          `json:"nodes"`
 	Edges     []Edge          `json:"edges"`
+}
+
+type Viewport struct {
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+	Zoom float64 `json:"zoom"`
+}
+
+type Position struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
 }
 
 type ExecutionConfig struct {
@@ -38,6 +50,7 @@ type ExecutionConfig struct {
 type Node struct {
 	ID           string        `json:"id"`
 	Type         NodeType      `json:"type"`
+	Position     *Position     `json:"position,omitempty"`
 	AgentConfig  *AgentConfig  `json:"agent_config,omitempty"`
 	CodeConfig   *CodeConfig   `json:"code_config,omitempty"`
 	IfElseConfig *IfElseConfig `json:"if_else_config,omitempty"`
