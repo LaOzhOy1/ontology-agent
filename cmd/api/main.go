@@ -1,0 +1,354 @@
+// Package main starts the M1 HTTP API server.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	agentdslhandler "ontofly/internal/agentdsl/handler"
+	agentdslrepo "ontofly/internal/agentdsl/repo"
+	agentdslservice "ontofly/internal/agentdsl/service"
+	agentrunrepo "ontofly/internal/agentrun/repo"
+	agentrunservice "ontofly/internal/agentrun/service"
+	"ontofly/internal/modelprovider"
+	anthropicprovider "ontofly/internal/modelprovider/anthropic"
+	deepseekprovider "ontofly/internal/modelprovider/deepseek"
+	openaiprovider "ontofly/internal/modelprovider/openai"
+	observabilityhandler "ontofly/internal/observability/handler"
+	observabilityrepo "ontofly/internal/observability/repo"
+	observabilityservice "ontofly/internal/observability/service"
+	sessionhandler "ontofly/internal/session/handler"
+	sessionrepo "ontofly/internal/session/repo"
+	sessionservice "ontofly/internal/session/service"
+	skillservice "ontofly/internal/skill/service"
+	"ontofly/internal/uicatalog"
+	workflowhandler "ontofly/internal/workflow/handler"
+	workflowservice "ontofly/internal/workflow/service"
+	"ontofly/pkg/logger"
+	"ontofly/pkg/postgres"
+)
+
+// Config contains process startup settings.
+type Config struct {
+	Addr                string                            `json:"addr"`
+	APIKey              string                            `json:"api_key"`
+	AgentDSLPath        string                            `json:"agent_dsl_path"`
+	DefinitionStorePath string                            `json:"definition_store_path"`
+	SessionStorePath    string                            `json:"session_store_path"`
+	TraceStorePath      string                            `json:"trace_store_path"`
+	SnapshotStorePath   string                            `json:"snapshot_store_path"`
+	PostgresDSN         string                            `json:"postgres_dsn"`
+	MaxParallelNodes    int                               `json:"max_parallel_nodes"`
+	MCPServers          []agentrunservice.MCPServerConfig `json:"mcp_servers"`
+	SeedDSLExtraPaths   []string                          `json:"seed_dsl_paths"`
+	ModelProviderPath   string                            `json:"model_provider_path"`
+	UICatalogPath       string                            `json:"ui_catalog_path"`
+}
+
+// SeedDSLPaths returns the DSL files used to seed the store on first run. The
+// primary AgentDSLPath comes first so it remains the runtime default, followed
+// by any extra demo agents so the space listing is non-empty.
+func (c Config) SeedDSLPaths() []string {
+	paths := []string{c.AgentDSLPath}
+	paths = append(paths, c.SeedDSLExtraPaths...)
+	return paths
+}
+
+func main() {
+	ctx := context.Background()
+	log := logger.New()
+	if err := loadDotEnv(".env"); err != nil {
+		log.Error(ctx, "load .env failed", "error", err)
+		os.Exit(1)
+	}
+	if externalDotEnv := strings.TrimSpace(os.Getenv("ONTOAGENT_DOTENV_PATH")); externalDotEnv != "" {
+		if err := loadDotEnv(externalDotEnv); err != nil {
+			log.Error(ctx, "load external .env failed", "path", externalDotEnv, "error", err)
+			os.Exit(1)
+		}
+	}
+
+	config, err := loadConfig("configs/app.json")
+	if err != nil {
+		log.Error(ctx, "load config failed", "error", err)
+		os.Exit(1)
+	}
+	manifests, err := modelprovider.LoadManifests(config.ModelProviderPath)
+	if err != nil {
+		log.Error(ctx, "load model provider manifests failed", "error", err)
+		os.Exit(1)
+	}
+	providerRegistry, err := buildModelProviderRegistry(manifests)
+	if err != nil {
+		log.Error(ctx, "build model provider registry failed", "error", err)
+		os.Exit(1)
+	}
+	uiCatalog, err := uicatalog.Load(config.UICatalogPath)
+	if err != nil {
+		log.Error(ctx, "load ui catalog failed", "error", err)
+		os.Exit(1)
+	}
+
+	dslRepo := agentdslrepo.NewStoreRepository(config.DefinitionStorePath, config.SeedDSLPaths()...)
+	dslService := agentdslservice.New(dslRepo, providerRegistry)
+	sessionRepo, err := buildSessionRepository(ctx, config, log)
+	if err != nil {
+		log.Error(ctx, "build session repository failed", "error", err)
+		os.Exit(1)
+	}
+	sessionService := sessionservice.New(sessionRepo)
+	traceRepo := observabilityrepo.NewFileRepository(config.TraceStorePath)
+	traceService := observabilityservice.New(traceRepo)
+	skillService := skillservice.NewDefault()
+	if err := uiCatalog.ValidateBindings(skillService.IDs(), mcpServerIDs(config.MCPServers)); err != nil {
+		log.Error(ctx, "validate ui catalog bindings failed", "error", err)
+		os.Exit(1)
+	}
+	mcpPool := agentrunservice.NewMCPPool(config.MCPServers)
+	defer func() {
+		if err := mcpPool.Close(); err != nil {
+			log.Error(ctx, "close mcp pool failed", "error", err)
+		}
+	}()
+	anthropicAdapter, ok := providerRegistry.Get("anthropic")
+	if !ok {
+		log.Error(ctx, "anthropic provider is required")
+		os.Exit(1)
+	}
+	agentService := agentrunservice.New(
+		anthropicAdapter,
+		sessionService,
+		skillService,
+	).WithMCPTools(mcpPool)
+	for _, provider := range providerRegistry.Providers() {
+		agentService.WithAdapter(provider.ID(), provider)
+	}
+	snapshotRepo := agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
+	workflowService := workflowservice.NewWithConfig(
+		dslService,
+		agentService,
+		log,
+		config.MaxParallelNodes,
+		traceService,
+	).WithSnapshotStore(snapshotRepo)
+	workflowHandler := workflowhandler.New(workflowService, config.APIKey)
+	resumeHandler := workflowhandler.NewResumeHandler(workflowService, config.APIKey)
+	agentDSLHandler := agentdslhandler.New(dslService, config.APIKey)
+	sessionHandler := sessionhandler.New(sessionService, config.APIKey)
+	traceHandler := observabilityhandler.New(traceService, config.APIKey)
+	modelHandler := modelprovider.NewModelHandler(config.APIKey, providerRegistry)
+	uiCatalogHandler := uicatalog.NewHandler(config.APIKey, uiCatalog)
+
+	mux := http.NewServeMux()
+	mux.Handle("/model-providers", modelHandler)
+	mux.Handle("/ui-catalog", uiCatalogHandler)
+	mux.Handle("/agents", agentDSLHandler) // GET /agents lists the space's agents.
+	mux.Handle("/agents/", routeAgentRequests(workflowHandler, agentDSLHandler))
+	mux.Handle("/sessions/", sessionHandler)
+	mux.Handle("/runs/", routeRunRequests(resumeHandler, traceHandler))
+	mux.Handle("/", workflowHandler)
+
+	server := &http.Server{
+		Addr:              config.Addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	log.Info(ctx, "starting api server", "addr", config.Addr)
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Error(ctx, "api server failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+// loadDotEnv loads simple KEY=VALUE entries without overriding process-level
+// environment variables. It keeps local secrets out of JSON configuration.
+func loadDotEnv(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("open dotenv: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		if key == "" {
+			continue
+		}
+		if len(value) >= 2 && ((value[0] == '\'' && value[len(value)-1] == '\'') || (value[0] == '"' && value[len(value)-1] == '"')) {
+			if unquoted, unquoteErr := strconv.Unquote(value); unquoteErr == nil {
+				value = unquoted
+			} else if value[0] == '\'' {
+				value = value[1 : len(value)-1]
+			}
+		} else if commentIndex := strings.Index(value, " #"); commentIndex >= 0 {
+			value = strings.TrimSpace(value[:commentIndex])
+		}
+		if _, exists := os.LookupEnv(key); !exists {
+			if err := os.Setenv(key, value); err != nil {
+				return fmt.Errorf("set dotenv key %q: %w", key, err)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("scan dotenv: %w", err)
+	}
+	return nil
+}
+
+func loadConfig(path string) (Config, error) {
+	config := Config{
+		Addr:                ":8080",
+		APIKey:              "dev-api-key",
+		AgentDSLPath:        "examples/agent_linear.json",
+		DefinitionStorePath: "/tmp/ontofly-agent-definitions.json",
+		SessionStorePath:    "/tmp/ontofly-session-messages.jsonl",
+		TraceStorePath:      "/tmp/ontofly-trace-events.jsonl",
+		SnapshotStorePath:   "/tmp/ontofly-run-snapshots.json",
+		PostgresDSN:         "",
+		MaxParallelNodes:    4,
+		ModelProviderPath:   "configs/model_providers",
+		UICatalogPath:       "configs/ui_catalog.json",
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		return Config{}, fmt.Errorf("decode config: %w", err)
+	}
+	if value := os.Getenv("ONTOAGENT_ADDR"); value != "" {
+		config.Addr = value
+	}
+	if value := os.Getenv("ONTOAGENT_API_KEY"); value != "" {
+		config.APIKey = value
+	}
+	if value := os.Getenv("ONTOAGENT_AGENT_DSL_PATH"); value != "" {
+		config.AgentDSLPath = value
+	}
+	if value := os.Getenv("ONTOAGENT_DEFINITION_STORE_PATH"); value != "" {
+		config.DefinitionStorePath = value
+	}
+	if value := os.Getenv("ONTOAGENT_SESSION_STORE_PATH"); value != "" {
+		config.SessionStorePath = value
+	}
+	if value := os.Getenv("ONTOAGENT_TRACE_STORE_PATH"); value != "" {
+		config.TraceStorePath = value
+	}
+	if value := os.Getenv("ONTOAGENT_SNAPSHOT_STORE_PATH"); value != "" {
+		config.SnapshotStorePath = value
+	}
+	if value := os.Getenv("ONTOAGENT_MODEL_PROVIDER_PATH"); value != "" {
+		config.ModelProviderPath = value
+	}
+	if value := os.Getenv("ONTOAGENT_UI_CATALOG_PATH"); value != "" {
+		config.UICatalogPath = value
+	}
+	if value := os.Getenv("ONTOAGENT_POSTGRES_DSN"); value != "" {
+		config.PostgresDSN = value
+	}
+	return config, nil
+}
+
+func buildModelProviderRegistry(manifests []modelprovider.Manifest) (*modelprovider.Registry, error) {
+	registry := modelprovider.NewRegistry()
+	for _, manifest := range manifests {
+		var provider modelprovider.Provider
+		var err error
+		switch manifest.Adapter {
+		case "messages":
+			provider, err = anthropicprovider.New(manifest, &http.Client{Timeout: 30 * time.Second})
+		case "responses":
+			provider, err = openaiprovider.New(manifest, &http.Client{Timeout: 60 * time.Second})
+		case "chat_completions":
+			provider, err = deepseekprovider.New(manifest, &http.Client{Timeout: 60 * time.Second})
+		default:
+			return nil, fmt.Errorf("provider %q uses unsupported adapter %q", manifest.ID, manifest.Adapter)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("create provider %q: %w", manifest.ID, err)
+		}
+		if err := registry.Register(provider); err != nil {
+			return nil, err
+		}
+	}
+	return registry, nil
+}
+
+func mcpServerIDs(servers []agentrunservice.MCPServerConfig) []string {
+	result := make([]string, 0, len(servers))
+	for _, server := range servers {
+		result = append(result, server.ID)
+	}
+	return result
+}
+
+// routeRunRequests dispatches POST /runs/{id}/resume to the resume handler and
+// GET /runs/{id}/trace to the trace handler.
+func routeRunRequests(resumeHandler http.Handler, traceHandler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if workflowhandler.ResumePath(r.URL.Path) {
+			resumeHandler.ServeHTTP(w, r)
+			return
+		}
+		traceHandler.ServeHTTP(w, r)
+	})
+}
+
+func routeAgentRequests(workflowHandler http.Handler, agentDSLHandler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/run") || strings.Contains(r.URL.Path, "/nodes/") {
+			workflowHandler.ServeHTTP(w, r)
+			return
+		}
+		agentDSLHandler.ServeHTTP(w, r)
+	})
+}
+
+func buildSessionRepository(
+	ctx context.Context,
+	config Config,
+	log *logger.Logger,
+) (sessionservice.MessageRepository, error) {
+	if config.PostgresDSN == "" {
+		log.Info(ctx, "using file session repository", "path", config.SessionStorePath)
+		return sessionrepo.NewFileRepository(config.SessionStorePath), nil
+	}
+
+	db, err := postgres.Open(ctx, config.PostgresDSN)
+	if err != nil {
+		return nil, err
+	}
+	repo := sessionrepo.NewPostgresRepository(db)
+	if err := repo.Migrate(ctx); err != nil {
+		closeErr := db.Close()
+		if closeErr != nil {
+			_ = closeErr
+		}
+		return nil, err
+	}
+	log.Info(ctx, "using postgres session repository")
+	return repo, nil
+}
