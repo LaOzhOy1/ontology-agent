@@ -27,6 +27,24 @@ func TestGetDefinitionValidatesLinearM1DSL(t *testing.T) {
 	}
 }
 
+func TestGetDefinitionPreservesEditorViewportAndNodePositions(t *testing.T) {
+	definition := validDefinition()
+	definition.Viewport = &model.Viewport{X: -125, Y: 48, Zoom: 1.25}
+	definition.Nodes[1].Position = &model.Position{X: 365, Y: 138}
+	service := New(staticDefinitionRepo{definition: definition})
+
+	result, err := service.GetDefinition(context.Background(), "demo-agent")
+	if err != nil {
+		t.Fatalf("GetDefinition returned error: %v", err)
+	}
+	if result.Viewport == nil || result.Viewport.X != -125 || result.Viewport.Y != 48 || result.Viewport.Zoom != 1.25 {
+		t.Fatalf("viewport = %#v, want persisted editor viewport", result.Viewport)
+	}
+	if result.Nodes[1].Position == nil || result.Nodes[1].Position.X != 365 || result.Nodes[1].Position.Y != 138 {
+		t.Fatalf("node position = %#v, want persisted workflow coordinates", result.Nodes[1].Position)
+	}
+}
+
 func TestGetDefinitionAllowsHITLOnLinearSpine(t *testing.T) {
 	definition := validDefinition()
 	definition.Nodes[1].AgentConfig.HITL = true
