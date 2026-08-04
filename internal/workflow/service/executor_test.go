@@ -358,7 +358,7 @@ func validWorkflowDefinition() *agentdsldto.AgentDefinition {
 			{
 				ID:   "agent",
 				Type: agentdsldto.NodeTypeAgent,
-				Config: agentdsldto.AgentConfig{
+				AgentConfig: &agentdsldto.AgentConfig{
 					Provider:     "anthropic",
 					ModelID:      "claude-3-5-sonnet-latest",
 					SystemPrompt: "Answer directly.",
@@ -435,7 +435,7 @@ func agentNode(id string) agentdsldto.Node {
 	return agentdsldto.Node{
 		ID:   id,
 		Type: agentdsldto.NodeTypeAgent,
-		Config: agentdsldto.AgentConfig{
+		AgentConfig: &agentdsldto.AgentConfig{
 			Provider:     "anthropic",
 			ModelID:      "claude-3-5-sonnet-latest",
 			SystemPrompt: "Answer directly.",

@@ -22,6 +22,11 @@ func TestSnapshotFileRepositorySurvivesReopen(t *testing.T) {
 			{Role: "user", Content: "hello"},
 		},
 		PendingTool: model.SnapshotToolCall{Name: "human_handoff"},
+		Outputs: map[string]any{
+			"code": map[string]any{"tags": []any{"vip", "active"}, "profile": map[string]any{"name": "Alice"}},
+		},
+		SkippedNodes: []string{"else_branch"},
+		RouteHandles: map[string]string{"route": "qualified"},
 	}
 
 	repo := NewSnapshotFileRepository(path)
@@ -40,6 +45,10 @@ func TestSnapshotFileRepositorySurvivesReopen(t *testing.T) {
 	}
 	if loaded.HumanPrompt != "approve?" || len(loaded.Messages) != 1 {
 		t.Fatalf("loaded snapshot lost fields: %#v", loaded)
+	}
+	codeOutput, ok := loaded.Outputs["code"].(map[string]any)
+	if !ok || len(codeOutput["tags"].([]any)) != 2 || loaded.RouteHandles["route"] != "qualified" {
+		t.Fatalf("loaded snapshot lost structured workflow context: %#v", loaded)
 	}
 
 	if err := reopened.Delete(context.Background(), "run-a"); err != nil {

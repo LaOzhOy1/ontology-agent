@@ -29,7 +29,7 @@ func TestGetDefinitionValidatesLinearM1DSL(t *testing.T) {
 
 func TestGetDefinitionAllowsHITLOnLinearSpine(t *testing.T) {
 	definition := validDefinition()
-	definition.Nodes[1].Config.HITL = true
+	definition.Nodes[1].AgentConfig.HITL = true
 	service := New(staticDefinitionRepo{definition: definition})
 
 	if _, err := service.GetDefinition(context.Background(), "demo-agent"); err != nil {
@@ -46,10 +46,10 @@ func TestGetDefinitionRejectsHITLInParallelBranch(t *testing.T) {
 		},
 		Nodes: []model.Node{
 			{ID: "trigger", Type: model.NodeTypeTrigger},
-			{ID: "agent_a", Type: model.NodeTypeAgent, Config: model.AgentConfig{
+			{ID: "agent_a", Type: model.NodeTypeAgent, AgentConfig: &model.AgentConfig{
 				Provider: "anthropic", ModelID: "m", HITL: true,
 			}},
-			{ID: "agent_b", Type: model.NodeTypeAgent, Config: model.AgentConfig{
+			{ID: "agent_b", Type: model.NodeTypeAgent, AgentConfig: &model.AgentConfig{
 				Provider: "anthropic", ModelID: "m",
 			}},
 			{ID: "end", Type: model.NodeTypeEnd},
@@ -88,7 +88,7 @@ func TestGetDefinitionRejectsUnsupportedNodeType(t *testing.T) {
 
 func TestGetDefinitionRejectsInvalidAgentConfig(t *testing.T) {
 	definition := validDefinition()
-	definition.Nodes[1].Config.Provider = ""
+	definition.Nodes[1].AgentConfig.Provider = ""
 	service := New(staticDefinitionRepo{definition: definition})
 
 	_, err := service.GetDefinition(context.Background(), "demo-agent")
@@ -102,9 +102,9 @@ func TestGetDefinitionRejectsInvalidAgentConfig(t *testing.T) {
 
 func TestGetDefinitionAllowsDeepSeekAgentConfig(t *testing.T) {
 	definition := validDefinition()
-	definition.Nodes[1].Config.Provider = "deepseek"
-	definition.Nodes[1].Config.ModelID = "deepseek-v4-flash"
-	definition.Nodes[1].Config.Temperature = 1.5
+	definition.Nodes[1].AgentConfig.Provider = "deepseek"
+	definition.Nodes[1].AgentConfig.ModelID = "deepseek-v4-flash"
+	definition.Nodes[1].AgentConfig.Temperature = 1.5
 	service := New(staticDefinitionRepo{definition: definition})
 
 	if _, err := service.GetDefinition(context.Background(), "demo-agent"); err != nil {
@@ -114,9 +114,9 @@ func TestGetDefinitionAllowsDeepSeekAgentConfig(t *testing.T) {
 
 func TestGetDefinitionAllowsOpenAIAgentConfig(t *testing.T) {
 	definition := validDefinition()
-	definition.Nodes[1].Config.Provider = "openai"
-	definition.Nodes[1].Config.ModelID = "gpt-5.4"
-	definition.Nodes[1].Config.Temperature = 1.5
+	definition.Nodes[1].AgentConfig.Provider = "openai"
+	definition.Nodes[1].AgentConfig.ModelID = "gpt-5.4"
+	definition.Nodes[1].AgentConfig.Temperature = 1.5
 	service := New(staticDefinitionRepo{definition: definition})
 
 	if _, err := service.GetDefinition(context.Background(), "demo-agent"); err != nil {
@@ -145,7 +145,7 @@ func validDefinition() *model.AgentDefinition {
 			{
 				ID:   "agent",
 				Type: model.NodeTypeAgent,
-				Config: model.AgentConfig{
+				AgentConfig: &model.AgentConfig{
 					Provider:     "anthropic",
 					ModelID:      "claude-3-5-sonnet-latest",
 					SystemPrompt: "Answer directly.",
