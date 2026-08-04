@@ -15,6 +15,7 @@ func TestFileRepositoryRecordsAndListsTrace(t *testing.T) {
 
 	if err := repo.RecordEvent(ctx, model.Event{
 		RunID:     "run-a",
+		AgentID:   "agent-a",
 		NodeID:    "trigger",
 		NodeType:  "trigger",
 		Status:    model.EventStatusStarted,
@@ -50,5 +51,15 @@ func TestFileRepositoryRecordsAndListsTrace(t *testing.T) {
 	}
 	if events[0].NodeID != "trigger" || events[1].NodeID != "end" {
 		t.Fatalf("events = %#v, want trigger then end", events)
+	}
+	if events[0].AgentID != "agent-a" {
+		t.Fatalf("agent_id = %q, want agent-a", events[0].AgentID)
+	}
+	allEvents, err := repo.ListEvents(ctx)
+	if err != nil {
+		t.Fatalf("ListEvents returned error: %v", err)
+	}
+	if len(allEvents) != 3 {
+		t.Fatalf("all event count = %d, want 3", len(allEvents))
 	}
 }

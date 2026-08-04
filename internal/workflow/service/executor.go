@@ -294,22 +294,22 @@ func (s *Service) resumeGraph(
 	defer s.recoverExecution(ctx, run.runID)
 	node, err := s.findNode(definition, snapshot.SuspendedNode)
 	if err != nil {
-		s.emitGraphFailure(run.runID, run.input, err, events)
+		s.emitGraphFailure(ctx, run, run.input, err, events)
 		return
 	}
 	config, err := agentConfig(node)
 	if err != nil {
-		s.emitGraphFailure(run.runID, run.input, err, events)
+		s.emitGraphFailure(ctx, run, run.input, err, events)
 		return
 	}
 	startedAt := time.Now().UTC()
 	s.emitEvent(ctx, events, observabilitymodel.Event{
-		RunID: run.runID, NodeID: node.ID, NodeType: string(node.Type),
+		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusStarted, Timestamp: startedAt,
 		Input: map[string]any{"resumed": true, "human_input": humanInput},
 	})
 	if s.agentRunner == nil {
-		s.emitNodeFailure(ctx, run.runID, node, humanInput, fmt.Errorf("agent runner is not configured"), 0, events)
+		s.emitNodeFailure(ctx, run, node, humanInput, fmt.Errorf("agent runner is not configured"), 0, events)
 		return
 	}
 	response, err := s.agentRunner.ResumeAgent(ctx, agentrundto.ResumeAgentRequest{
@@ -318,7 +318,7 @@ func (s *Service) resumeGraph(
 		Messages: fromSnapshotMessages(snapshot.Messages), PendingTool: fromSnapshotToolCall(snapshot.PendingTool),
 	})
 	if err != nil {
-		s.emitNodeFailure(ctx, run.runID, node, humanInput, err, time.Since(startedAt).Milliseconds(), events)
+		s.emitNodeFailure(ctx, run, node, humanInput, err, time.Since(startedAt).Milliseconds(), events)
 		return
 	}
 	if response.Suspended {
@@ -327,7 +327,7 @@ func (s *Service) resumeGraph(
 		return
 	}
 	s.emitEvent(ctx, events, observabilitymodel.Event{
-		RunID: run.runID, NodeID: node.ID, NodeType: string(node.Type),
+		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusCompleted, Timestamp: time.Now().UTC(),
 		Input: map[string]any{"resumed": true}, Output: response.Text,
 		Process: invocationProcess(response.Invocations), DurationMS: time.Since(startedAt).Milliseconds(),
@@ -373,7 +373,7 @@ func (s *Service) driveGraph(
 ) {
 	graph, err := newExecutionGraph(definition)
 	if err != nil {
-		s.emitGraphFailure(run.runID, input, err, events)
+		s.emitGraphFailure(ctx, run, input, err, events)
 		return
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -401,7 +401,7 @@ func (s *Service) driveGraph(
 			if len(newlySkipped) > 0 {
 				continue
 			}
-			s.emitGraphFailure(run.runID, input, fmt.Errorf("workflow graph cannot make progress"), events)
+			s.emitGraphFailure(ctx, run, input, fmt.Errorf("workflow graph cannot make progress"), events)
 			return
 		}
 
@@ -477,13 +477,13 @@ func (s *Service) executeNode(
 ) nodeExecutionResult {
 	startedAt := time.Now().UTC()
 	s.emitEvent(ctx, events, observabilitymodel.Event{
-		RunID: run.runID, NodeID: node.ID, NodeType: string(node.Type),
+		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusStarted, Timestamp: startedAt, Input: input,
 	})
 	outcome, err := s.runNode(ctx, run, node, input, variableContext)
 	durationMS := time.Since(startedAt).Milliseconds()
 	if err != nil {
-		s.emitNodeFailure(ctx, run.runID, node, input, err, durationMS, events)
+		s.emitNodeFailure(ctx, run, node, input, err, durationMS, events)
 		return nodeExecutionResult{node: node, err: err.Error()}
 	}
 	if outcome.suspension != nil {
@@ -493,7 +493,7 @@ func (s *Service) executeNode(
 		}
 	}
 	s.emitEvent(ctx, events, observabilitymodel.Event{
-		RunID: run.runID, NodeID: node.ID, NodeType: string(node.Type),
+		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusCompleted, Timestamp: time.Now().UTC(),
 		Input: input, Output: outcome.output, Process: outcomeProcess(outcome), DurationMS: durationMS,
 	})
@@ -918,7 +918,7 @@ func (s *Service) suspendRun(
 		}
 	}
 	s.emitEvent(ctx, events, observabilitymodel.Event{
-		RunID: run.runID, NodeID: node.ID, NodeType: string(node.Type),
+		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusWaitingHuman, Timestamp: time.Now().UTC(),
 		Output:  map[string]any{"human_prompt": suspension.HumanPrompt},
 		Process: invocationProcess(invocations), DurationMS: time.Since(startedAt).Milliseconds(),
@@ -927,7 +927,7 @@ func (s *Service) suspendRun(
 
 func (s *Service) emitNodeFailure(
 	ctx context.Context,
-	runID string,
+	run graphRun,
 	node agentdsldto.Node,
 	input any,
 	err error,
@@ -935,10 +935,10 @@ func (s *Service) emitNodeFailure(
 	events chan<- observabilitymodel.Event,
 ) {
 	if s.logger != nil {
-		s.logger.Error(ctx, "node execution failed", "run_id", runID, "node_id", node.ID, "error", err)
+		s.logger.Error(ctx, "node execution failed", "run_id", run.runID, "node_id", node.ID, "error", err)
 	}
 	s.emitEvent(ctx, events, observabilitymodel.Event{
-		RunID: runID, NodeID: node.ID, NodeType: string(node.Type),
+		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusFailed, Timestamp: time.Now().UTC(),
 		Input: input, Error: err.Error(), DurationMS: durationMS,
 	})
@@ -980,12 +980,18 @@ func invocationProcess(invocations []agentrundto.Invocation) any {
 	return invocations
 }
 
-func (s *Service) emitGraphFailure(runID string, input any, err error, events chan<- observabilitymodel.Event) {
+func (s *Service) emitGraphFailure(
+	ctx context.Context,
+	run graphRun,
+	input any,
+	err error,
+	events chan<- observabilitymodel.Event,
+) {
 	if s.logger != nil {
-		s.logger.Error(context.Background(), "workflow graph failed", "run_id", runID, "error", err)
+		s.logger.Error(ctx, "workflow graph failed", "run_id", run.runID, "error", err)
 	}
-	s.emitEvent(context.Background(), events, observabilitymodel.Event{
-		RunID: runID, NodeID: "workflow", NodeType: "workflow",
+	s.emitEvent(ctx, events, observabilitymodel.Event{
+		RunID: run.runID, AgentID: run.agentID, NodeID: "workflow", NodeType: "workflow",
 		Status: observabilitymodel.EventStatusFailed, Timestamp: time.Now().UTC(), Input: input, Error: err.Error(),
 	})
 }

@@ -4,16 +4,22 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"ontofly/internal/observability/dto"
+	observabilityservice "ontofly/internal/observability/service"
 )
 
 // TraceService reads execution traces.
 type TraceService interface {
 	ListTrace(ctx context.Context, runID string) ([]dto.TraceEvent, error)
+	ListRuns(ctx context.Context, query dto.RunQuery) (dto.RunList, error)
+	GetRun(ctx context.Context, runID string) (*dto.RunDetail, error)
 }
 
 // Handler routes trace query requests.
@@ -46,23 +52,115 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	runID, ok := h.parseTracePath(r.URL.Path)
-	if !ok {
-		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	if r.URL.Path == "/logs/runs" || r.URL.Path == "/logs/runs/" {
+		h.listRuns(w, r)
 		return
 	}
-	events, err := h.service.ListTrace(r.Context(), runID)
+	if runID, ok := h.parseRunDetailPath(r.URL.Path); ok {
+		h.getRun(w, r, runID)
+		return
+	}
+	if runID, ok := h.parseTracePath(r.URL.Path); ok {
+		events, err := h.service.ListTrace(r.Context(), runID)
+		if err != nil {
+			h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		h.writeJSON(w, http.StatusOK, map[string]any{"events": events})
+		return
+	}
+	h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+}
+
+func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
+	query, err := parseRunQuery(r)
 	if err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	h.writeJSON(w, http.StatusOK, map[string]any{"events": events})
+	result, err := h.service.ListRuns(r.Context(), query)
+	if err != nil {
+		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) getRun(w http.ResponseWriter, r *http.Request, runID string) {
+	detail, err := h.service.GetRun(r.Context(), runID)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, observabilityservice.ErrRunNotFound) {
+			status = http.StatusNotFound
+		}
+		h.writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, detail)
+}
+
+func parseRunQuery(r *http.Request) (dto.RunQuery, error) {
+	values := r.URL.Query()
+	page, err := parsePositiveInt(values.Get("page"), "page")
+	if err != nil {
+		return dto.RunQuery{}, err
+	}
+	pageSize, err := parsePositiveInt(values.Get("page_size"), "page_size")
+	if err != nil {
+		return dto.RunQuery{}, err
+	}
+	startAt, err := parseOptionalTime(values.Get("start"), "start")
+	if err != nil {
+		return dto.RunQuery{}, err
+	}
+	endAt, err := parseOptionalTime(values.Get("end"), "end")
+	if err != nil {
+		return dto.RunQuery{}, err
+	}
+	if startAt != nil && endAt != nil && startAt.After(*endAt) {
+		return dto.RunQuery{}, fmt.Errorf("start must not be after end")
+	}
+	return dto.RunQuery{
+		AgentID: values.Get("agent_id"), RunID: values.Get("run_id"), NodeID: values.Get("node_id"),
+		Status: values.Get("status"), StartAt: startAt, EndAt: endAt, Page: page, PageSize: pageSize,
+	}, nil
+}
+
+func parsePositiveInt(value string, name string) (int, error) {
+	if value == "" {
+		return 0, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", name)
+	}
+	return parsed, nil
+}
+
+func parseOptionalTime(value string, name string) (*time.Time, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return nil, fmt.Errorf("%s must use RFC3339 format", name)
+	}
+	parsed = parsed.UTC()
+	return &parsed, nil
 }
 
 func (h *Handler) parseTracePath(path string) (string, bool) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 3 && parts[0] == "runs" && parts[2] == "trace" && parts[1] != "" {
 		return parts[1], true
+	}
+	return "", false
+}
+
+func (h *Handler) parseRunDetailPath(path string) (string, bool) {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 3 && parts[0] == "logs" && parts[1] == "runs" && parts[2] != "" {
+		return parts[2], true
 	}
 	return "", false
 }

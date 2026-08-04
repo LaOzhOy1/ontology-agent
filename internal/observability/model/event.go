@@ -20,6 +20,7 @@ const (
 // Event is the structured SSE payload emitted for each node execution update.
 type Event struct {
 	RunID      string      `json:"run_id"`
+	AgentID    string      `json:"agent_id,omitempty"`
 	NodeID     string      `json:"node_id"`
 	NodeType   string      `json:"node_type"`
 	Status     EventStatus `json:"status"`

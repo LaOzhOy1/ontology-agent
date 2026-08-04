@@ -154,6 +154,8 @@ func main() {
 	mux.Handle("/agents/", routeAgentRequests(workflowHandler, agentDSLHandler))
 	mux.Handle("/sessions/", sessionHandler)
 	mux.Handle("/runs/", routeRunRequests(resumeHandler, traceHandler))
+	mux.Handle("/logs/runs", traceHandler)
+	mux.Handle("/logs/runs/", traceHandler)
 	mux.Handle("/", workflowHandler)
 
 	server := &http.Server{
