@@ -16,14 +16,26 @@ import (
 	"ontofly/internal/modelprovider"
 )
 
-// Adapter calls the Anthropic Messages API or a deterministic local fallback.
+// Adapter calls the Anthropic Messages API. A deterministic local fallback is
+// available only when explicitly enabled for demo environments.
 type Adapter struct {
 	modelprovider.Base
-	httpClient *http.Client
+	httpClient         *http.Client
+	allowLocalFallback bool
+}
+
+// Option customizes development-only adapter behavior.
+type Option func(*Adapter)
+
+// WithLocalFallback explicitly enables the deterministic demo fallback.
+func WithLocalFallback(enabled bool) Option {
+	return func(adapter *Adapter) {
+		adapter.allowLocalFallback = enabled
+	}
 }
 
 // New creates an Anthropic adapter from a provider manifest.
-func New(manifest modelprovider.Manifest, httpClient *http.Client) (*Adapter, error) {
+func New(manifest modelprovider.Manifest, httpClient *http.Client, options ...Option) (*Adapter, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -31,12 +43,25 @@ func New(manifest modelprovider.Manifest, httpClient *http.Client) (*Adapter, er
 	if err != nil {
 		return nil, err
 	}
-	return &Adapter{Base: base, httpClient: httpClient}, nil
+	adapter := &Adapter{Base: base, httpClient: httpClient}
+	for _, option := range options {
+		option(adapter)
+	}
+	return adapter, nil
+}
+
+// Configured reports whether the adapter can run either against Anthropic or
+// through the explicitly enabled demo fallback.
+func (a *Adapter) Configured() bool {
+	return a.Base.Configured() || a.allowLocalFallback
 }
 
 // Invoke performs one agent model call.
 func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {
-	if !a.Configured() {
+	if !a.Base.Configured() {
+		if !a.allowLocalFallback {
+			return nil, fmt.Errorf("anthropic adapter is not configured: set ANTHROPIC_API_KEY")
+		}
 		timer := time.NewTimer(80 * time.Millisecond)
 		defer timer.Stop()
 		select {
@@ -137,7 +162,7 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 
 // ListModels discovers Anthropic model IDs visible to the configured account.
 func (a *Adapter) ListModels(ctx context.Context) ([]string, error) {
-	if !a.Configured() {
+	if !a.Base.Configured() {
 		return nil, fmt.Errorf("anthropic credentials are not configured")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.BaseURL()+"/models", nil)

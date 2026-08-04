@@ -20,9 +20,12 @@ func anthropicTestManifest(baseURL string) modelprovider.Manifest {
 
 func TestAdapterUsesLocalFallbackWhenUnconfigured(t *testing.T) {
 	t.Setenv("TEST_ANTHROPIC_API_KEY", "")
-	adapter, err := New(anthropicTestManifest("https://api.anthropic.com/v1"), nil)
+	adapter, err := New(anthropicTestManifest("https://api.anthropic.com/v1"), nil, WithLocalFallback(true))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !adapter.Configured() {
+		t.Fatal("demo fallback adapter should report runnable")
 	}
 	response, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
 		Messages: []dto.Message{{Role: "user", Content: "hello"}},
@@ -32,6 +35,21 @@ func TestAdapterUsesLocalFallbackWhenUnconfigured(t *testing.T) {
 	}
 	if response.Text != "local fallback response: hello" {
 		t.Fatalf("fallback text = %q", response.Text)
+	}
+}
+
+func TestAdapterRejectsUnconfiguredRequestsByDefault(t *testing.T) {
+	t.Setenv("TEST_ANTHROPIC_API_KEY", "")
+	adapter, err := New(anthropicTestManifest("https://api.anthropic.com/v1"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adapter.Configured() {
+		t.Fatal("unconfigured adapter should not report runnable by default")
+	}
+	_, err = adapter.Invoke(context.Background(), dto.InvokeRequest{})
+	if err == nil || err.Error() != "anthropic adapter is not configured: set ANTHROPIC_API_KEY" {
+		t.Fatalf("Invoke error = %v, want missing credential error", err)
 	}
 }
 

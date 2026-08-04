@@ -50,6 +50,7 @@ type Config struct {
 	SeedDSLExtraPaths   []string                          `json:"seed_dsl_paths"`
 	ModelProviderPath   string                            `json:"model_provider_path"`
 	UICatalogPath       string                            `json:"ui_catalog_path"`
+	DemoMode            bool                              `json:"demo_mode"`
 }
 
 // SeedDSLPaths returns the DSL files used to seed the store on first run. The
@@ -85,7 +86,7 @@ func main() {
 		log.Error(ctx, "load model provider manifests failed", "error", err)
 		os.Exit(1)
 	}
-	providerRegistry, err := buildModelProviderRegistry(manifests)
+	providerRegistry, err := buildModelProviderRegistry(manifests, config.DemoMode)
 	if err != nil {
 		log.Error(ctx, "build model provider registry failed", "error", err)
 		os.Exit(1)
@@ -269,17 +270,28 @@ func loadConfig(path string) (Config, error) {
 	if value := os.Getenv("ONTOAGENT_POSTGRES_DSN"); value != "" {
 		config.PostgresDSN = value
 	}
+	if value := os.Getenv("ONTOAGENT_DEMO_MODE"); value != "" {
+		demoMode, parseErr := strconv.ParseBool(value)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("parse ONTOAGENT_DEMO_MODE: %w", parseErr)
+		}
+		config.DemoMode = demoMode
+	}
 	return config, nil
 }
 
-func buildModelProviderRegistry(manifests []modelprovider.Manifest) (*modelprovider.Registry, error) {
+func buildModelProviderRegistry(manifests []modelprovider.Manifest, demoMode bool) (*modelprovider.Registry, error) {
 	registry := modelprovider.NewRegistry()
 	for _, manifest := range manifests {
 		var provider modelprovider.Provider
 		var err error
 		switch manifest.Adapter {
 		case "messages":
-			provider, err = anthropicprovider.New(manifest, &http.Client{Timeout: 30 * time.Second})
+			provider, err = anthropicprovider.New(
+				manifest,
+				&http.Client{Timeout: 30 * time.Second},
+				anthropicprovider.WithLocalFallback(demoMode),
+			)
 		case "responses":
 			provider, err = openaiprovider.New(manifest, &http.Client{Timeout: 60 * time.Second})
 		case "chat_completions":
