@@ -78,6 +78,8 @@ canvas
 - 节点拖动结束后再标记草稿为已修改，不在每个 Pointer Move 上触发保存逻辑；
 - 画布平移只更新视口容器和网格背景，不重建节点 DOM；
 - SVG 连线允许溢出当前可见区域，线宽使用 `vector-effect: non-scaling-stroke`；
+- `nodeLayer` 本身必须使用 `pointer-events: none`，仅 `.workflow-node` 恢复 `pointer-events: auto`，避免覆盖全画布的透明层挡住下方 SVG 连线；
+- `edgeLayer` 默认不接收事件，只有连线的透明宽点击区和选中后的删除控件显式接收 Pointer Events；修改图层结构时必须保留这一命中顺序；
 - 表单输入、下拉框和可编辑内容获得焦点时，画布不得拦截空格或缩放快捷键。
 
 ## 模块职责
@@ -104,7 +106,7 @@ canvas
 变更画布交互时至少验证：
 
 ```sh
-node --test web/canvas-viewport.test.mjs web/workflow-state.test.mjs
+node --test web/canvas-viewport.test.mjs web/workflow-connections.test.mjs web/workflow-state.test.mjs
 make check
 ```
 
