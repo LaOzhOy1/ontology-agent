@@ -31,6 +31,7 @@ const (
 // DSLReader provides validated workflow definitions.
 type DSLReader interface {
 	GetDefinition(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error)
+	GetDraft(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error)
 }
 
 // AgentRunner executes one agent node and resumes suspended ones.
@@ -102,7 +103,25 @@ func (s *Service) Run(
 	agentID string,
 	request workflowdto.RunRequest,
 ) (<-chan observabilitymodel.Event, error) {
-	definition, err := s.dslReader.GetDefinition(ctx, agentID)
+	return s.run(ctx, agentID, request, agentrunmodel.DefinitionSourcePublished)
+}
+
+// RunDraft executes the current editable draft for workflow debugging.
+func (s *Service) RunDraft(
+	ctx context.Context,
+	agentID string,
+	request workflowdto.RunRequest,
+) (<-chan observabilitymodel.Event, error) {
+	return s.run(ctx, agentID, request, agentrunmodel.DefinitionSourceDraft)
+}
+
+func (s *Service) run(
+	ctx context.Context,
+	agentID string,
+	request workflowdto.RunRequest,
+	definitionSource agentrunmodel.DefinitionSource,
+) (<-chan observabilitymodel.Event, error) {
+	definition, err := s.loadDefinition(ctx, agentID, definitionSource)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +131,10 @@ func (s *Service) Run(
 	}
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, request.SessionID)
-	run := graphRun{runID: runID, agentID: agentID, sessionID: request.SessionID, input: request.Input}
+	run := graphRun{
+		runID: runID, agentID: agentID, definitionSource: definitionSource,
+		sessionID: request.SessionID, input: request.Input,
+	}
 	go s.executeGraph(ctx, run, definition, request.Input, events)
 	return events, nil
 }
@@ -132,14 +154,18 @@ func (s *Service) Resume(
 	if snapshot.State != agentrunmodel.RunStateWaitingHuman {
 		return nil, fmt.Errorf("run %q is not waiting for human input", runID)
 	}
-	definition, err := s.dslReader.GetDefinition(ctx, snapshot.AgentID)
+	definitionSource := snapshot.DefinitionSource
+	if definitionSource == "" {
+		definitionSource = agentrunmodel.DefinitionSourcePublished
+	}
+	definition, err := s.loadDefinition(ctx, snapshot.AgentID, definitionSource)
 	if err != nil {
 		return nil, err
 	}
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, snapshot.SessionID)
 	run := graphRun{
-		runID: snapshot.RunID, agentID: snapshot.AgentID,
+		runID: snapshot.RunID, agentID: snapshot.AgentID, definitionSource: definitionSource,
 		sessionID: snapshot.SessionID, input: snapshot.Input,
 	}
 	go s.resumeGraph(ctx, run, definition, *snapshot, humanInput, events)
@@ -153,7 +179,27 @@ func (s *Service) RunNode(
 	nodeID string,
 	request workflowdto.RunRequest,
 ) (<-chan observabilitymodel.Event, error) {
-	definition, err := s.dslReader.GetDefinition(ctx, agentID)
+	return s.runNodeFromSource(ctx, agentID, nodeID, request, agentrunmodel.DefinitionSourcePublished)
+}
+
+// RunDraftNode executes one node from the current editable draft.
+func (s *Service) RunDraftNode(
+	ctx context.Context,
+	agentID string,
+	nodeID string,
+	request workflowdto.RunRequest,
+) (<-chan observabilitymodel.Event, error) {
+	return s.runNodeFromSource(ctx, agentID, nodeID, request, agentrunmodel.DefinitionSourceDraft)
+}
+
+func (s *Service) runNodeFromSource(
+	ctx context.Context,
+	agentID string,
+	nodeID string,
+	request workflowdto.RunRequest,
+	definitionSource agentrunmodel.DefinitionSource,
+) (<-chan observabilitymodel.Event, error) {
+	definition, err := s.loadDefinition(ctx, agentID, definitionSource)
 	if err != nil {
 		return nil, err
 	}
@@ -168,16 +214,33 @@ func (s *Service) RunNode(
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, request.SessionID)
 	go s.executeNodes(ctx, graphRun{
-		runID: runID, agentID: agentID, sessionID: request.SessionID, input: request.Input,
+		runID: runID, agentID: agentID, definitionSource: definitionSource,
+		sessionID: request.SessionID, input: request.Input,
 	}, []agentdsldto.Node{node}, request.Input, events)
 	return events, nil
 }
 
+func (s *Service) loadDefinition(
+	ctx context.Context,
+	agentID string,
+	definitionSource agentrunmodel.DefinitionSource,
+) (*agentdsldto.AgentDefinition, error) {
+	switch definitionSource {
+	case agentrunmodel.DefinitionSourceDraft:
+		return s.dslReader.GetDraft(ctx, agentID)
+	case agentrunmodel.DefinitionSourcePublished:
+		return s.dslReader.GetDefinition(ctx, agentID)
+	default:
+		return nil, fmt.Errorf("unsupported definition source %q", definitionSource)
+	}
+}
+
 type graphRun struct {
-	runID     string
-	agentID   string
-	sessionID string
-	input     any
+	runID            string
+	agentID          string
+	definitionSource agentrunmodel.DefinitionSource
+	sessionID        string
+	input            any
 }
 
 func (s *Service) executeNodes(
@@ -842,7 +905,7 @@ func (s *Service) suspendRun(
 		return
 	}
 	snapshot := agentrunmodel.RunSnapshot{
-		RunID: run.runID, AgentID: run.agentID, SessionID: run.sessionID,
+		RunID: run.runID, AgentID: run.agentID, DefinitionSource: run.definitionSource, SessionID: run.sessionID,
 		State: agentrunmodel.RunStateWaitingHuman, SuspendedNode: node.ID, Input: run.input,
 		HumanPrompt: suspension.HumanPrompt, Messages: toSnapshotMessages(suspension.Messages),
 		PendingTool: toSnapshotToolCall(suspension.PendingTool), CompletedNodes: completedNodes,

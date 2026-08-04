@@ -15,7 +15,14 @@ import (
 // WorkflowService runs workflows, single nodes, and resumes suspended runs.
 type WorkflowService interface {
 	Run(ctx context.Context, agentID string, request workflowdto.RunRequest) (<-chan observabilitymodel.Event, error)
+	RunDraft(ctx context.Context, agentID string, request workflowdto.RunRequest) (<-chan observabilitymodel.Event, error)
 	RunNode(
+		ctx context.Context,
+		agentID string,
+		nodeID string,
+		request workflowdto.RunRequest,
+	) (<-chan observabilitymodel.Event, error)
+	RunDraftNode(
 		ctx context.Context,
 		agentID string,
 		nodeID string,
@@ -58,7 +65,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentID, nodeID, nodeRun, ok := h.parseAgentPath(r.URL.Path)
+	agentID, nodeID, draftRun, nodeRun, ok := h.parseAgentPath(r.URL.Path)
 	if !ok {
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
@@ -71,7 +78,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var events <-chan observabilitymodel.Event
-	if nodeRun {
+	if draftRun && nodeRun {
+		events, err = h.service.RunDraftNode(r.Context(), agentID, nodeID, request)
+	} else if draftRun {
+		events, err = h.service.RunDraft(r.Context(), agentID, request)
+	} else if nodeRun {
 		events, err = h.service.RunNode(r.Context(), agentID, nodeID, request)
 	} else {
 		events, err = h.service.Run(r.Context(), agentID, request)
@@ -90,10 +101,10 @@ func (h *Handler) authorized(r *http.Request) bool {
 	return r.Header.Get("X-API-Key") == h.apiKey
 }
 
-func (h *Handler) parseAgentPath(path string) (string, string, bool, bool) {
+func (h *Handler) parseAgentPath(path string) (string, string, bool, bool, bool) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 3 && parts[0] == "agents" && parts[2] == "run" && parts[1] != "" {
-		return parts[1], "", false, true
+		return parts[1], "", false, false, true
 	}
 	if len(parts) == 5 &&
 		parts[0] == "agents" &&
@@ -101,9 +112,25 @@ func (h *Handler) parseAgentPath(path string) (string, string, bool, bool) {
 		parts[4] == "run" &&
 		parts[1] != "" &&
 		parts[3] != "" {
-		return parts[1], parts[3], true, true
+		return parts[1], parts[3], false, true, true
 	}
-	return "", "", false, false
+	if len(parts) == 4 &&
+		parts[0] == "agents" &&
+		parts[1] != "" &&
+		parts[2] == "draft" &&
+		parts[3] == "run" {
+		return parts[1], "", true, false, true
+	}
+	if len(parts) == 6 &&
+		parts[0] == "agents" &&
+		parts[1] != "" &&
+		parts[2] == "draft" &&
+		parts[3] == "nodes" &&
+		parts[4] != "" &&
+		parts[5] == "run" {
+		return parts[1], parts[4], true, true, true
+	}
+	return "", "", false, false, false
 }
 
 func (h *Handler) setCORSHeaders(w http.ResponseWriter) {

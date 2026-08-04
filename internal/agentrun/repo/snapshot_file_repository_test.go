@@ -11,13 +11,14 @@ import (
 func TestSnapshotFileRepositorySurvivesReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snapshots.json")
 	snapshot := model.RunSnapshot{
-		RunID:         "run-a",
-		AgentID:       "demo-agent",
-		SessionID:     "session-a",
-		State:         model.RunStateWaitingHuman,
-		SuspendedNode: "agent",
-		Input:         "hello",
-		HumanPrompt:   "approve?",
+		RunID:            "run-a",
+		AgentID:          "demo-agent",
+		DefinitionSource: model.DefinitionSourceDraft,
+		SessionID:        "session-a",
+		State:            model.RunStateWaitingHuman,
+		SuspendedNode:    "agent",
+		Input:            "hello",
+		HumanPrompt:      "approve?",
 		Messages: []model.SnapshotMessage{
 			{Role: "user", Content: "hello"},
 		},
@@ -42,6 +43,9 @@ func TestSnapshotFileRepositorySurvivesReopen(t *testing.T) {
 	}
 	if loaded.State != model.RunStateWaitingHuman || loaded.SuspendedNode != "agent" {
 		t.Fatalf("loaded snapshot = %#v, want waiting_human at agent", loaded)
+	}
+	if loaded.DefinitionSource != model.DefinitionSourceDraft {
+		t.Fatalf("definition source = %q, want draft", loaded.DefinitionSource)
 	}
 	if loaded.HumanPrompt != "approve?" || len(loaded.Messages) != 1 {
 		t.Fatalf("loaded snapshot lost fields: %#v", loaded)
