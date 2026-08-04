@@ -1,0 +1,91 @@
+{
+  "default_locale": "zh-CN",
+  "locales": [
+    { "id": "zh-CN", "label": "简体中文", "short_label": "中" },
+    { "id": "en-US", "label": "English", "short_label": "EN" }
+  ],
+  "application_types": [
+    {
+      "id": "chatflow",
+      "name": { "zh-CN": "Chatflow", "en-US": "Chatflow" },
+      "description": {
+        "zh-CN": "面向多轮对话的 AI 应用工作流。",
+        "en-US": "An AI application workflow designed for multi-turn conversations."
+      }
+    }
+  ],
+  "node_types": [
+    {
+      "id": "trigger",
+      "name": { "zh-CN": "开始", "en-US": "Start" },
+      "default_name": { "zh-CN": "开始", "en-US": "Start" },
+      "short_description": { "zh-CN": "输入入口", "en-US": "Input entry" },
+      "description": { "zh-CN": "接收工作流输入。", "en-US": "Receives the workflow input." }
+    },
+    {
+      "id": "agent",
+      "name": { "zh-CN": "Agent", "en-US": "Agent" },
+      "default_name": { "zh-CN": "Agent", "en-US": "Agent" },
+      "short_description": { "zh-CN": "模型推理", "en-US": "Model inference" },
+      "description": {
+        "zh-CN": "调用已配置的模型，并按需使用 Skill 或 MCP 工具。",
+        "en-US": "Invokes the configured model and uses Skills or MCP tools when needed."
+      }
+    },
+    {
+      "id": "end",
+      "name": { "zh-CN": "结束", "en-US": "End" },
+      "default_name": { "zh-CN": "结束", "en-US": "End" },
+      "short_description": { "zh-CN": "结果输出", "en-US": "Result output" },
+      "description": { "zh-CN": "返回工作流最终结果。", "en-US": "Returns the final workflow result." }
+    }
+  ],
+  "skills": [
+    {
+      "id": "current_time",
+      "name": { "zh-CN": "当前时间", "en-US": "Current Time" },
+      "description": { "zh-CN": "返回服务器当前 UTC 时间。", "en-US": "Returns the current UTC server time." }
+    },
+    {
+      "id": "simple_calculator",
+      "name": { "zh-CN": "简单计算器", "en-US": "Simple Calculator" },
+      "description": {
+        "zh-CN": "计算包含两个操作数的基础四则运算。",
+        "en-US": "Evaluates basic arithmetic expressions with two operands."
+      }
+    },
+    {
+      "id": "human_handoff",
+      "name": { "zh-CN": "人工转接（HITL）", "en-US": "Human Handoff (HITL)" },
+      "description": {
+        "zh-CN": "暂停运行，等待人工确认或补充输入。",
+        "en-US": "Pauses the run for human confirmation or additional input."
+      }
+    }
+  ],
+  "mcp_servers": [
+    {
+      "id": "demo",
+      "name": { "zh-CN": "演示 MCP 服务", "en-US": "Demo MCP Server" },
+      "description": {
+        "zh-CN": "本地 stdio 服务，提供回显和系统时间工具。",
+        "en-US": "A local stdio server providing echo and system-time tools."
+      },
+      "tools": [
+        {
+          "id": "echo",
+          "name": { "zh-CN": "回显", "en-US": "Echo" },
+          "description": { "zh-CN": "原样返回输入文本。", "en-US": "Returns the provided text." }
+        },
+        {
+          "id": "system_time",
+          "name": { "zh-CN": "系统时间", "en-US": "System Time" },
+          "description": {
+            "zh-CN": "返回 RFC3339 格式的服务器时间。",
+            "en-US": "Returns the server time in RFC3339 format."
+          }
+        }
+      ]
+    }
+  ]
+}
