@@ -160,6 +160,57 @@ func TestRunNodeExecutesSingleAgentNode(t *testing.T) {
 	}
 }
 
+func TestDraftDebugRunsUseDraftDefinition(t *testing.T) {
+	published := validWorkflowDefinition()
+	draft := validWorkflowDefinition()
+	draft.Nodes[1].AgentConfig.Provider = "deepseek"
+	draft.Nodes[1].AgentConfig.ModelID = "deepseek-v4-flash"
+	dslReader := staticDSLReader{definition: published, draft: draft}
+	agentRunner := &recordingAgentRunner{responseText: "draft:hello"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.RunDraft(
+		context.Background(),
+		"demo-agent",
+		workflowdto.RunRequest{Input: "hello"},
+	)
+	if err != nil {
+		t.Fatalf("RunDraft returned error: %v", err)
+	}
+	_ = collectEvents(events)
+	if agentRunner.lastRequest.Config.Provider != "deepseek" || agentRunner.lastRequest.Config.ModelID != "deepseek-v4-flash" {
+		t.Fatalf("draft workflow config = %#v, want DeepSeek draft config", agentRunner.lastRequest.Config)
+	}
+
+	events, err = service.RunDraftNode(
+		context.Background(),
+		"demo-agent",
+		"agent",
+		workflowdto.RunRequest{Input: "hello"},
+	)
+	if err != nil {
+		t.Fatalf("RunDraftNode returned error: %v", err)
+	}
+	_ = collectEvents(events)
+	if agentRunner.lastRequest.Config.Provider != "deepseek" || agentRunner.lastRequest.Config.ModelID != "deepseek-v4-flash" {
+		t.Fatalf("draft node config = %#v, want DeepSeek draft config", agentRunner.lastRequest.Config)
+	}
+
+	events, err = service.RunNode(
+		context.Background(),
+		"demo-agent",
+		"agent",
+		workflowdto.RunRequest{Input: "hello"},
+	)
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	_ = collectEvents(events)
+	if agentRunner.lastRequest.Config.Provider != "anthropic" {
+		t.Fatalf("published node provider = %q, want anthropic", agentRunner.lastRequest.Config.Provider)
+	}
+}
+
 func TestRunPassesSessionIDToAgentNode(t *testing.T) {
 	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
 	agentRunner := &recordingAgentRunner{responseText: "agent:hello"}
@@ -201,11 +252,21 @@ func TestRunRecordsTraceEvents(t *testing.T) {
 
 type staticDSLReader struct {
 	definition *agentdsldto.AgentDefinition
+	draft      *agentdsldto.AgentDefinition
 }
 
 func (r staticDSLReader) GetDefinition(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error) {
 	_ = ctx
 	_ = agentID
+	return r.definition, nil
+}
+
+func (r staticDSLReader) GetDraft(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error) {
+	_ = ctx
+	_ = agentID
+	if r.draft != nil {
+		return r.draft, nil
+	}
 	return r.definition, nil
 }
 
