@@ -60,6 +60,29 @@ func (r *FileRepository) ListTrace(ctx context.Context, runID string) ([]model.E
 	_ = ctx
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	events, err := r.listEventsLocked()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]model.Event, 0)
+	for _, event := range events {
+		if event.RunID == runID {
+			result = append(result, event)
+		}
+	}
+	return result, nil
+}
+
+// ListEvents returns all persisted events so the service can build run-level
+// projections and apply filters consistently across repository implementations.
+func (r *FileRepository) ListEvents(ctx context.Context) ([]model.Event, error) {
+	_ = ctx
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.listEventsLocked()
+}
+
+func (r *FileRepository) listEventsLocked() ([]model.Event, error) {
 
 	file, err := os.Open(r.path)
 	if err != nil {
@@ -77,14 +100,13 @@ func (r *FileRepository) ListTrace(ctx context.Context, runID string) ([]model.E
 
 	events := []model.Event{}
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
 	for scanner.Scan() {
 		var event model.Event
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			return nil, fmt.Errorf("decode trace event: %w", err)
 		}
-		if event.RunID == runID {
-			events = append(events, event)
-		}
+		events = append(events, event)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("scan trace store: %w", err)
