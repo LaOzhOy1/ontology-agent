@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { bezierPath, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
+import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
 
 const nodes = [
   { id: "start", type: "trigger", x: 0, y: 0, config: {} },
@@ -61,6 +61,17 @@ test("connection validation detects a graph cycle", () => {
 
 test("bezierPath bends correctly even when the target is behind the source", () => {
   assert.equal(bezierPath({ x: 300, y: 20 }, { x: 100, y: 80 }), "M 300 20 C 400 20, 0 80, 100 80");
+});
+
+test("edge geometry provides a canvas-level hit-test fallback", () => {
+  const graphNodes = [
+    { id: "a", type: "agent", x: 0, y: 0, config: {} },
+    { id: "b", type: "end", x: 300, y: 0, config: {} },
+  ];
+  const edges = [{ id: "a-b", source: "a", target: "b" }];
+  const nodeSize = { width: 208, height: 92 };
+  assert.equal(hitTestEdge(graphNodes, edges, { x: 254, y: 55 }, nodeSize, 11), "a-b");
+  assert.equal(hitTestEdge(graphNodes, edges, { x: 254, y: 70 }, nodeSize, 11), null);
 });
 
 test("the transparent node layer does not block edge hit targets", () => {

@@ -38,7 +38,7 @@ import {
   screenToFlow,
   zoomAtPoint,
 } from "./canvas-viewport.js";
-import { bezierPath, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
+import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
 import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
 
 const NODE_DEFS = Object.fromEntries(
@@ -1231,6 +1231,7 @@ function renderEdges() {
       event.preventDefault();
       event.stopPropagation();
       selectEdge(edge.id);
+      els.canvas.focus({ preventScroll: true });
       render();
     });
     els.edgeLayer.appendChild(hitArea);
@@ -2786,6 +2787,22 @@ function canvasPoint(clientX, clientY) {
 function onCanvasPointerDown(event) {
   if (![0, 1].includes(event.button) || event.target.closest("[data-canvas-control]")) return;
   if (event.target.closest(".workflow-node") && event.button === 0 && !spacePressed) return;
+  if (event.button === 0 && !spacePressed) {
+    const edgeID = hitTestEdge(
+      state.nodes,
+      state.edges,
+      canvasPoint(event.clientX, event.clientY),
+      { width: WORKFLOW_NODE_WIDTH, height: WORKFLOW_NODE_HEIGHT },
+      11 / state.viewport.zoom,
+    );
+    if (edgeID) {
+      event.preventDefault();
+      selectEdge(edgeID);
+      els.canvas.focus({ preventScroll: true });
+      render();
+      return;
+    }
+  }
   event.preventDefault();
   if (!event.target.closest(".workflow-node")) {
     selectedNodeId = null;
