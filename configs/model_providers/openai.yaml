@@ -1,0 +1,67 @@
+id: openai
+label: OpenAI
+order: 20
+adapter: responses
+
+endpoint:
+  default_base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+  base_url_env: OPENAI_BASE_URL
+  default_model_env: OPENAI_MODEL
+
+env_fallbacks:
+  - when: { LLM_PROVIDER: openai }
+    api_key_env: LLM_API_KEY
+    base_url_env: LLM_BASE_URL
+    default_model_env: LLM_MODEL
+
+default_model: gpt-5.4
+
+discovery:
+  include_patterns:
+    - '^gpt-'
+    - '^o[0-9]'
+  exclude_patterns:
+    - '(?i)(audio|realtime|transcribe|tts|image|embedding|moderation)'
+
+models:
+  - { id: gpt-5.5, label: GPT-5.5, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.5-pro, label: GPT-5.5 Pro, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.4, label: GPT-5.4, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.4-pro, label: GPT-5.4 Pro, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.2-chat-latest, label: GPT-5.2 Chat, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.2, label: GPT-5.2, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.2-pro, label: GPT-5.2 Pro, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.1-chat-latest, label: GPT-5.1 Chat, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5.1, label: GPT-5.1, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5-chat-latest, label: GPT-5 Chat, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5, label: GPT-5, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5-mini, label: GPT-5 Mini, capabilities: { tools: true, reasoning: true } }
+  - { id: gpt-5-nano, label: GPT-5 Nano, capabilities: { tools: true, reasoning: true } }
+  - id: gpt-4.1
+    label: GPT-4.1
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 0.3 }
+  - id: gpt-4.1-mini
+    label: GPT-4.1 Mini
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 0.3 }
+  - id: gpt-4.1-nano
+    label: GPT-4.1 Nano
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 0.3 }
+  - id: gpt-4o
+    label: GPT-4o
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 0.3 }
+  - id: gpt-4o-mini
+    label: GPT-4o Mini
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 0.3 }
+  - { id: o3, label: o3, capabilities: { tools: true, reasoning: true } }
+  - { id: o3-mini, label: o3 mini, capabilities: { tools: true, reasoning: true } }

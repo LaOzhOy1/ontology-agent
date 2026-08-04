@@ -1,0 +1,234 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"ontofly/internal/agentrun/dto"
+	sessiondto "ontofly/internal/session/dto"
+	sessionmodel "ontofly/internal/session/model"
+	skilldto "ontofly/internal/skill/dto"
+)
+
+func TestRunAgentReadsHistoryAndPersistsTurn(t *testing.T) {
+	adapter := &recordingAdapter{responseText: "assistant answer"}
+	memory := &recordingSessionMemory{
+		messages: []sessiondto.Message{
+			{
+				ID:        1,
+				SessionID: "session-a",
+				Role:      sessionmodel.RoleUser,
+				Content:   "first input",
+				CreatedAt: time.Now().UTC(),
+			},
+			{
+				ID:        2,
+				SessionID: "session-a",
+				Role:      sessionmodel.RoleAssistant,
+				Content:   "first answer",
+				CreatedAt: time.Now().UTC(),
+			},
+		},
+	}
+	service := New(adapter, memory)
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID:     "run-a",
+		NodeID:    "agent",
+		SessionID: "session-a",
+		Input:     "second input",
+		Config: dto.AgentConfig{
+			Provider: "anthropic",
+			ModelID:  "claude-3-5-sonnet-latest",
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "assistant answer" {
+		t.Fatalf("response text = %q, want assistant answer", response.Text)
+	}
+	if len(adapter.lastRequest.Messages) != 3 {
+		t.Fatalf("message count = %d, want 3", len(adapter.lastRequest.Messages))
+	}
+	if adapter.lastRequest.Messages[0].Content != "first input" ||
+		adapter.lastRequest.Messages[2].Content != "second input" {
+		t.Fatalf("messages = %#v, want history plus current input", adapter.lastRequest.Messages)
+	}
+	if len(memory.appended) != 2 {
+		t.Fatalf("append count = %d, want 2", len(memory.appended))
+	}
+	if memory.appended[0].Role != sessionmodel.RoleUser || memory.appended[1].Role != sessionmodel.RoleAssistant {
+		t.Fatalf("appended roles = %#v, want user then assistant", memory.appended)
+	}
+}
+
+func TestRunAgentDispatchesToolCalls(t *testing.T) {
+	adapter := &toolLoopAdapter{}
+	skills := &recordingSkillDispatcher{}
+	service := New(adapter, nil, skills)
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID:  "run-a",
+		NodeID: "agent",
+		Input:  "what time is it?",
+		Config: dto.AgentConfig{
+			Provider: "anthropic",
+			ModelID:  "claude-3-5-sonnet-latest",
+			SkillIDs: []string{"current_time"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "final answer" {
+		t.Fatalf("response text = %q, want final answer", response.Text)
+	}
+	if skills.dispatchedName != "current_time" {
+		t.Fatalf("dispatched skill = %q, want current_time", skills.dispatchedName)
+	}
+	if len(adapter.requests) != 2 {
+		t.Fatalf("invoke count = %d, want 2", len(adapter.requests))
+	}
+	if len(adapter.requests[0].Tools) != 1 {
+		t.Fatalf("tool count = %d, want 1", len(adapter.requests[0].Tools))
+	}
+	if adapter.requests[1].Messages[len(adapter.requests[1].Messages)-1].Role != "tool" {
+		t.Fatalf("last role = %q, want tool", adapter.requests[1].Messages[len(adapter.requests[1].Messages)-1].Role)
+	}
+	if len(response.Invocations) != 3 {
+		t.Fatalf("invocation count = %d, want 3", len(response.Invocations))
+	}
+	if response.Invocations[0].Kind != "llm" || response.Invocations[0].Round != 1 {
+		t.Fatalf("first invocation = %#v, want round-one llm", response.Invocations[0])
+	}
+	if response.Invocations[1].Kind != "skill" || response.Invocations[1].Name != "current_time" {
+		t.Fatalf("second invocation = %#v, want current_time skill", response.Invocations[1])
+	}
+	if response.Invocations[2].Kind != "llm" || response.Invocations[2].Output != "final answer" {
+		t.Fatalf("third invocation = %#v, want final llm answer", response.Invocations[2])
+	}
+}
+
+func TestRunAgentRoutesDeepSeekProvider(t *testing.T) {
+	deepSeek := &recordingAdapter{responseText: "deepseek answer"}
+	service := New(&recordingAdapter{responseText: "anthropic answer"}, nil).WithAdapter("deepseek", deepSeek)
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID:  "run-deepseek",
+		NodeID: "agent",
+		Input:  "hello",
+		Config: dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "deepseek answer" || deepSeek.lastRequest.Config.Provider != "deepseek" {
+		t.Fatalf("response=%#v request=%#v", response, deepSeek.lastRequest)
+	}
+}
+
+func TestRunAgentRoutesOpenAIProvider(t *testing.T) {
+	openAI := &recordingAdapter{responseText: "openai answer"}
+	service := New(&recordingAdapter{responseText: "anthropic answer"}, nil).WithAdapter("openai", openAI)
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID:  "run-openai",
+		NodeID: "agent",
+		Input:  "hello",
+		Config: dto.AgentConfig{Provider: "openai", ModelID: "gpt-5.4"},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "openai answer" || openAI.lastRequest.Config.Provider != "openai" {
+		t.Fatalf("response=%#v request=%#v", response, openAI.lastRequest)
+	}
+}
+
+type recordingAdapter struct {
+	responseText string
+	lastRequest  dto.InvokeRequest
+}
+
+func (a *recordingAdapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {
+	_ = ctx
+	a.lastRequest = request
+	return &dto.RunAgentResponse{Text: a.responseText}, nil
+}
+
+type toolLoopAdapter struct {
+	requests []dto.InvokeRequest
+}
+
+func (a *toolLoopAdapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {
+	_ = ctx
+	a.requests = append(a.requests, request)
+	if len(a.requests) == 1 {
+		return &dto.RunAgentResponse{
+			ToolCalls: []dto.ToolCall{
+				{
+					Name:      "current_time",
+					Arguments: map[string]any{},
+				},
+			},
+		}, nil
+	}
+	return &dto.RunAgentResponse{Text: "final answer"}, nil
+}
+
+type recordingSkillDispatcher struct {
+	dispatchedName string
+}
+
+func (d *recordingSkillDispatcher) ListAllowed(
+	ctx context.Context,
+	allowedSkillIDs []string,
+) ([]skilldto.Skill, error) {
+	_ = ctx
+	result := make([]skilldto.Skill, 0, len(allowedSkillIDs))
+	for _, name := range allowedSkillIDs {
+		result = append(result, skilldto.Skill{
+			Name:        name,
+			Description: "test skill",
+			Parameters:  map[string]any{"type": "object"},
+		})
+	}
+	return result, nil
+}
+
+func (d *recordingSkillDispatcher) Dispatch(
+	ctx context.Context,
+	request skilldto.DispatchRequest,
+) (*skilldto.DispatchResponse, error) {
+	_ = ctx
+	d.dispatchedName = request.Name
+	return &skilldto.DispatchResponse{Content: "tool result"}, nil
+}
+
+type recordingSessionMemory struct {
+	messages []sessiondto.Message
+	appended []sessiondto.AppendMessageRequest
+}
+
+func (m *recordingSessionMemory) ListMessages(ctx context.Context, sessionID string) ([]sessiondto.Message, error) {
+	_ = ctx
+	_ = sessionID
+	return m.messages, nil
+}
+
+func (m *recordingSessionMemory) AppendMessage(
+	ctx context.Context,
+	request sessiondto.AppendMessageRequest,
+) (*sessiondto.Message, error) {
+	_ = ctx
+	m.appended = append(m.appended, request)
+	return &sessiondto.Message{
+		ID:        int64(len(m.appended)),
+		SessionID: request.SessionID,
+		Role:      request.Role,
+		Content:   request.Content,
+		CreatedAt: time.Now().UTC(),
+	}, nil
+}

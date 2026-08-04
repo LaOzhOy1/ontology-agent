@@ -1,0 +1,102 @@
+// Package dto defines Agent runtime transfer objects.
+package dto
+
+import "time"
+
+// AgentConfig contains model adapter settings for one agent node.
+type AgentConfig struct {
+	Provider         string
+	ModelID          string
+	SystemPrompt     string
+	Temperature      float64
+	SkillIDs         []string
+	MCPServerIDs     []string
+	MCPToolWhitelist []string
+	HITL             bool
+}
+
+// Message contains one conversational turn passed to a model adapter.
+type Message struct {
+	Role       string `json:"role"`
+	Content    string `json:"content"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	ToolName   string `json:"tool_name,omitempty"`
+	// ToolArguments preserves the assistant function-call payload for exact
+	// OpenAI-compatible round trips after the tool result is appended.
+	ToolArguments map[string]any `json:"tool_arguments,omitempty"`
+}
+
+// Invocation records one model, Skill, or MCP call performed inside an Agent node.
+type Invocation struct {
+	Kind       string    `json:"kind"`
+	Name       string    `json:"name"`
+	Round      int       `json:"round"`
+	Status     string    `json:"status"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
+	Input      any       `json:"input,omitempty"`
+	Output     any       `json:"output,omitempty"`
+	Error      string    `json:"error,omitempty"`
+}
+
+// ToolDefinition describes a callable tool exposed to the model adapter.
+type ToolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+// ToolCall asks the runtime to execute one tool.
+type ToolCall struct {
+	ID        string         `json:"id,omitempty"`
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments,omitempty"`
+}
+
+// Suspension carries the runtime state captured when an agent node pauses for human input.
+type Suspension struct {
+	Messages    []Message
+	PendingTool ToolCall
+	HumanPrompt string
+}
+
+// RunAgentRequest asks the runtime service to execute one agent node.
+type RunAgentRequest struct {
+	RunID     string
+	NodeID    string
+	SessionID string
+	Input     string
+	Config    AgentConfig
+}
+
+// RunAgentResponse contains the adapter text output.
+type RunAgentResponse struct {
+	Text        string
+	ToolCalls   []ToolCall
+	Invocations []Invocation
+	// Suspended is true when the agent paused mid tool loop for human input.
+	Suspended  bool
+	Suspension *Suspension
+}
+
+// ResumeAgentRequest continues a suspended agent tool loop with human input.
+type ResumeAgentRequest struct {
+	RunID       string
+	NodeID      string
+	SessionID   string
+	Input       string
+	HumanInput  string
+	Config      AgentConfig
+	Messages    []Message
+	PendingTool ToolCall
+}
+
+// InvokeRequest is the fully assembled model adapter request.
+type InvokeRequest struct {
+	RunID    string
+	NodeID   string
+	Input    string
+	Config   AgentConfig
+	Messages []Message
+	Tools    []ToolDefinition
+}

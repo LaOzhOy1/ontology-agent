@@ -1,0 +1,445 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	agentdsldto "ontofly/internal/agentdsl/dto"
+	agentrundto "ontofly/internal/agentrun/dto"
+	observabilitymodel "ontofly/internal/observability/model"
+	workflowdto "ontofly/internal/workflow/dto"
+)
+
+func TestRunExecutesLinearChain(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "agent:hello"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{Input: "hello"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+
+	if len(collected) != 6 {
+		t.Fatalf("event count = %d, want 6", len(collected))
+	}
+	assertEvent(t, collected[0], "trigger", "trigger", observabilitymodel.EventStatusStarted)
+	assertEvent(t, collected[1], "trigger", "trigger", observabilitymodel.EventStatusCompleted)
+	assertEvent(t, collected[2], "agent", "agent", observabilitymodel.EventStatusStarted)
+	assertEvent(t, collected[3], "agent", "agent", observabilitymodel.EventStatusCompleted)
+	assertEvent(t, collected[4], "end", "end", observabilitymodel.EventStatusStarted)
+	assertEvent(t, collected[5], "end", "end", observabilitymodel.EventStatusCompleted)
+
+	if collected[5].Output != "agent:hello" {
+		t.Fatalf("end output = %#v, want agent:hello", collected[5].Output)
+	}
+	if agentRunner.lastRequest.Input != "hello" {
+		t.Fatalf("agent input = %q, want hello", agentRunner.lastRequest.Input)
+	}
+	if collected[0].RunID == "" {
+		t.Fatal("run id is empty")
+	}
+	for _, event := range collected {
+		if event.RunID != collected[0].RunID {
+			t.Fatalf("run id = %q, want %q", event.RunID, collected[0].RunID)
+		}
+	}
+}
+
+func TestRunExecutesParallelAgentBranches(t *testing.T) {
+	dslReader := staticDSLReader{definition: parallelWorkflowDefinition(agentdsldto.FailureStrategyFailFast)}
+	agentRunner := newParallelRecordingAgentRunner(40 * time.Millisecond)
+	service := NewWithConfig(dslReader, agentRunner, nil, 3)
+
+	events, err := service.Run(context.Background(), "parallel-agent", workflowdto.RunRequest{Input: "hello"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+
+	if agentRunner.maxActive < 2 {
+		t.Fatalf("max active agents = %d, want at least 2", agentRunner.maxActive)
+	}
+	if statusCount(collected, observabilitymodel.EventStatusCompleted) != 5 {
+		t.Fatalf("completed count = %d, want 5", statusCount(collected, observabilitymodel.EventStatusCompleted))
+	}
+	endCompleted := findEvent(collected, "end", observabilitymodel.EventStatusCompleted)
+	if endCompleted == nil {
+		t.Fatal("end completed event not found")
+	}
+	output, ok := endCompleted.Output.(map[string]any)
+	if !ok {
+		t.Fatalf("end output = %#v, want fan-in map", endCompleted.Output)
+	}
+	branchOutputs, ok := output["outputs"].(map[string]any)
+	if !ok || len(branchOutputs) != 3 {
+		t.Fatalf("branch outputs = %#v, want three branch outputs", output["outputs"])
+	}
+}
+
+func TestRunFailFastStopsBeforeFanIn(t *testing.T) {
+	dslReader := staticDSLReader{definition: parallelWorkflowDefinition(agentdsldto.FailureStrategyFailFast)}
+	agentRunner := newParallelRecordingAgentRunner(1 * time.Millisecond)
+	agentRunner.failNodeID = "agent_b"
+	service := NewWithConfig(dslReader, agentRunner, nil, 3)
+
+	events, err := service.Run(context.Background(), "parallel-agent", workflowdto.RunRequest{Input: "hello"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+
+	if findEvent(collected, "agent_b", observabilitymodel.EventStatusFailed) == nil {
+		t.Fatal("agent_b failed event not found")
+	}
+	if findEvent(collected, "end", observabilitymodel.EventStatusCompleted) != nil {
+		t.Fatal("end completed under fail_fast, want workflow to stop")
+	}
+}
+
+func TestRunBestEffortContinuesToFanIn(t *testing.T) {
+	dslReader := staticDSLReader{definition: parallelWorkflowDefinition(agentdsldto.FailureStrategyBestEffort)}
+	agentRunner := newParallelRecordingAgentRunner(1 * time.Millisecond)
+	agentRunner.failNodeID = "agent_b"
+	service := NewWithConfig(dslReader, agentRunner, nil, 3)
+
+	events, err := service.Run(context.Background(), "parallel-agent", workflowdto.RunRequest{Input: "hello"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+
+	endCompleted := findEvent(collected, "end", observabilitymodel.EventStatusCompleted)
+	if endCompleted == nil {
+		t.Fatal("end completed event not found")
+	}
+	output, ok := endCompleted.Output.(map[string]any)
+	if !ok {
+		t.Fatalf("end output = %#v, want fan-in map", endCompleted.Output)
+	}
+	branchErrors, ok := output["errors"].(map[string]string)
+	if !ok {
+		t.Fatalf("branch errors = %#v, want error map", output["errors"])
+	}
+	if !strings.Contains(branchErrors["agent_b"], "planned failure") {
+		t.Fatalf("agent_b error = %q, want planned failure", branchErrors["agent_b"])
+	}
+}
+
+func TestRunNodeExecutesSingleAgentNode(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "single:hello"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.RunNode(
+		context.Background(),
+		"demo-agent",
+		"agent",
+		workflowdto.RunRequest{Input: "hello"},
+	)
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	collected := collectEvents(events)
+
+	if len(collected) != 2 {
+		t.Fatalf("event count = %d, want 2", len(collected))
+	}
+	assertEvent(t, collected[0], "agent", "agent", observabilitymodel.EventStatusStarted)
+	assertEvent(t, collected[1], "agent", "agent", observabilitymodel.EventStatusCompleted)
+	if collected[1].Output != "single:hello" {
+		t.Fatalf("agent output = %#v, want single:hello", collected[1].Output)
+	}
+	if agentRunner.lastRequest.NodeID != "agent" {
+		t.Fatalf("agent node id = %q, want agent", agentRunner.lastRequest.NodeID)
+	}
+}
+
+func TestRunPassesSessionIDToAgentNode(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "agent:hello"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{
+		Input:     "hello",
+		SessionID: "session-a",
+	})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	_ = collectEvents(events)
+
+	if agentRunner.lastRequest.SessionID != "session-a" {
+		t.Fatalf("session id = %q, want session-a", agentRunner.lastRequest.SessionID)
+	}
+}
+
+func TestRunRecordsTraceEvents(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "agent:hello"}
+	sink := &recordingEventSink{}
+	service := NewWithConfig(dslReader, agentRunner, nil, 4, sink)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{Input: "hello"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+
+	if len(sink.events) != len(collected) {
+		t.Fatalf("recorded events = %d, want %d", len(sink.events), len(collected))
+	}
+	if sink.events[0].NodeID != "trigger" || sink.events[len(sink.events)-1].NodeID != "end" {
+		t.Fatalf("recorded events = %#v, want trigger through end", sink.events)
+	}
+}
+
+type staticDSLReader struct {
+	definition *agentdsldto.AgentDefinition
+}
+
+func (r staticDSLReader) GetDefinition(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error) {
+	_ = ctx
+	_ = agentID
+	return r.definition, nil
+}
+
+type recordingAgentRunner struct {
+	responseText string
+	lastRequest  agentrundto.RunAgentRequest
+}
+
+type recordingEventSink struct {
+	events []observabilitymodel.Event
+}
+
+func (s *recordingEventSink) RecordEvent(ctx context.Context, event observabilitymodel.Event) error {
+	_ = ctx
+	s.events = append(s.events, event)
+	return nil
+}
+
+func (r *recordingAgentRunner) RunAgent(
+	ctx context.Context,
+	request agentrundto.RunAgentRequest,
+) (*agentrundto.RunAgentResponse, error) {
+	_ = ctx
+	r.lastRequest = request
+	return &agentrundto.RunAgentResponse{Text: r.responseText}, nil
+}
+
+func (r *recordingAgentRunner) ResumeAgent(
+	ctx context.Context,
+	request agentrundto.ResumeAgentRequest,
+) (*agentrundto.RunAgentResponse, error) {
+	_ = ctx
+	return &agentrundto.RunAgentResponse{Text: r.responseText}, nil
+}
+
+type parallelRecordingAgentRunner struct {
+	delay      time.Duration
+	failNodeID string
+
+	mu        sync.Mutex
+	active    int
+	maxActive int
+}
+
+func newParallelRecordingAgentRunner(delay time.Duration) *parallelRecordingAgentRunner {
+	return &parallelRecordingAgentRunner{
+		delay: delay,
+	}
+}
+
+func (r *parallelRecordingAgentRunner) RunAgent(
+	ctx context.Context,
+	request agentrundto.RunAgentRequest,
+) (*agentrundto.RunAgentResponse, error) {
+	r.mu.Lock()
+	r.active++
+	if r.active > r.maxActive {
+		r.maxActive = r.active
+	}
+	r.mu.Unlock()
+
+	timer := time.NewTimer(r.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		r.decrement()
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	r.decrement()
+
+	if request.NodeID == r.failNodeID {
+		return nil, fmt.Errorf("planned failure for %s", request.NodeID)
+	}
+	return &agentrundto.RunAgentResponse{Text: "output:" + request.NodeID}, nil
+}
+
+func (r *parallelRecordingAgentRunner) ResumeAgent(
+	ctx context.Context,
+	request agentrundto.ResumeAgentRequest,
+) (*agentrundto.RunAgentResponse, error) {
+	_ = ctx
+	return &agentrundto.RunAgentResponse{Text: "resumed:" + request.NodeID}, nil
+}
+
+func (r *parallelRecordingAgentRunner) decrement() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.active--
+}
+
+func collectEvents(events <-chan observabilitymodel.Event) []observabilitymodel.Event {
+	collected := []observabilitymodel.Event{}
+	for event := range events {
+		collected = append(collected, event)
+	}
+	return collected
+}
+
+func assertEvent(
+	t *testing.T,
+	event observabilitymodel.Event,
+	nodeID string,
+	nodeType string,
+	status observabilitymodel.EventStatus,
+) {
+	t.Helper()
+	if event.NodeID != nodeID {
+		t.Fatalf("node id = %q, want %q", event.NodeID, nodeID)
+	}
+	if event.NodeType != nodeType {
+		t.Fatalf("node type = %q, want %q", event.NodeType, nodeType)
+	}
+	if event.Status != status {
+		t.Fatalf("status = %q, want %q", event.Status, status)
+	}
+}
+
+func statusCount(events []observabilitymodel.Event, status observabilitymodel.EventStatus) int {
+	count := 0
+	for _, event := range events {
+		if event.Status == status {
+			count++
+		}
+	}
+	return count
+}
+
+func findEvent(
+	events []observabilitymodel.Event,
+	nodeID string,
+	status observabilitymodel.EventStatus,
+) *observabilitymodel.Event {
+	for index := range events {
+		if events[index].NodeID == nodeID && events[index].Status == status {
+			return &events[index]
+		}
+	}
+	return nil
+}
+
+func validWorkflowDefinition() *agentdsldto.AgentDefinition {
+	return &agentdsldto.AgentDefinition{
+		ID: "demo-agent",
+		Nodes: []agentdsldto.Node{
+			{
+				ID:   "trigger",
+				Type: agentdsldto.NodeTypeTrigger,
+			},
+			{
+				ID:   "agent",
+				Type: agentdsldto.NodeTypeAgent,
+				Config: agentdsldto.AgentConfig{
+					Provider:     "anthropic",
+					ModelID:      "claude-3-5-sonnet-latest",
+					SystemPrompt: "Answer directly.",
+					Temperature:  0.2,
+				},
+			},
+			{
+				ID:   "end",
+				Type: agentdsldto.NodeTypeEnd,
+			},
+		},
+		Edges: []agentdsldto.Edge{
+			{
+				From: "trigger",
+				To:   "agent",
+			},
+			{
+				From: "agent",
+				To:   "end",
+			},
+		},
+	}
+}
+
+func parallelWorkflowDefinition(strategy agentdsldto.FailureStrategy) *agentdsldto.AgentDefinition {
+	return &agentdsldto.AgentDefinition{
+		ID: "parallel-agent",
+		Execution: agentdsldto.ExecutionConfig{
+			FailureStrategy: strategy,
+		},
+		Nodes: []agentdsldto.Node{
+			{
+				ID:   "trigger",
+				Type: agentdsldto.NodeTypeTrigger,
+			},
+			agentNode("agent_a"),
+			agentNode("agent_b"),
+			agentNode("agent_c"),
+			{
+				ID:   "end",
+				Type: agentdsldto.NodeTypeEnd,
+			},
+		},
+		Edges: []agentdsldto.Edge{
+			{
+				From: "trigger",
+				To:   "agent_a",
+			},
+			{
+				From: "trigger",
+				To:   "agent_b",
+			},
+			{
+				From: "trigger",
+				To:   "agent_c",
+			},
+			{
+				From: "agent_a",
+				To:   "end",
+			},
+			{
+				From: "agent_b",
+				To:   "end",
+			},
+			{
+				From: "agent_c",
+				To:   "end",
+			},
+		},
+	}
+}
+
+func agentNode(id string) agentdsldto.Node {
+	return agentdsldto.Node{
+		ID:   id,
+		Type: agentdsldto.NodeTypeAgent,
+		Config: agentdsldto.AgentConfig{
+			Provider:     "anthropic",
+			ModelID:      "claude-3-5-sonnet-latest",
+			SystemPrompt: "Answer directly.",
+			Temperature:  0.2,
+		},
+	}
+}

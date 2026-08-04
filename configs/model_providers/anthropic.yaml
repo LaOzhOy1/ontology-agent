@@ -1,0 +1,37 @@
+id: anthropic
+label: Claude
+order: 10
+adapter: messages
+
+endpoint:
+  default_base_url: https://api.anthropic.com/v1
+  api_key_env: ANTHROPIC_API_KEY
+  default_model_env: ANTHROPIC_MODEL
+
+default_model: claude-3-5-sonnet-latest
+
+discovery:
+  include_patterns:
+    - '^claude-'
+
+models:
+  - id: claude-3-5-sonnet-latest
+    label: Claude 3.5 Sonnet
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 1, step: 0.1, default: 0.3 }
+  - id: claude-sonnet-4-5
+    label: Claude Sonnet 4.5
+    capabilities: { tools: true, reasoning: true }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 1, step: 0.1, default: 0.3 }
+  - id: claude-opus-4-1
+    label: Claude Opus 4.1
+    capabilities: { tools: true, reasoning: true }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 1, step: 0.1, default: 0.3 }
+  - id: claude-haiku-4-5
+    label: Claude Haiku 4.5
+    capabilities: { tools: true, reasoning: true }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 1, step: 0.1, default: 0.3 }
