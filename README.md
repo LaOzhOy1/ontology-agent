@@ -1,2 +1,192 @@
-# ontofly
+# OntoFly / OntoAgent
 
+This repository contains the Go orchestration backend and the dark B2B workflow editor for OntoAgent.
+
+Project standards and architecture documents are indexed in [`docs/README.md`](docs/README.md). Model providers must follow [`docs/model-provider-guide.md`](docs/model-provider-guide.md).
+
+## Run
+
+```sh
+make run
+```
+
+The default API key is `dev-api-key`, configured in `configs/app.json`.
+
+```sh
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"hello"}'
+```
+
+Session memory:
+
+```sh
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_id":"session-a","input":"remember that the release is Friday"}'
+
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"session_id":"session-a","input":"what did I say?"}'
+```
+
+Single-node debug:
+
+```sh
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/nodes/agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"hello"}'
+```
+
+Health check:
+
+```sh
+curl http://127.0.0.1:8080/healthz
+```
+
+Session messages:
+
+```sh
+curl -s http://127.0.0.1:8080/sessions/session-a/messages \
+  -H 'X-API-Key: dev-api-key'
+```
+
+Draft and publish:
+
+```sh
+curl -s http://127.0.0.1:8080/agents/demo-agent/draft \
+  -H 'X-API-Key: dev-api-key'
+
+curl -s -X POST http://127.0.0.1:8080/agents/demo-agent/publish \
+  -H 'X-API-Key: dev-api-key'
+
+curl -s http://127.0.0.1:8080/agents/demo-agent/versions \
+  -H 'X-API-Key: dev-api-key'
+```
+
+Skill call through the local fallback tool loop:
+
+```sh
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"what time is it now?"}'
+
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"calculate 2*3"}'
+```
+
+Parallel fan-out/fan-in example:
+
+```sh
+ONTOAGENT_AGENT_DSL_PATH=examples/agent_parallel.json make run
+
+curl -N -X POST http://127.0.0.1:8080/agents/parallel-agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"hello"}'
+```
+
+The parallel example uses `execution.failure_strategy` in the DSL. Supported values are `fail_fast` and `best_effort`.
+
+Execution trace:
+
+```sh
+curl -s http://127.0.0.1:8080/runs/<run_id>/trace \
+  -H 'X-API-Key: dev-api-key'
+```
+
+## Configuration
+
+`cmd/api` loads an optional root `.env`, then reads `configs/app.json`. Process-level environment variables take precedence. Supported variables include:
+
+- `ONTOAGENT_ADDR`
+- `ONTOAGENT_API_KEY`
+- `ONTOAGENT_AGENT_DSL_PATH`
+- `ONTOAGENT_DEFINITION_STORE_PATH`
+- `ONTOAGENT_SESSION_STORE_PATH`
+- `ONTOAGENT_TRACE_STORE_PATH`
+- `ONTOAGENT_SNAPSHOT_STORE_PATH`
+- `ONTOAGENT_MODEL_PROVIDER_PATH`
+- `ONTOAGENT_UI_CATALOG_PATH`
+- `ONTOAGENT_POSTGRES_DSN`
+- `ANTHROPIC_API_KEY`
+- `ANTHROPIC_MODEL`
+- `OPENAI_API_KEY`
+- `OPENAI_BASE_URL`
+- `OPENAI_MODEL`
+- `DEEPSEEK_API_KEY`
+- `DEEPSEEK_BASE_URL` (defaults to `https://api.deepseek.com`)
+- `DEEPSEEK_MODEL`
+- `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (used only by the provider selected in `LLM_PROVIDER`)
+- `ONTOAGENT_DOTENV_PATH` (loads a shared external dotenv without copying secrets)
+
+Provider metadata is loaded from `configs/model_providers/*.yaml`. These manifests are the only source for model IDs, defaults, capabilities, parameter ranges, environment variable names, and discovery filters. The Web editor consumes `GET /model-providers` and does not maintain a second model catalog.
+
+Localized application type, node, Skill, MCP server, and MCP tool presentation metadata is loaded from `configs/ui_catalog.json`. The Web editor consumes `GET /ui-catalog`; fixed interface copy remains in `web/i18n.js`. See `docs/development/internationalization.md` for the source-of-truth boundary and locale rules.
+
+OpenAI uses the Responses API, DeepSeek uses Chat Completions, and Anthropic uses Messages. OpenAI and DeepSeek never silently fall back to mock responses. Anthropic keeps a deterministic local fallback for development when `ANTHROPIC_API_KEY` is absent.
+
+Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.jsonl` for development. Set `ONTOAGENT_POSTGRES_DSN` or `postgres_dsn` in `configs/app.json` to use Postgres; the API starts by creating the `session_messages` table if needed.
+
+## Implemented Milestones
+
+- M1: HTTP run API, API key auth, static DSL loading, single-node debug, SSE node events.
+- M2: session memory with full-history replay, session messages API, file fallback, and Postgres repository.
+- M3: parallel DAG scheduling with fan-out/fan-in, `max_parallel_nodes`, `fail_fast`, and `best_effort`.
+- M4: Skill registry/dispatcher, bound-skill enforcement, local `current_time` and `simple_calculator` handlers, proxy handler skeleton, and local tool loop.
+- M5: MCP tool integration. A client pool starts one stdio JSON-RPC MCP server per configured id, merges its tools with Skills into one tool set for the model (with an optional per-agent tool whitelist), and routes each tool call back to its source.
+- M6: HITL suspend/resume. The built-in `human_handoff` skill suspends the tool loop, the run snapshot (messages + pending tool + graph progress) is persisted to disk, and `POST /runs/{run_id}/resume` continues from the snapshot under the same `run_id`. HITL on a node that can run in a parallel branch is rejected at DSL validation time.
+- M7: local draft/publish/archive/rollback store and HTTP APIs, with runtime reads from published DSL.
+- M8: node-level trace persistence and `GET /runs/{run_id}/trace`, backed by the same events streamed over SSE (including `waiting_human` and ordered Agent LLM/Skill/MCP invocation details).
+
+### MCP tools (M5)
+
+`configs/app.json` ships a `demo` MCP server implemented in Go (`cmd/mcpdemo`, tools: `echo`, `system_time`) so the MCP path runs with no external dependencies. Bind it on an agent node via `mcp_server_ids` (see `examples/agent_mcp.json`):
+
+```sh
+ONTOAGENT_AGENT_DSL_PATH=examples/agent_mcp.json make run
+
+curl -N -X POST http://127.0.0.1:8080/agents/mcp-agent/run \
+  -H 'X-API-Key: dev-api-key' -H 'Content-Type: application/json' \
+  -d '{"input":"echo hello from mcp"}'
+```
+
+### HITL suspend/resume (M6)
+
+```sh
+ONTOAGENT_AGENT_DSL_PATH=examples/agent_hitl.json make run
+
+# 1) Trigger a suspend. The stream ends with a waiting_human event; note the run_id.
+curl -N -X POST http://127.0.0.1:8080/agents/hitl-agent/run \
+  -H 'X-API-Key: dev-api-key' -H 'Content-Type: application/json' \
+  -d '{"input":"please approve the delete"}'
+
+# 2) Resume with human input (works even after restarting the process,
+#    because the snapshot is persisted to snapshot_store_path).
+curl -N -X POST http://127.0.0.1:8080/runs/<run_id>/resume \
+  -H 'X-API-Key: dev-api-key' -H 'Content-Type: application/json' \
+  -d '{"human_input":"approved"}'
+```
+
+## Web
+
+Serve the ES-module frontend:
+
+```sh
+make web
+```
+
+Then open `http://127.0.0.1:5173`. It calls `http://127.0.0.1:8080` by default. The editor supports simplified Chinese and English and stores the selected locale in the browser. The model configuration panel and localized capability descriptions require their backend catalogs; debug runs retain their local event fallback for UI development.
+
+## Verify
+
+```sh
+make check
+```

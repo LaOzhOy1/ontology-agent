@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OntoAgent · Agent 节点内部结构 与 DSL 草稿发布架构图</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'JetBrains Mono', monospace;
+      background: #020617;
+      min-height: 100vh;
+      padding: 2rem;
+      color: white;
+    }
+    .container { max-width: 1360px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot { width: 12px; height: 12px; background: #f472b6; border-radius: 50%; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 1rem; border: 1px solid #1e293b;
+      padding: 1.5rem; overflow-x: auto;
+    }
+    .diagram-container + .diagram-container { margin-top: 1.5rem; }
+    .section-label { color: #64748b; font-size: 0.75rem; margin: 1.5rem 0 0.5rem 0.25rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    svg { width: 100%; min-width: 1220px; display: block; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin-top: 2rem; }
+    .card { background: rgba(15, 23, 42, 0.5); border-radius: 0.75rem; border: 1px solid #1e293b; padding: 1.25rem; }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.rose { background: #fb7185; }
+    .card-dot.teal { background: #2dd4bf; }
+    .card-dot.violet { background: #a78bfa; }
+    .card-dot.pink { background: #f472b6; }
+    .card-dot.blue { background: #60a5fa; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; }
+    .card li { margin-bottom: 0.375rem; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; }
+    .toolbar { display: flex; gap: 0.5rem; margin-left: auto; flex-shrink: 0; align-items: center; }
+    .toolbar-toggle {
+      background: transparent; border: none; color: #475569; cursor: pointer;
+      font-size: 1.25rem; line-height: 1; padding: 0.25rem 0.5rem;
+      border-radius: 0.375rem; transition: color 0.2s, background 0.2s;
+    }
+    .toolbar-toggle:hover { color: #94a3b8; background: rgba(30, 41, 59, 0.5); }
+    .toolbar-actions { display: none; gap: 0.5rem; }
+    .toolbar.expanded .toolbar-actions { display: flex; }
+    .toolbar-actions button {
+      background: rgba(30, 41, 59, 0.8); border: 1px solid #334155; color: #94a3b8;
+      padding: 0.375rem 0.75rem; border-radius: 0.375rem; font-family: inherit;
+      font-size: 0.75rem; cursor: pointer; transition: all 0.2s; white-space: nowrap;
+    }
+    .toolbar-actions button:hover { background: rgba(51, 65, 85, 0.8); color: white; border-color: #475569; }
+    @media print { body { background: #020617; padding: 1rem; } .toolbar { display: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="container" id="report-container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>OntoAgent · Agent 节点内部结构 与 DSL 草稿发布架构图</h1>
+        <div class="toolbar">
+          <div class="toolbar-actions">
+            <button onclick="copyAsImage(this)">📋 Copy</button>
+            <button onclick="downloadPNG(this)">🖼️ PNG</button>
+            <button onclick="downloadPDF(this)">📄 PDF</button>
+          </div>
+          <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
+        </div>
+      </div>
+      <p class="subtitle">图A:Agent 节点运行时内部结构(HITL/记忆/Skill/MCP/动态模型配置) · 图B:Agent DSL 草稿发布(草稿/发布双态 + 历史存档 + Postgres 集中持久化)</p>
+    </div>
+
+    <p class="section-label">图 A · Agent 节点运行时内部结构</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1320 760">
+        <defs>
+          <marker id="arrowheadA" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#020617" />
+
+        <!-- Agent 节点外框 -->
+        <rect x="20" y="40" width="1280" height="600" rx="14" fill="rgba(59, 130, 246, 0.05)" stroke="#3b82f6" stroke-width="1" stroke-dasharray="10,5"/>
+        <text x="32" y="58" fill="#3b82f6" font-size="10" font-weight="600">Agent 节点(工作流引擎内唯一执行节点类型 · 一次调用 = 一次 AgentRun)</text>
+
+        <!-- 输入 -->
+        <rect x="40" y="75" width="150" height="50" rx="6" fill="rgba(30, 41, 59, 0.4)" stroke="#94a3b8" stroke-width="1.2"/>
+        <text x="115" y="95" fill="white" font-size="8.5" font-weight="600" text-anchor="middle">上游节点输入</text>
+        <text x="115" y="108" fill="#94a3b8" font-size="7" text-anchor="middle">用户消息 / 上游输出</text>
+        <text x="115" y="119" fill="#94a3b8" font-size="7" text-anchor="middle">+ session_id</text>
+
+        <!-- AgentConfig(动态配置) -->
+        <rect x="230" y="70" width="290" height="130" rx="8" fill="rgba(244, 114, 182, 0.12)" stroke="#f472b6" stroke-width="1.3"/>
+        <text x="242" y="88" fill="#f472b6" font-size="9.5" font-weight="600">AgentConfig(来自已发布 DSL 快照)</text>
+        <rect x="244" y="96" width="262" height="32" rx="4" fill="rgba(244, 114, 182, 0.18)" stroke="#f472b6" stroke-width="1"/>
+        <text x="375" y="110" fill="white" font-size="7.5" font-weight="600" text-anchor="middle">模型配置(动态 Schema)</text>
+        <text x="375" y="122" fill="#94a3b8" font-size="6.5" text-anchor="middle">provider + model_id + 该模型专属参数</text>
+        <rect x="244" y="132" width="126" height="30" rx="4" fill="rgba(244, 114, 182, 0.18)" stroke="#f472b6" stroke-width="1"/>
+        <text x="307" y="145" fill="white" font-size="7" font-weight="600" text-anchor="middle">Skill 绑定列表</text>
+        <text x="307" y="156" fill="#94a3b8" font-size="6.5" text-anchor="middle">skill_id[]</text>
+        <rect x="380" y="132" width="126" height="30" rx="4" fill="rgba(244, 114, 182, 0.18)" stroke="#f472b6" stroke-width="1"/>
+        <text x="443" y="145" fill="white" font-size="7" font-weight="600" text-anchor="middle">MCP 工具绑定列表</text>
+        <text x="443" y="156" fill="#94a3b8" font-size="6.5" text-anchor="middle">mcp_server_id[] + tool白名单</text>
+        <text x="375" y="192" fill="#64748b" font-size="6.5" text-anchor="middle">System Prompt / Temperature 等按模型可变</text>
+
+        <!-- 模型适配层 -->
+        <rect x="550" y="70" width="230" height="130" rx="8" fill="rgba(167, 139, 250, 0.12)" stroke="#a78bfa" stroke-width="1.3"/>
+        <text x="562" y="88" fill="#a78bfa" font-size="9.5" font-weight="600">模型适配层(Model Adapter)</text>
+        <rect x="564" y="98" width="206" height="34" rx="4" fill="rgba(167, 139, 250, 0.2)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="667" y="112" fill="white" font-size="7.5" font-weight="600" text-anchor="middle">Adapter 接口(统一抽象)</text>
+        <text x="667" y="124" fill="#94a3b8" font-size="6.5" text-anchor="middle">按 provider 动态选择实现</text>
+        <rect x="564" y="140" width="98" height="46" rx="4" fill="rgba(167, 139, 250, 0.28)" stroke="#a78bfa" stroke-width="1.4"/>
+        <text x="613" y="158" fill="white" font-size="7.5" font-weight="700" text-anchor="middle">Claude Adapter</text>
+        <text x="613" y="170" fill="#a7f3d0" font-size="6.5" text-anchor="middle">✓ 当前唯一实现</text>
+        <rect x="670" y="140" width="100" height="46" rx="4" fill="rgba(148, 163, 184, 0.1)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,2"/>
+        <text x="720" y="158" fill="#94a3b8" font-size="7" text-anchor="middle">其他 Provider</text>
+        <text x="720" y="170" fill="#64748b" font-size="6.5" text-anchor="middle">预留扩展位,未实现</text>
+
+        <!-- function-calling 循环 -->
+        <rect x="800" y="70" width="260" height="200" rx="8" fill="rgba(52, 211, 153, 0.1)" stroke="#34d399" stroke-width="1.3"/>
+        <text x="812" y="88" fill="#34d399" font-size="9.5" font-weight="600">function-calling 多轮循环</text>
+        <rect x="814" y="98" width="232" height="30" rx="4" fill="rgba(52, 211, 153, 0.2)" stroke="#34d399" stroke-width="1"/>
+        <text x="930" y="117" fill="white" font-size="7.5" text-anchor="middle">① 组装 messages(system+历史+当前输入)</text>
+        <rect x="814" y="134" width="232" height="30" rx="4" fill="rgba(52, 211, 153, 0.2)" stroke="#34d399" stroke-width="1"/>
+        <text x="930" y="153" fill="white" font-size="7.5" text-anchor="middle">② 调用模型,附带 tools=Skill+MCP工具schema</text>
+        <rect x="814" y="170" width="232" height="30" rx="4" fill="rgba(52, 211, 153, 0.2)" stroke="#34d399" stroke-width="1"/>
+        <text x="930" y="189" fill="white" font-size="7.5" text-anchor="middle">③ 模型返回 tool_call → 分发执行 → 拼回结果</text>
+        <rect x="814" y="206" width="232" height="30" rx="4" fill="rgba(52, 211, 153, 0.2)" stroke="#34d399" stroke-width="1"/>
+        <text x="930" y="225" fill="white" font-size="7.5" text-anchor="middle">④ 循环②③直到模型返回终止(无 tool_call)</text>
+        <text x="930" y="252" fill="#94a3b8" font-size="6.5" text-anchor="middle">任一轮可被 HITL 中断,等待人工输入后续跑</text>
+        <text x="930" y="264" fill="#64748b" font-size="6.5" text-anchor="middle">每轮消息追加进上下文,暂不做摘要/压缩</text>
+
+        <!-- Tool 分发目标 -->
+        <rect x="1090" y="70" width="200" height="130" rx="8" fill="rgba(45, 212, 191, 0.12)" stroke="#2dd4bf" stroke-width="1.3"/>
+        <text x="1102" y="88" fill="#2dd4bf" font-size="9.5" font-weight="600">工具调用分发目标</text>
+        <rect x="1104" y="98" width="176" height="30" rx="4" fill="rgba(45, 212, 191, 0.2)" stroke="#2dd4bf" stroke-width="1"/>
+        <text x="1192" y="113" fill="white" font-size="7.5" font-weight="600" text-anchor="middle">Skill Dispatcher</text>
+        <text x="1192" y="124" fill="#94a3b8" font-size="6.5" text-anchor="middle">L3 Skill 抽象层(见另一张架构图)</text>
+        <rect x="1104" y="134" width="176" height="30" rx="4" fill="rgba(45, 212, 191, 0.2)" stroke="#2dd4bf" stroke-width="1"/>
+        <text x="1192" y="149" fill="white" font-size="7.5" font-weight="600" text-anchor="middle">MCP Client Pool</text>
+        <text x="1192" y="160" fill="#94a3b8" font-size="6.5" text-anchor="middle">按 mcp_server_id 建连/复用</text>
+        <text x="1192" y="185" fill="#64748b" font-size="6.5" text-anchor="middle">Agent 侧只按名字调用,</text>
+        <text x="1192" y="197" fill="#64748b" font-size="6.5" text-anchor="middle">不关心 Skill/MCP 内部实现</text>
+
+        <!-- HITL -->
+        <rect x="40" y="290" width="380" height="132" rx="8" fill="rgba(96, 165, 250, 0.1)" stroke="#60a5fa" stroke-width="1.3"/>
+        <text x="52" y="308" fill="#60a5fa" font-size="9.5" font-weight="600">HITL(人机协同中断/续跑)</text>
+        <text x="52" y="326" fill="#94a3b8" font-size="7.5">• 循环中任一轮可判定"需要人工确认/补充信息"</text>
+        <text x="52" y="342" fill="#94a3b8" font-size="7.5">• 中断:AgentRun 状态置为 waiting_human,持久化当前</text>
+        <text x="60" y="356" fill="#94a3b8" font-size="7.5">  完整上下文快照(messages + tool调用现场)</text>
+        <text x="52" y="372" fill="#94a3b8" font-size="7.5">• 续跑:human 输入到达后,从快照恢复继续下一轮</text>
+        <text x="52" y="388" fill="#94a3b8" font-size="7.5">• 存储:AgentRun 状态机 + 快照 → Postgres</text>
+        <text x="52" y="402" fill="#f472b6" font-size="7" font-weight="600">⚠ 约束:HITL 中断点不允许出现在并行 Agent 分支内,</text>
+        <text x="60" y="414" fill="#f472b6" font-size="7" font-weight="600">  设计态直接校验拒绝(避免部分分支挂起的中间态)</text>
+
+        <!-- 上下文记忆 -->
+        <rect x="440" y="290" width="380" height="132" rx="8" fill="rgba(96, 165, 250, 0.1)" stroke="#60a5fa" stroke-width="1.3"/>
+        <text x="452" y="308" fill="#60a5fa" font-size="9.5" font-weight="600">上下文记忆(Session Memory)</text>
+        <text x="452" y="326" fill="#94a3b8" font-size="7.5">• 单个 session 内全量追加历史消息(含 tool_call/result)</text>
+        <text x="452" y="342" fill="#94a3b8" font-size="7.5">• 当前阶段:不做摘要/裁剪/滑动窗口压缩</text>
+        <text x="452" y="358" fill="#94a3b8" font-size="7.5">• 长期记忆/能力说明作为独立追加轮次插入,不改写</text>
+        <text x="460" y="370" fill="#94a3b8" font-size="7.5">  system prompt,以保住模型侧 prompt 缓存命中率</text>
+        <text x="452" y="386" fill="#94a3b8" font-size="7.5">• 存储:Postgres(session_messages 表)</text>
+        <text x="452" y="402" fill="#f472b6" font-size="7" font-weight="600">⚠ 已知风险:长会话会顶到模型上下文窗口上限,</text>
+        <text x="452" y="414" fill="#f472b6" font-size="7" font-weight="600">  压缩/摘要策略留作后续迭代项</text>
+
+        <!-- 动态模型配置 Schema 示例 -->
+        <rect x="840" y="290" width="440" height="132" rx="8" fill="rgba(167, 139, 250, 0.08)" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="4,3"/>
+        <text x="852" y="308" fill="#a78bfa" font-size="9.5" font-weight="600">"模型配置动态"落地方式</text>
+        <text x="852" y="326" fill="#94a3b8" font-size="7.5">• 每个 Adapter 自带一份 ConfigSchema(JSON Schema)</text>
+        <text x="852" y="342" fill="#94a3b8" font-size="7.5">• 前端配置面板按 provider 拉取对应 Schema 动态渲染表单</text>
+        <text x="852" y="358" fill="#94a3b8" font-size="7.5">• 例(Claude):model_id / max_tokens / temperature /</text>
+        <text x="862" y="372" fill="#94a3b8" font-size="7.5">  thinking.budget_tokens / tool_choice ...</text>
+        <text x="852" y="390" fill="#94a3b8" font-size="7.5">• AgentConfig 落盘时只存"该 provider 的合法字段集合"</text>
+        <text x="852" y="404" fill="#64748b" font-size="6.5">  由 Adapter.ValidateConfig() 校验,而非固定表结构</text>
+
+        <!-- 连接线 -->
+        <line x1="190" y1="100" x2="228" y2="130" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadA)"/>
+        <line x1="520" y1="150" x2="548" y2="150" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadA)"/>
+        <line x1="780" y1="150" x2="798" y2="150" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadA)"/>
+        <line x1="1060" y1="150" x2="1088" y2="150" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadA)"/>
+        <path d="M 930 236 L 400 292" fill="none" stroke="#60a5fa" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arrowheadA)"/>
+        <text x="700" y="270" fill="#60a5fa" font-size="7" text-anchor="middle">中断/续跑</text>
+        <path d="M 814 218 L 700 292" fill="none" stroke="#60a5fa" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arrowheadA)"/>
+        <text x="770" y="255" fill="#60a5fa" font-size="7" text-anchor="middle">读/写历史</text>
+
+        <!-- 输出 -->
+        <rect x="1150" y="470" width="140" height="50" rx="6" fill="rgba(30, 41, 59, 0.4)" stroke="#94a3b8" stroke-width="1.2"/>
+        <text x="1220" y="490" fill="white" font-size="8.5" font-weight="600" text-anchor="middle">下游节点输出</text>
+        <text x="1220" y="503" fill="#94a3b8" font-size="7" text-anchor="middle">最终文本 + provenance</text>
+        <path d="M 930 236 L 1220 468" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadA)"/>
+
+        <!-- 说明:Agent 节点从 DSL 加载配置 -->
+        <path d="M 375 200 L 375 240 L 660 240 L 660 292" fill="none" stroke="#f472b6" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arrowheadA)"/>
+        <rect x="40" y="450" width="1240" height="150" rx="8" fill="rgba(244, 114, 182, 0.06)" stroke="#f472b6" stroke-width="1" stroke-dasharray="6,4"/>
+        <text x="52" y="468" fill="#f472b6" font-size="9.5" font-weight="600">配置来源:Agent 节点启动时从「已发布 DSL」加载 AgentConfig(见下方图B),读的是发布记录,不是草稿</text>
+        <text x="52" y="490" fill="#94a3b8" font-size="8">Skill 绑定:节点内不硬编码具体 Skill,而是持有 skill_id 列表 → 启动时向 L3 Skill Registry 查询实际 Schema 拼进 tools 参数</text>
+        <text x="52" y="508" fill="#94a3b8" font-size="8">MCP 绑定:节点内持有 mcp_server_id 列表 + 可选 tool 白名单 → 启动时通过 MCP Client Pool 建连并 list_tools() 拼进 tools 参数</text>
+        <text x="52" y="526" fill="#94a3b8" font-size="8">Skill 与 MCP 工具在模型看到的 tools 参数里是同构的(都是 name+description+parameters),Agent 不区分来源,只在分发时区分目标</text>
+        <text x="52" y="548" fill="#64748b" font-size="7.5">当前只实现 Trigger→Agent→End 三种工作流节点类型;Classifier/IfElse 等分流逻辑收进 Agent 内部由模型自主决策,不再是独立节点</text>
+        <text x="52" y="566" fill="#64748b" font-size="7.5">(减少节点类型数量,复杂度下沉到 Skill/MCP 配置与 Prompt 设计,而非图结构)</text>
+        <text x="52" y="584" fill="#64748b" font-size="7.5">HITL / 记忆 / DSL 加载均与具体 provider 无关 —— 只有"模型适配层"内部因 provider 而异,这是保证后续接入更多模型时改动面最小的边界</text>
+
+        <!-- Legend -->
+        <text x="1090" y="468" fill="white" font-size="8" font-weight="600">Legend</text>
+        <line x1="1090" y1="482" x2="1110" y2="482" stroke="#64748b" stroke-width="1.5"/>
+        <text x="1116" y="485" fill="#94a3b8" font-size="7">数据流(实线)</text>
+        <line x1="1090" y1="497" x2="1110" y2="497" stroke="#60a5fa" stroke-width="1.5" stroke-dasharray="4,3"/>
+        <text x="1116" y="500" fill="#94a3b8" font-size="7">控制流/横切(虚线)</text>
+      </svg>
+    </div>
+
+    <p class="section-label">图 B · Agent DSL 草稿与发布模型(草稿/发布双态 + 历史存档可追溯)</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1320 560">
+        <defs>
+          <marker id="arrowheadB" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#020617" />
+
+        <!-- 编辑态入口 -->
+        <rect x="30" y="40" width="220" height="70" rx="8" fill="rgba(8, 51, 68, 0.3)" stroke="#22d3ee" stroke-width="1.3"/>
+        <text x="140" y="62" fill="white" font-size="9" font-weight="600" text-anchor="middle">前端画布(工作流编辑器)</text>
+        <text x="140" y="78" fill="#94a3b8" font-size="7.5" text-anchor="middle">PUT /agents/{id}/draft</text>
+        <text x="140" y="92" fill="#94a3b8" font-size="7.5" text-anchor="middle">直接提交草稿内容</text>
+        <text x="140" y="104" fill="#94a3b8" font-size="6.5" text-anchor="middle">(不携带版本号,不做冲突校验)</text>
+
+        <!-- 网关路由 -->
+        <rect x="300" y="40" width="220" height="70" rx="8" fill="rgba(6, 78, 59, 0.3)" stroke="#34d399" stroke-width="1.3"/>
+        <text x="410" y="62" fill="white" font-size="9" font-weight="600" text-anchor="middle">API 网关</text>
+        <text x="410" y="80" fill="#94a3b8" font-size="7.5" text-anchor="middle">无状态负载均衡转发</text>
+        <text x="410" y="94" fill="#94a3b8" font-size="7.5" text-anchor="middle">任意后端实例均可处理</text>
+        <text x="410" y="106" fill="#94a3b8" font-size="6.5" text-anchor="middle">(存储在 Postgres,无需固定路由)</text>
+
+        <!-- DSL 草稿发布服务:核心逻辑 -->
+        <rect x="560" y="30" width="500" height="240" rx="10" fill="rgba(244, 114, 182, 0.08)" stroke="#f472b6" stroke-width="1.3"/>
+        <text x="572" y="48" fill="#f472b6" font-size="10" font-weight="600">DSL 草稿发布服务(直接读写 Postgres,无专属节点)</text>
+
+        <rect x="580" y="58" width="230" height="80" rx="6" fill="rgba(244, 114, 182, 0.15)" stroke="#f472b6" stroke-width="1.2"/>
+        <text x="695" y="76" fill="white" font-size="8.5" font-weight="600" text-anchor="middle">编辑草稿</text>
+        <text x="695" y="92" fill="#94a3b8" font-size="7" text-anchor="middle">直接覆盖更新草稿记录内容</text>
+        <text x="695" y="105" fill="#94a3b8" font-size="7" text-anchor="middle">不做并发校验,后写覆盖前写</text>
+        <text x="695" y="123" fill="#f472b6" font-size="6.5" text-anchor="middle">⚠ 接受的限制:假设同一时刻</text>
+        <text x="695" y="134" fill="#f472b6" font-size="6.5" text-anchor="middle">  只有一人编辑同一个 Agent 草稿</text>
+
+        <rect x="830" y="58" width="210" height="80" rx="6" fill="rgba(244, 114, 182, 0.15)" stroke="#f472b6" stroke-width="1.2"/>
+        <text x="935" y="76" fill="white" font-size="8.5" font-weight="600" text-anchor="middle">发布(Publish)动作</text>
+        <text x="935" y="92" fill="#94a3b8" font-size="7" text-anchor="middle">① 读当前草稿内容</text>
+        <text x="935" y="105" fill="#94a3b8" font-size="7" text-anchor="middle">② 当前发布记录转存档(留时间戳)</text>
+        <text x="935" y="118" fill="#94a3b8" font-size="7" text-anchor="middle">③ 新增发布记录=刚读到的草稿</text>
+        <text x="935" y="131" fill="#94a3b8" font-size="7" text-anchor="middle">④ 用刚发布内容重置草稿记录</text>
+
+        <rect x="580" y="150" width="460" height="52" rx="6" fill="rgba(244, 114, 182, 0.12)" stroke="#f472b6" stroke-width="1"/>
+        <text x="810" y="168" fill="white" font-size="8" font-weight="600" text-anchor="middle">agent_definitions 表(草稿/发布双态 + 历史存档)</text>
+        <text x="810" y="184" fill="#94a3b8" font-size="7" text-anchor="middle">agent_id · state(draft/published/archived) · dsl_content · published_at</text>
+        <text x="810" y="196" fill="#64748b" font-size="6.5" text-anchor="middle">每个 agent_id:一条 draft + 一条 published + N 条 archived(历史发布记录,不删除)</text>
+
+        <rect x="580" y="212" width="460" height="48" rx="6" fill="rgba(244, 114, 182, 0.12)" stroke="#f472b6" stroke-width="1"/>
+        <text x="810" y="230" fill="white" font-size="8" font-weight="600" text-anchor="middle">回滚(Rollback)动作</text>
+        <text x="810" y="246" fill="#94a3b8" font-size="7" text-anchor="middle">选中某条历史存档记录 → 把其内容复制回草稿记录(不生成新记录,只覆盖草稿)</text>
+
+        <!-- 缓存(可选) -->
+        <rect x="1100" y="90" width="190" height="80" rx="8" fill="rgba(76, 29, 149, 0.3)" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="4,3"/>
+        <text x="1195" y="112" fill="white" font-size="8.5" font-weight="600" text-anchor="middle">发布态缓存(可选)</text>
+        <text x="1195" y="128" fill="#94a3b8" font-size="7" text-anchor="middle">Publish 时写入 Redis</text>
+        <text x="1195" y="141" fill="#94a3b8" font-size="6.5" text-anchor="middle">用于降低读延迟,非正确性依赖</text>
+        <text x="1195" y="153" fill="#94a3b8" font-size="6.5" text-anchor="middle">不部署 Redis 也能正常工作</text>
+
+        <!-- 运行态读取 -->
+        <rect x="30" y="330" width="1260" height="110" rx="10" fill="rgba(96, 165, 250, 0.08)" stroke="#60a5fa" stroke-width="1.3"/>
+        <text x="42" y="348" fill="#60a5fa" font-size="10" font-weight="600">运行态(高频链路):任意引擎实例执行 AgentRun,直接查询发布记录,不经过任何专属节点</text>
+
+        <rect x="50" y="362" width="200" height="66" rx="6" fill="rgba(96, 165, 250, 0.15)" stroke="#60a5fa" stroke-width="1.2"/>
+        <text x="150" y="382" fill="white" font-size="8" font-weight="600" text-anchor="middle">引擎实例 #1..N</text>
+        <text x="150" y="398" fill="#94a3b8" font-size="7" text-anchor="middle">Trigger 触发 AgentRun</text>
+        <text x="150" y="412" fill="#94a3b8" font-size="7" text-anchor="middle">SELECT 发布记录(agent_id)</text>
+        <text x="150" y="422" fill="#94a3b8" font-size="6.5" text-anchor="middle">先查可选缓存,未命中查 Postgres</text>
+
+        <path d="M 250 400 L 1100 400" fill="none" stroke="#a78bfa" stroke-width="1.3" marker-end="url(#arrowheadB)"/>
+        <text x="675" y="393" fill="#94a3b8" font-size="7" text-anchor="middle">读取发布记录(Postgres 为准,缓存仅加速)</text>
+
+        <rect x="1100" y="362" width="190" height="66" rx="6" fill="rgba(76, 29, 149, 0.2)" stroke="#a78bfa" stroke-width="1.2"/>
+        <text x="1195" y="382" fill="white" font-size="8" font-weight="600" text-anchor="middle">Postgres</text>
+        <text x="1195" y="398" fill="#94a3b8" font-size="7" text-anchor="middle">agent_definitions 表</text>
+        <text x="1195" y="412" fill="#94a3b8" font-size="6.5" text-anchor="middle">发布记录持久化的唯一权威来源</text>
+
+        <!-- 连接线 -->
+        <line x1="250" y1="75" x2="298" y2="75" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadB)"/>
+        <line x1="520" y1="75" x2="558" y2="75" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrowheadB)"/>
+        <path d="M 1040 100 L 1098 120" fill="none" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arrowheadB)"/>
+        <text x="1075" y="95" fill="#94a3b8" font-size="6.5" text-anchor="middle">Publish 时同步写</text>
+
+        <!-- Legend -->
+        <text x="30" y="470" fill="white" font-size="9" font-weight="600">Legend</text>
+        <rect x="30" y="482" width="16" height="10" rx="2" fill="rgba(244, 114, 182, 0.15)" stroke="#f472b6" stroke-width="1"/>
+        <text x="52" y="490" fill="#94a3b8" font-size="7.5">编辑态(低频/无并发保护)</text>
+        <rect x="240" y="482" width="16" height="10" rx="2" fill="rgba(96, 165, 250, 0.15)" stroke="#60a5fa" stroke-width="1"/>
+        <text x="262" y="490" fill="#94a3b8" font-size="7.5">运行态(高频/直接查库)</text>
+        <line x1="450" y1="487" x2="474" y2="487" stroke="#64748b" stroke-width="1.5"/>
+        <text x="480" y="490" fill="#94a3b8" font-size="7.5">正常数据流</text>
+        <rect x="600" y="482" width="16" height="10" rx="2" fill="rgba(76, 29, 149, 0.3)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="3,2"/>
+        <text x="622" y="490" fill="#94a3b8" font-size="7.5">可选缓存(非必需)</text>
+
+        <text x="30" y="518" fill="#64748b" font-size="7.5">设计权衡:主动排除实时多人协同合并机制,草稿编辑不做并发校验,接受"同一时刻只允许一人编辑"的限制;发布/回滚都是明确的用户触发动作,</text>
+        <text x="30" y="532" fill="#64748b" font-size="7.5">不涉及并发写冲突。运行态完全不依赖编辑态的实现细节,靠"发布记录是独立数据行"这一点天然支撑读侧的水平扩展,Redis 缓存是可选的性能优化。</text>
+      </svg>
+    </div>
+
+    <!-- Info Cards -->
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>节点类型收窄</h3>
+        </div>
+        <ul>
+          <li>· 工作流引擎仅实现 Trigger / Agent / End 三种节点</li>
+          <li>· 原 Classifier/IfElse 分流逻辑收进 Agent 内部,由模型基于 Prompt 自主决策,不再是独立图节点</li>
+          <li>· 复杂度下沉到 Skill/MCP 配置与 Prompt 设计,而非图结构本身</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot pink"></div>
+          <h3>Agent 动态能力配置</h3>
+        </div>
+        <ul>
+          <li>· Skill 绑定:持有 skill_id 列表,启动时向 Skill Registry 查询 Schema</li>
+          <li>· MCP 绑定:持有 mcp_server_id 列表 + 工具白名单,启动时建连并 list_tools()</li>
+          <li>· 两者在模型 tools 参数里同构(name+description+parameters),Agent 不区分来源</li>
+          <li>· 模型配置按 provider 动态渲染:每个 Adapter 自带 ConfigSchema,而非固定表结构</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot blue"></div>
+          <h3>HITL 与上下文记忆</h3>
+        </div>
+        <ul>
+          <li>· HITL:function-calling 循环中任一轮可中断为 waiting_human,持久化现场快照后可续跑</li>
+          <li>· 记忆:session 内全量追加历史,当前阶段不做摘要/压缩(已知风险:会顶到模型上下文窗口上限)</li>
+          <li>· 两者均落 Postgres,与具体模型 provider 无关;HITL 中断点设计态禁止出现在并行分支内</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>DSL 草稿与发布</h3>
+        </div>
+        <ul>
+          <li>· 草稿/发布双态模型:一个 Agent 对应一条草稿记录 + 一条发布记录,历史发布转存档(不删除,可追溯)</li>
+          <li>· 编辑草稿不做并发校验,直接覆盖更新——主动排除实时协同合并机制,接受"同一时刻一人编辑"的限制</li>
+          <li>· 发布态与编辑态分离:运行态直接查发布记录(Postgres 为准),不受编辑并发影响,支撑高频执行的水平扩展</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      OntoAgent · Agent 节点内部结构 与 DSL 草稿发布架构 · 2026-08-03
+    </p>
+  </div>
+
+  <script>
+    async function copyAsImage(btn) {
+      const orig = btn.textContent;
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        btn.textContent = '✓ Copied!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPNG(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const link = document.createElement('a');
+        link.download = 'ontoagent-agent-node-dsl.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPDF(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], hotfixes: ['px_scaling'] });
+        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+        pdf.save('ontoagent-agent-node-dsl.pdf');
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+  </script>
+</body>
+</html>

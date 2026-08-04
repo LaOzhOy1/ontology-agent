@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>OntoAgent UX 交互原型</title>
+<style>
+:root{
+  /* OntoBiz 深蓝车漆 + 金属金主题（对齐 verify-agent frontend/src/index.css / mantineTheme.ts） */
+  --bg:#0A1428; --surface:#122038; --surface-alt:#1A2C4C; --surface-hover:#1F3356;
+  --border:#22375E; --border-strong:#3D6F9D;
+  --text:#D7DCE6; --text-2:#8AAECD; --text-3:#5C8FC0; --text-on-brand:#0A1428;
+  --brand:#C9A24B; --brand-hover:#E8CE8F; --brand-subtle:#22375E;
+  --grad-badge: linear-gradient(135deg, #E8CE8F 0%, #C9A24B 100%);
+  --grad-bg: radial-gradient(circle at 42% 32%, #22375E 0%, #122038 42%, #0A1428 100%);
+  --draft-bg:#1A2C4C; --draft-text:#8AAECD; --draft-dot:#5C8FC0;
+  --success-bg:rgba(48,209,144,.14); --success-text:#4ADE9C; --success-dot:#30D190;
+  --error-bg:rgba(255,107,129,.14); --error-text:#FF8FA3; --error-dot:#FF6B81;
+  --info-bg:rgba(92,143,192,.16); --info-text:#8AAECD; --info-dot:#5C8FC0;
+  --node-trigger:#B49CE0; --node-mapping:#67E8F9; --node-classifier:#E8CE8F; --node-agent:#5C8FC0; --node-tool:#4ADE9C; --node-end:#5C8FC0;
+  --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:16px; --r-pill:999px;
+}
+*{box-sizing:border-box;}
+body{
+  margin:0; background:#050B16; color:var(--text);
+  font-family:"Avenir Next",-apple-system,'PingFang SC','Helvetica Neue',sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.switcher{
+  position:sticky; top:0; z-index:100; display:flex; gap:8px; align-items:center;
+  padding:12px 24px; background:#050B16; box-shadow:0 2px 8px rgba(0,0,0,.4); border-bottom:1px solid var(--border);
+}
+.switcher .hint{color:var(--text-3); font-size:12px; margin-left:auto;}
+.switcher button{
+  border:none; background:transparent; color:var(--text-2); font-size:13px; font-weight:600;
+  padding:8px 14px; border-radius:var(--r-md); cursor:pointer; transition:.15s;
+}
+.switcher button:hover{background:rgba(232,206,143,.08); color:var(--brand-hover);}
+.switcher button.active{background:var(--grad-badge); color:var(--text-on-brand);}
+.canvas-wrap{padding:32px; display:flex; justify-content:center;}
+.page{display:none; width:1440px; background:var(--grad-bg); border-radius:8px; overflow:hidden; box-shadow:0 8px 30px rgba(0,0,0,.4), 0 0 40px rgba(232,206,143,.06);}
+.page.active{display:block;}
+
+/* ---------- shared ---------- */
+.btn{display:inline-flex; align-items:center; justify-content:center; gap:6px; border:none; cursor:pointer; border-radius:var(--r-md); font-weight:600; font-size:14px; padding:10px 16px; transition:.15s;}
+.btn-primary{background:var(--grad-badge); color:var(--text-on-brand);}
+.btn-primary:hover{filter:brightness(1.08); box-shadow:0 0 24px rgba(232,206,143,.18);}
+.btn-primary:disabled{background:var(--surface-alt); color:var(--text-3); cursor:not-allowed; filter:none; box-shadow:none;}
+.btn-secondary{background:var(--surface); color:var(--text); border:1px solid var(--border);}
+.btn-secondary:hover{background:var(--surface-hover); border-color:var(--border-strong);}
+.btn-ghost{background:transparent; color:var(--text-2);}
+.btn-sm{font-size:12px; padding:6px 12px;}
+
+.badge{display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:var(--r-pill); font-size:11px; font-weight:600;}
+.badge .dot{width:6px; height:6px; border-radius:50%;}
+.badge-draft{background:var(--draft-bg); color:var(--draft-text);}
+.badge-draft .dot{background:var(--draft-dot);}
+.badge-published,.badge-success{background:var(--success-bg); color:var(--success-text);}
+.badge-published .dot,.badge-success .dot{background:var(--success-dot);}
+.badge-failed{background:var(--error-bg); color:var(--error-text);}
+.badge-failed .dot{background:var(--error-dot);}
+.badge-running{background:var(--info-bg); color:var(--info-text);}
+.badge-running .dot{background:var(--info-dot); animation:pulse 1.2s infinite;}
+@keyframes pulse{0%,100%{opacity:1;}50%{opacity:.3;}}
+
+.avatar{width:32px; height:32px; border-radius:50%; background:var(--brand-subtle); color:var(--brand); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px;}
+.icon-btn{width:32px; height:32px; border-radius:var(--r-md); display:flex; align-items:center; justify-content:center; background:transparent; border:none; cursor:pointer; color:var(--text-2); font-size:16px;}
+.icon-btn:hover{background:var(--surface-alt);}
+
+.topnav{height:64px; display:flex; align-items:center; justify-content:space-between; padding:0 32px; background:var(--surface); border-bottom:1px solid var(--border);}
+.topnav .left{display:flex; align-items:center; gap:32px;}
+.topnav .brand{display:flex; align-items:center; gap:8px;}
+.topnav .brand .mark{width:28px; height:28px; border-radius:6px; background:var(--grad-badge); color:var(--text-on-brand); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px;}
+.topnav .brand .name{font-size:16px; font-weight:700;}
+.topnav nav{display:flex; gap:24px; font-size:14px;}
+.topnav nav a{color:var(--text-2); font-weight:500; text-decoration:none; cursor:pointer;}
+.topnav nav a.active{color:var(--brand); font-weight:600;}
+
+.tabs{display:inline-flex; gap:4px; padding:4px; border-radius:var(--r-md); background:var(--surface-alt);}
+.tabs button{border:none; background:transparent; padding:6px 14px; border-radius:var(--r-sm); font-size:14px; font-weight:500; color:var(--text-2); cursor:pointer;}
+.tabs button.active{background:var(--surface); color:var(--brand-hover); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.3);}
+
+.input{display:flex; align-items:center; gap:8px; height:36px; padding:0 12px; border-radius:var(--r-md); background:var(--surface); border:1px solid var(--border); font-size:14px; color:var(--text-3);}
+.input input{border:none; outline:none; background:transparent; font-size:14px; color:var(--text); width:100%; font-family:inherit;}
+
+.card{background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px;}
+
+/* ---------- Page 1 ---------- */
+#page1 .body{padding:32px; display:flex; flex-direction:column; gap:24px;}
+#page1 .head-row{display:flex; justify-content:space-between; align-items:center;}
+#page1 .head-row h1{font-size:24px; font-weight:700; margin:0;}
+#page1 .filter-row{display:flex; justify-content:space-between; align-items:center;}
+#page1 .grid{display:grid; grid-template-columns:repeat(3,1fr); gap:24px;}
+.agent-card{background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px; display:flex; flex-direction:column; gap:12px; transition:.15s; cursor:pointer;}
+.agent-card:hover{border-color:var(--brand); box-shadow:0 4px 12px rgba(0,0,0,.3), 0 0 24px rgba(232,206,143,.1);}
+.agent-card .top{display:flex; justify-content:space-between; align-items:flex-start; gap:8px;}
+.agent-card .top .name{font-size:16px; font-weight:700;}
+.agent-card .desc{font-size:14px; color:var(--text-2); line-height:1.5;}
+.agent-card .bottom{display:flex; justify-content:space-between; align-items:center; min-height:32px;}
+.agent-card .updated{font-size:12px; color:var(--text-3);}
+.agent-card .actions{display:none; gap:8px;}
+.agent-card:hover .actions{display:flex;}
+.agent-card.hidden{display:none;}
+
+/* ---------- Page 2 ---------- */
+#page2 .toolbar{height:64px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; background:var(--surface); border-bottom:1px solid var(--border);}
+#page2 .toolbar .left{display:flex; align-items:center; gap:16px;}
+#page2 .toolbar .title{font-size:16px; font-weight:700;}
+#page2 .toolbar .autosave{font-size:11px; color:var(--text-3); background:var(--surface-alt); padding:4px 10px; border-radius:var(--r-pill);}
+#page2 .banner{display:flex; align-items:center; gap:8px; padding:10px 24px; background:var(--success-bg); color:var(--success-text); font-size:12px; font-weight:600; display:none;}
+#page2 .banner.show{display:flex;}
+#page2 .layout{display:flex; height:760px;}
+#page2 .left-panel{width:240px; background:var(--surface-alt); border-right:1px solid var(--border); padding:16px; display:flex; flex-direction:column; gap:24px; overflow-y:auto;}
+#page2 .palette-section .label{font-size:11px; font-weight:700; color:var(--text-3); margin-bottom:8px;}
+#page2 .palette-item{display:flex; align-items:center; gap:8px; padding:10px; border-radius:var(--r-md); background:var(--surface); border:1px solid var(--border); font-size:14px; margin-bottom:6px; cursor:grab; user-select:none;}
+#page2 .palette-item:hover{border-color:var(--border-strong); background:var(--surface-hover);}
+#page2 .palette-item .dot{width:8px; height:8px; border-radius:50%;}
+#page2 .canvas{flex:1; position:relative; overflow:hidden; cursor:default;}
+#page2 .canvas-scroll{position:absolute; inset:0; overflow:auto; background:#050B16; background-image:radial-gradient(circle,#1A2C4C 1px,transparent 1px); background-size:24px 24px;}
+#page2 .canvas-inner{position:relative; width:1700px; height:900px;}
+#page2 svg.wire-layer{position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none; overflow:visible;}
+.wire-path{fill:none; stroke:var(--border-strong); stroke-width:2; transition:stroke .15s;}
+.wire-path.branch{stroke-dasharray:5,4;}
+.wire-arrow{fill:var(--border-strong);}
+.wf-node{position:absolute; background:var(--surface); border:1px solid var(--border-strong); border-radius:var(--r-md); box-shadow:0 1px 3px rgba(0,0,0,.3); display:flex; width:200px; transition:box-shadow .15s,border-color .15s; cursor:grab; user-select:none;}
+.wf-node:hover{border-color:var(--brand); box-shadow:0 2px 12px rgba(232,206,143,.12);}
+.wf-node.dragging{cursor:grabbing; box-shadow:0 8px 24px rgba(0,0,0,.5); z-index:50; opacity:.95;}
+.wf-node.selected{border-color:var(--brand); box-shadow:0 0 0 2px rgba(201,162,75,.35);}
+.wf-node .bar{width:4px; border-radius:var(--r-md) 0 0 var(--r-md); flex-shrink:0;}
+.wf-node .content{padding:12px; display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;}
+.wf-node .kind{font-size:11px; font-weight:600; color:var(--text-3);}
+.wf-node .title{font-size:14px; font-weight:600;}
+.wf-node .sub{font-size:12px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.wf-node .gear{position:absolute; top:6px; right:6px; width:20px; height:20px; border-radius:5px; display:none; align-items:center; justify-content:center; font-size:11px; color:var(--text-3); background:transparent;}
+.wf-node:hover .gear{display:flex;}
+.wf-node .gear:hover{background:var(--surface-alt); color:var(--brand-hover);}
+.wf-node.running{box-shadow:0 0 0 3px var(--info-bg);}
+.wf-node.success{box-shadow:0 0 0 3px var(--success-bg);}
+
+/* config drawer */
+#page2 .config-drawer{position:absolute; top:0; right:0; width:340px; height:100%; background:var(--surface); border-left:1px solid var(--border); box-shadow:-8px 0 24px rgba(0,0,0,.35); transform:translateX(100%); transition:transform .2s ease; z-index:60; display:flex; flex-direction:column;}
+#page2 .config-drawer.open{transform:translateX(0);}
+#page2 .config-drawer .cd-head{display:flex; align-items:center; justify-content:space-between; padding:16px; border-bottom:1px solid var(--border);}
+#page2 .config-drawer .cd-head .cd-kind{font-size:11px; font-weight:700; color:var(--text-3); margin-bottom:2px;}
+#page2 .config-drawer .cd-head .cd-title{font-size:15px; font-weight:700;}
+#page2 .config-drawer .cd-body{padding:16px; display:flex; flex-direction:column; gap:16px; overflow-y:auto;}
+.cd-field{display:flex; flex-direction:column; gap:6px;}
+.cd-field label{font-size:12px; font-weight:600; color:var(--text-2);}
+.cd-field input, .cd-field select, .cd-field textarea{width:100%; padding:8px 10px; border-radius:var(--r-sm); border:1px solid var(--border); background:var(--surface-alt); color:var(--text); font-size:13px; font-family:inherit;}
+.cd-field textarea{resize:vertical; min-height:64px; font-family:"SF Mono",ui-monospace,Menlo,monospace;}
+.cd-field .cd-hint{font-size:11px; color:var(--text-3);}
+.cd-radio-row{display:flex; gap:8px;}
+.cd-radio-row button{flex:1; padding:7px 0; border-radius:var(--r-sm); border:1px solid var(--border); background:var(--surface-alt); color:var(--text-2); font-size:12px; cursor:pointer;}
+.cd-radio-row button.active{background:var(--grad-badge); color:var(--text-on-brand); border-color:transparent; font-weight:600;}
+.cd-empty{padding:32px 16px; text-align:center; color:var(--text-3); font-size:13px;}
+#page2 .right-panel{width:380px; background:var(--surface); border-left:1px solid var(--border); display:flex; flex-direction:column;}
+#page2 .right-panel .head{display:flex; align-items:center; justify-content:space-between; padding:16px;}
+#page2 .right-panel .head .title{font-size:14px; font-weight:700;}
+#page2 .right-panel .tabs-wrap{padding:0 16px 12px;}
+#page2 .trace-list{padding:16px; display:flex; flex-direction:column; gap:20px; overflow-y:auto;}
+.timeline-step{display:flex; flex-direction:column; gap:8px;}
+.timeline-step .row{display:flex; align-items:center; gap:10px; cursor:pointer;}
+.timeline-step .status-dot{width:20px; height:20px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; flex-shrink:0;}
+.timeline-step .status-dot.success{background:var(--success-bg); color:var(--success-text);}
+.timeline-step .status-dot.failed{background:var(--error-bg); color:var(--error-text);}
+.timeline-step .status-dot.running{background:var(--info-bg); color:var(--info-text); animation:pulse 1s infinite;}
+.timeline-step .status-dot.pending{background:var(--surface-alt); color:var(--text-3);}
+.timeline-step .step-title{flex:1; font-size:14px; font-weight:500;}
+.timeline-step .step-duration{font-size:12px; color:var(--text-3);}
+.timeline-step .json-preview{margin-left:30px; padding:10px; border-radius:var(--r-sm); background:var(--surface-alt); border:1px solid var(--border); font-size:11px; color:var(--text-2); font-family:Menlo,monospace; white-space:pre-wrap; display:none;}
+.timeline-step.expanded .json-preview{display:block;}
+.timeline-step .caret{font-size:10px; color:var(--text-3); transition:.15s;}
+.timeline-step.expanded .caret{transform:rotate(90deg);}
+
+/* ---------- Page 3 ---------- */
+#page3 .body{padding:32px; display:flex; justify-content:center;}
+#page3 .detail-frame{width:900px; border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; background:var(--surface);}
+#page3 .detail-head{height:64px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; background:var(--surface); border-bottom:1px solid var(--border);}
+#page3 .detail-head .left{display:flex; align-items:center; gap:14px;}
+#page3 .detail-head .name{font-size:16px; font-weight:700;}
+#page3 .tab-panel{display:none; height:720px;}
+#page3 .tab-panel.active{display:flex;}
+#page3 .history{width:220px; background:var(--surface-alt); border-right:1px solid var(--border); padding:16px 8px; overflow-y:auto;}
+#page3 .history .label{font-size:12px; font-weight:700; color:var(--text-3); padding:0 8px 12px;}
+#page3 .history-item{padding:10px; border-radius:var(--r-md); margin-bottom:2px; cursor:pointer;}
+#page3 .history-item.active{background:var(--surface); border:1px solid var(--border);}
+#page3 .history-item .title{font-size:14px;}
+#page3 .history-item.active .title{font-weight:600;}
+#page3 .history-item .time{font-size:11px; color:var(--text-3); margin-top:2px;}
+#page3 .chat-window{flex:1; display:flex; flex-direction:column;}
+#page3 .chat-messages{flex:1; padding:24px; display:flex; flex-direction:column; gap:16px; overflow-y:auto;}
+.chat-bubble{display:flex;}
+.chat-bubble.user{justify-content:flex-end;}
+.chat-bubble .bubble{max-width:420px; padding:14px; border-radius:var(--r-lg); font-size:14px; line-height:1.5;}
+.chat-bubble.user .bubble{background:var(--grad-badge); color:var(--text-on-brand);}
+.chat-bubble.agent .bubble{background:var(--surface-alt); color:var(--text);}
+.tool-hint{display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--r-md); background:var(--info-bg); color:var(--info-text); font-size:12px; width:fit-content;}
+#page3 .chat-input{display:flex; align-items:center; gap:12px; padding:16px; border-top:1px solid var(--border);}
+#page3 .chat-input .field{flex:1; height:40px; padding:0 14px; display:flex; align-items:center; border-radius:var(--r-md); background:var(--surface-alt); border:1px solid var(--border); color:var(--text-3); font-size:14px;}
+#page3 .chat-input .send{width:40px; height:40px; border-radius:var(--r-md); background:var(--grad-badge); color:var(--text-on-brand); display:flex; align-items:center; justify-content:center; border:none; cursor:pointer;}
+#page3 .api-body{flex:1; padding:32px; display:flex; flex-direction:column; gap:24px; overflow-y:auto;}
+.info-row{display:flex; align-items:flex-start; gap:16px;}
+.info-row .label{width:120px; font-size:14px; font-weight:500; color:var(--text-2); flex-shrink:0;}
+.info-row .value{font-size:14px; flex:1;}
+.copy-chip{display:inline-flex; align-items:center; gap:4px; padding:4px 8px; border-radius:var(--r-sm); background:var(--surface-alt); font-size:11px; color:var(--text-2); cursor:pointer; border:none;}
+.copy-chip:hover{background:var(--border);}
+.copy-chip.copied{background:var(--success-bg); color:var(--success-text);}
+.code-block-wrap{display:flex; flex-direction:column; gap:8px;}
+.code-block-wrap .head{display:flex; justify-content:space-between; align-items:center;}
+.code-block-wrap .head .label{font-size:14px; font-weight:500; color:var(--text-2);}
+.code-block{padding:16px; border-radius:var(--r-md); background:#0A1428; color:#D7DCE6; border:1px solid var(--border); font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace; font-size:13px; line-height:1.6; white-space:pre-wrap; word-break:break-all;}
+
+/* ---------- Page 4 ---------- */
+#page4 .body{padding:32px; display:flex; flex-direction:column; gap:24px;}
+#page4 .filter-row{display:flex; justify-content:space-between; align-items:center;}
+#page4 .filter-row h1{font-size:24px; font-weight:700; margin:0;}
+#page4 .filter-row .filters{display:flex; gap:12px;}
+#page4 .filter-row .filter-chip{height:36px; padding:0 14px; display:flex; align-items:center; border-radius:var(--r-md); background:var(--surface); border:1px solid var(--border); font-size:14px; cursor:pointer;}
+#page4 .kpi-row{display:grid; grid-template-columns:repeat(4,1fr); gap:16px;}
+.kpi-card{background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px; display:flex; flex-direction:column; gap:4px;}
+.kpi-card .label{font-size:12px; font-weight:500; color:var(--text-2);}
+.kpi-card .value{font-size:28px; font-weight:700;}
+.kpi-card .hint{font-size:11px; color:var(--text-3);}
+#page4 .main-row{display:flex; gap:24px; align-items:flex-start;}
+#page4 .log-table{flex:1; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden;}
+.log-row{display:flex; align-items:center; gap:12px; padding:14px 16px; border-bottom:1px solid var(--border); cursor:pointer;}
+.log-row:last-child{border-bottom:none;}
+.log-row.header-row{background:var(--surface-alt); font-weight:600; color:var(--text-2); font-size:14px; cursor:default; padding:10px 16px;}
+.log-row:not(.header-row):hover{background:var(--surface-hover);}
+.log-row.selected{background:var(--brand-subtle);}
+.log-row .col{font-size:14px;}
+.log-row .col.time{width:180px;}
+.log-row .col.agent{width:200px;}
+.log-row .col.status{width:100px;}
+.log-row .col.duration{width:90px;}
+.log-row .col.trigger{width:110px;}
+#page4 .trace-panel{width:420px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px; display:flex; flex-direction:column; gap:16px;}
+#page4 .trace-panel .trace-title{font-size:14px; font-weight:700;}
+#page4 .trace-panel .trace-sub{font-size:12px; color:var(--text-3); margin-top:4px;}
+</style>
+</head>
+<body>
+<div class="switcher">
+  <button class="nav-btn active" data-page="page1">1. 首页</button>
+  <button class="nav-btn" data-page="page2">2. 工作流画布</button>
+  <button class="nav-btn" data-page="page3">3. Agent 详情</button>
+  <button class="nav-btn" data-page="page4">4. 调用日志</button>
+  <span class="hint">OntoAgent UX 交互原型 · 点击卡片/按钮/日志行体验交互</span>
+</div>
+<div class="canvas-wrap">
+
+<!-- ============ PAGE 1 ============ -->
+<div class="page active" id="page1">
+  <div class="topnav">
+    <div class="left">
+      <div class="brand"><div class="mark">OA</div><div class="name">OntoAgent</div></div>
+      <nav><a class="active">我的 Agent</a><a>模板</a><a>文档</a></nav>
+    </div>
+    <div class="avatar">Z</div>
+  </div>
+  <div class="body">
+    <div class="head-row">
+      <h1>我的 Agent</h1>
+      <button class="btn btn-primary">+ 新建 Agent</button>
+    </div>
+    <div class="filter-row">
+      <div class="tabs" id="p1-tabs">
+        <button class="active" data-filter="all">全部</button>
+        <button data-filter="published">已发布</button>
+        <button data-filter="draft">草稿</button>
+      </div>
+      <div class="input" style="width:280px;">
+        <span>🔍</span>
+        <input id="p1-search" placeholder="搜索 Agent 名称...">
+      </div>
+    </div>
+    <div class="grid" id="p1-grid"></div>
+  </div>
+</div>
+
+<!-- ============ PAGE 2 ============ -->
+<div class="page" id="page2">
+  <div class="toolbar">
+    <div class="left">
+      <button class="icon-btn">←</button>
+      <div class="title">企业KYB核验助手</div>
+      <div class="autosave">已自动保存 · 14:32</div>
+    </div>
+    <div style="display:flex; gap:12px;">
+      <button class="btn btn-secondary" id="p2-run">▶ 运行调试</button>
+      <button class="btn btn-primary" id="p2-publish" disabled>发布 Agent</button>
+    </div>
+  </div>
+  <div class="banner" id="p2-banner">✓ 调试通过,可以发布 —— 6 个节点全部执行成功,共耗时 1.91s</div>
+  <div class="layout">
+    <div class="left-panel">
+      <div style="font-size:14px; font-weight:700;">节点面板</div>
+      <div class="palette-section">
+        <div class="label">触发器</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-trigger)"></span>Webhook 触发</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-trigger)"></span>定时触发</div>
+      </div>
+      <div class="palette-section">
+        <div class="label">关系映射</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-mapping)"></span>本体 + R2RML 映射</div>
+      </div>
+      <div class="palette-section">
+        <div class="label">分流</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-classifier)"></span>Classifier 分类器</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-classifier)"></span>If-Else 条件分流</div>
+      </div>
+      <div class="palette-section">
+        <div class="label">Agent 节点</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-agent)"></span>通用 Agent 节点</div>
+      </div>
+      <div class="palette-section">
+        <div class="label">OntoBiz 能力工具</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-tool)"></span>SPARQL 生成校验</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-tool)"></span>kyb_verify</div>
+        <div class="palette-item"><span class="dot" style="background:var(--node-tool)"></span>SME 获客状态机</div>
+      </div>
+    </div>
+    <div class="canvas" id="p2-canvas">
+      <div class="canvas-scroll" id="p2-canvas-scroll">
+        <div class="canvas-inner" id="p2-canvas-inner">
+          <svg class="wire-layer" id="p2-wires"></svg>
+          <!-- nodes injected by JS -->
+        </div>
+      </div>
+      <div class="config-drawer" id="p2-config-drawer">
+        <div class="cd-head">
+          <div>
+            <div class="cd-kind" id="cd-kind">节点配置</div>
+            <div class="cd-title" id="cd-title">—</div>
+          </div>
+          <button class="icon-btn" id="cd-close">✕</button>
+        </div>
+        <div class="cd-body" id="cd-body"></div>
+      </div>
+    </div>
+    <div class="right-panel">
+      <div class="head"><div class="title">调试面板</div><button class="icon-btn">▸</button></div>
+      <div class="tabs-wrap">
+        <div class="tabs" id="p2-debug-tabs">
+          <button data-tab="input">输入</button>
+          <button class="active" data-tab="trace">执行轨迹</button>
+          <button data-tab="output">输出</button>
+        </div>
+      </div>
+      <div class="trace-list" id="p2-trace"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ PAGE 3 ============ -->
+<div class="page" id="page3">
+  <div class="body">
+    <div class="detail-frame">
+      <div class="detail-head">
+        <div class="left">
+          <button class="icon-btn">←</button>
+          <div class="name">企业KYB核验助手</div>
+          <span class="badge badge-published"><span class="dot"></span>已发布</span>
+        </div>
+        <div class="tabs" id="p3-tabs">
+          <button class="active" data-tab="chat">对话测试</button>
+          <button data-tab="api">API 调用方式</button>
+        </div>
+      </div>
+
+      <div class="tab-panel active" id="p3-panel-chat">
+        <div class="history">
+          <div class="label">历史会话</div>
+          <div class="history-item active"><div class="title">核验「示例科技有限公司」</div><div class="time">14:32</div></div>
+          <div class="history-item"><div class="title">核验「星辰物流有限公司」</div><div class="time">昨天</div></div>
+          <div class="history-item"><div class="title">核验「华南贸易集团」</div><div class="time">3 天前</div></div>
+        </div>
+        <div class="chat-window">
+          <div class="chat-messages">
+            <div class="chat-bubble user"><div class="bubble">帮我核验一下「示例科技有限公司」的工商信息和风险状况</div></div>
+            <div class="chat-bubble agent"><div class="bubble">好的,正在为您启动核验流程。</div></div>
+            <div class="tool-hint">⋯ 正在调用 kyb_verify 工具…</div>
+            <div class="chat-bubble agent"><div class="bubble">核验完成:「示例科技有限公司」工商登记正常,未命中制裁/黑名单,综合风险等级为低风险。是否需要生成详细核验报告?</div></div>
+            <div class="chat-bubble user"><div class="bubble">好的,生成报告</div></div>
+            <div class="tool-hint">⋯ 正在调用 generate_report 工具…</div>
+            <div class="chat-bubble agent"><div class="bubble">报告已生成,可在右上角下载 PDF 版本。</div></div>
+          </div>
+          <div class="chat-input">
+            <div class="field">输入消息...</div>
+            <button class="send">→</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="p3-panel-api">
+        <div class="api-body">
+          <div class="info-row">
+            <div class="label">Endpoint</div>
+            <div class="value" style="display:flex; align-items:center; gap:8px;">
+              <span style="font-family:Menlo,monospace;">POST /v1/agents/kyb-verify/run</span>
+              <button class="copy-chip" data-copy="POST /v1/agents/kyb-verify/run">复制</button>
+            </div>
+          </div>
+          <div class="info-row">
+            <div class="label">鉴权方式</div>
+            <div class="value">API Key(Header: Authorization: Bearer &lt;API_KEY&gt;)</div>
+          </div>
+          <div class="code-block-wrap">
+            <div class="head"><div class="label">请求示例</div><button class="copy-chip" data-copy="curl-request">复制</button></div>
+            <div class="code-block" id="p3-curl-request">curl -X POST https://api.ontoagent.dev/v1/agents/kyb-verify/run \
+  -H "Authorization: Bearer sk-ontoagent-xxxxxxxxxxxx" \
+  -H "Content-Type: application/json" \
+  -d '{"input": "核验示例科技有限公司"}'</div>
+          </div>
+          <div class="code-block-wrap">
+            <div class="head"><div class="label">响应示例</div><button class="copy-chip" data-copy="curl-response">复制</button></div>
+            <div class="code-block" id="p3-curl-response">{
+  "run_id": "run_8f2a1c",
+  "status": "success",
+  "output": {
+    "company": "示例科技有限公司",
+    "risk_level": "low"
+  }
+}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ PAGE 4 ============ -->
+<div class="page" id="page4">
+  <div class="body">
+    <div class="filter-row">
+      <h1>调用日志与监控</h1>
+      <div class="filters">
+        <div class="filter-chip">近 7 天 ▾</div>
+        <div class="filter-chip">全部 Agent ▾</div>
+      </div>
+    </div>
+    <div class="kpi-row">
+      <div class="kpi-card"><div class="label">总调用次数</div><div class="value">12,483</div><div class="hint">近 7 天</div></div>
+      <div class="kpi-card"><div class="label">成功率</div><div class="value">98.6%</div><div class="hint">近 7 天</div></div>
+      <div class="kpi-card"><div class="label">平均耗时</div><div class="value">1.24s</div><div class="hint">近 7 天</div></div>
+      <div class="kpi-card"><div class="label">Token 消耗</div><div class="value">2.1M</div><div class="hint">近 7 天</div></div>
+    </div>
+    <div class="main-row">
+      <div class="log-table" id="p4-log-table"></div>
+      <div class="trace-panel">
+        <div>
+          <div class="trace-title">执行轨迹回放</div>
+          <div class="trace-sub" id="p4-trace-sub">企业KYB核验助手 · 2026-08-02 14:32:08 · 只读</div>
+        </div>
+        <div id="p4-trace" style="display:flex; flex-direction:column; gap:20px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div>
+<script>
+/* ---------- page switcher ---------- */
+document.querySelectorAll('.nav-btn').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.page).classList.add('active');
+  });
+});
+
+/* ---------- Page 1: agent list ---------- */
+const AGENTS = [
+  { name:'企业KYB核验助手', desc:'自动核验企业工商信息、股权穿透与制裁名单风险', status:'published', updated:'2 小时前更新' },
+  { name:'SME 获客助手', desc:'识别中小企业获客线索并自动分层跟进策略', status:'published', updated:'昨天更新' },
+  { name:'发票智能录入助手', desc:'OCR 识别发票要素并自动生成记账凭证草稿', status:'draft', updated:'3 天前更新' },
+  { name:'企业风险名单核查', desc:'批量比对企业名称与制裁/黑名单库,输出核查报告', status:'published', updated:'5 天前更新' },
+  { name:'合同要素抽取助手', desc:'从合同 PDF 中抽取关键条款与到期日期', status:'draft', updated:'1 周前更新' },
+  { name:'客户画像评分模型', desc:'基于多维数据构建 SME 客户信用评分卡', status:'draft', updated:'2 周前更新' },
+];
+const BADGE_LABEL = { draft:'草稿', published:'已发布', success:'成功', failed:'失败', running:'运行中' };
+function badgeHtml(kind){ return `<span class="badge badge-${kind}"><span class="dot"></span>${BADGE_LABEL[kind]}</span>`; }
+
+const p1Grid = document.getElementById('p1-grid');
+function renderAgents(){
+  const activeFilter = document.querySelector('#p1-tabs button.active').dataset.filter;
+  const query = document.getElementById('p1-search').value.trim().toLowerCase();
+  p1Grid.innerHTML = AGENTS.map(a=>{
+    const matchesFilter = activeFilter==='all' || a.status===activeFilter;
+    const matchesQuery = !query || a.name.toLowerCase().includes(query);
+    const hidden = !(matchesFilter && matchesQuery);
+    return `<div class="agent-card ${hidden?'hidden':''}">
+      <div class="top"><div class="name">${a.name}</div>${badgeHtml(a.status)}</div>
+      <div class="desc">${a.desc}</div>
+      <div class="bottom">
+        <div class="updated">${a.updated}</div>
+        <div class="actions"><button class="btn btn-secondary btn-sm">编辑</button><button class="btn btn-primary btn-sm">打开</button></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+document.querySelectorAll('#p1-tabs button').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('#p1-tabs button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    renderAgents();
+  });
+});
+document.getElementById('p1-search').addEventListener('input', renderAgents);
+renderAgents();
+
+/* ---------- Page 2: workflow canvas (draggable nodes + per-type config) ---------- */
+const P2_NODES = [
+  { id:'n0', kind:'trigger', title:'开始', sub:'Webhook 触发', x:40, y:70,
+    config:{ triggerType:'webhook', webhookPath:'/webhooks/kyb-verify', cron:'0 * * * *' } },
+  { id:'n6', kind:'mapping', title:'关系映射', sub:'Redis 全局缓存 · 本体+映射绑定', x:320, y:70,
+    config:{ ontologySource:'合并new4.ttl(工商本体)', cacheScope:'Redis(全局共享)', cacheTtl:'3600' } },
+  { id:'n1', kind:'classifier', title:'Classifier 分流', sub:'是否命中核验条件', x:600, y:70,
+    config:{ model:'规则引擎', condition:'input.intent == "kyb_verify"' } },
+  { id:'n2', kind:'agent', title:'核验 Agent', sub:'生成核验计划', x:880, y:70,
+    config:{ model:'GPT-4o', systemPrompt:'你是企业KYB核验助手,负责生成核验计划并调用能力工具。', temperature:'0.2' } },
+  { id:'n3', kind:'tool', title:'kyb_verify', sub:'gRPC → OntoBiz 能力服务', x:1160, y:70,
+    config:{ toolName:'kyb_verify', endpoint:'grpc://ontobiz-svc:9090/kyb.Verify', timeout:'3000' } },
+  { id:'n4', kind:'end', title:'结束', sub:'返回核验结果', x:1460, y:70,
+    config:{ outputFields:'company, risk_level, evidence', statusCode:'200' } },
+  { id:'n5', kind:'end', title:'结束(未通过条件)', sub:'跳过核验,直接返回', x:600, y:280,
+    config:{ outputFields:'skipped: true', statusCode:'200' } },
+];
+const P2_WIRES = [
+  { from:'n0', to:'n6' },
+  { from:'n6', to:'n1' },
+  { from:'n1', to:'n2' },
+  { from:'n2', to:'n3' },
+  { from:'n3', to:'n4' },
+  { from:'n1', to:'n5', label:'否', branch:true },
+];
+const NODE_KIND_META = {
+  trigger:{ label:'触发器', color:'var(--node-trigger)' },
+  mapping:{ label:'关系映射', color:'var(--node-mapping)' },
+  classifier:{ label:'分流', color:'var(--node-classifier)' },
+  agent:{ label:'Agent', color:'var(--node-agent)' },
+  tool:{ label:'能力工具', color:'var(--node-tool)' },
+  end:{ label:'结束', color:'var(--node-end)' },
+};
+const NODE_W = 200, NODE_H = 64;
+
+/* 本体 ↔ 映射文件绑定关系：agent 选定本体后,映射文件跟着联动、不可独立乱选
+   （对齐真实约束——本体的类/谓词与 R2RML 映射的类→表/谓词→列必须一一对应）。 */
+const ONTOLOGY_MAPPING_BINDINGS = {
+  '合并new4.ttl(工商本体)': { mapping:'kk_fixed.ttl(存量映射)', desc:'企业主类+关系类,覆盖工商登记全字段' },
+  'kyb-lite.ttl(核验精简本体)': { mapping:'kyb-lite-map.ttl(核验精简映射)', desc:'仅核验场景用到的子集,取数更快' },
+  'sme-prospect.ttl(获客本体)': { mapping:'sme-prospect-map.ttl(获客映射)', desc:'SME 获客状态机专用类,不含核验字段' },
+};
+
+const p2CanvasInner = document.getElementById('p2-canvas-inner');
+const p2Wires = document.getElementById('p2-wires');
+const p2Drawer = document.getElementById('p2-config-drawer');
+
+function nodeById(id){ return P2_NODES.find(n=>n.id===id); }
+
+function renderNodes(){
+  p2CanvasInner.querySelectorAll('.wf-node').forEach(n=>n.remove());
+  P2_NODES.forEach(node=>{
+    const meta = NODE_KIND_META[node.kind];
+    const el = document.createElement('div');
+    el.className = 'wf-node';
+    el.dataset.id = node.id;
+    el.style.left = node.x+'px';
+    el.style.top = node.y+'px';
+    el.innerHTML = `<div class="bar" style="background:${meta.color}"></div>
+      <div class="content">
+        <div class="kind">${meta.label}</div>
+        <div class="title">${node.title}</div>
+        <div class="sub">${node.sub}</div>
+      </div>
+      <button class="gear" title="配置">⚙</button>`;
+    p2CanvasInner.appendChild(el);
+    attachDrag(el, node);
+  });
+}
+function renderWires(){
+  const arrowId = 'p2-arrow-head';
+  let svgContent = `<defs><marker id="${arrowId}" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" class="wire-arrow"></path></marker></defs>`;
+  P2_WIRES.forEach(w=>{
+    const a = nodeById(w.from), b = nodeById(w.to);
+    if(!a || !b) return;
+    const x1 = a.x + NODE_W, y1 = a.y + NODE_H/2;
+    const x2 = b.x, y2 = b.y + NODE_H/2;
+    const midX = (x1+x2)/2;
+    const d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+    svgContent += `<path class="wire-path ${w.branch?'branch':''}" d="${d}" marker-end="url(#${arrowId})"></path>`;
+    if(w.label){
+      svgContent += `<text x="${(x1+x2)/2}" y="${(y1+y2)/2 - 8}" fill="var(--text-3)" font-size="11" text-anchor="middle">${w.label}</text>`;
+    }
+  });
+  p2Wires.innerHTML = svgContent;
+}
+
+function attachDrag(el, node){
+  let dragging = false, startX=0, startY=0, origX=0, origY=0, moved=false;
+  const gear = el.querySelector('.gear');
+
+  el.addEventListener('pointerdown', (e)=>{
+    if(e.target === gear) return;
+    dragging = true; moved = false;
+    startX = e.clientX; startY = e.clientY;
+    origX = node.x; origY = node.y;
+    el.classList.add('dragging');
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', (e)=>{
+    if(!dragging) return;
+    const dx = e.clientX - startX, dy = e.clientY - startY;
+    if(Math.abs(dx)>3 || Math.abs(dy)>3) moved = true;
+    node.x = Math.max(0, origX + dx);
+    node.y = Math.max(0, origY + dy);
+    el.style.left = node.x+'px';
+    el.style.top = node.y+'px';
+    renderWires();
+  });
+  function endDrag(e){
+    if(!dragging) return;
+    dragging = false;
+    el.classList.remove('dragging');
+    if(!moved) openConfigDrawer(node, el);
+  }
+  el.addEventListener('pointerup', endDrag);
+  el.addEventListener('pointercancel', endDrag);
+
+  gear.addEventListener('click', (e)=>{ e.stopPropagation(); openConfigDrawer(node, el); });
+}
+/* ---- per-node-type config panels ---- */
+function fieldsFor(node){
+  const c = node.config;
+  switch(node.kind){
+    case 'trigger':
+      return `
+        <div class="cd-field">
+          <label>触发方式</label>
+          <div class="cd-radio-row" data-field="triggerType">
+            <button class="${c.triggerType==='webhook'?'active':''}" data-value="webhook">Webhook</button>
+            <button class="${c.triggerType==='cron'?'active':''}" data-value="cron">定时任务</button>
+          </div>
+        </div>
+        <div class="cd-field"><label>Webhook 路径</label><input data-field="webhookPath" value="${c.webhookPath}"></div>
+        <div class="cd-field"><label>Cron 表达式</label><input data-field="cron" value="${c.cron}"><div class="cd-hint">仅定时任务模式生效</div></div>`;
+    case 'mapping': {
+      const bound = ONTOLOGY_MAPPING_BINDINGS[c.ontologySource] || Object.values(ONTOLOGY_MAPPING_BINDINGS)[0];
+      const ontologyOptions = Object.keys(ONTOLOGY_MAPPING_BINDINGS)
+        .map(key=>`<option value="${key}" ${c.ontologySource===key?'selected':''}>${key}</option>`).join('');
+      return `
+        <div class="cd-field"><label>本体来源 (T-Box)</label>
+          <select data-field="ontologySource">${ontologyOptions}</select>
+          <div class="cd-hint">类/谓词定义 + 中文标签,渲染成聚焦词汇供后续节点使用</div>
+        </div>
+        <div class="cd-field"><label>映射文件 (R2RML)</label>
+          <input value="${bound.mapping}" disabled>
+          <div class="cd-hint">与本体绑定,随上方选择自动联动、不可单独更改 —— ${bound.desc}</div>
+        </div>
+        <div class="cd-field"><label>缓存范围</label>
+          <select data-field="cacheScope"><option ${c.cacheScope==='Redis(全局共享)'?'selected':''}>Redis(全局共享)</option><option ${c.cacheScope==='不缓存(每次重取)'?'selected':''}>不缓存(每次重取)</option></select>
+          <div class="cd-hint">跨会话/跨 Agent 共享,同一本体首次取词汇后全局命中,不必每轮重取</div>
+        </div>
+        <div class="cd-field"><label>缓存 TTL (秒)</label><input data-field="cacheTtl" value="${c.cacheTtl}"><div class="cd-hint">本体/映射文件更新后需手动失效或等 TTL 过期</div></div>`;
+    }
+    case 'classifier':
+      return `
+        <div class="cd-field"><label>分类方式</label>
+          <select data-field="model"><option ${c.model==='规则引擎'?'selected':''}>规则引擎</option><option ${c.model==='LLM 分类'?'selected':''}>LLM 分类</option></select>
+        </div>
+        <div class="cd-field"><label>分流条件</label><textarea data-field="condition">${c.condition}</textarea><div class="cd-hint">支持表达式,命中则走「是」分支</div></div>`;
+    case 'agent':
+      return `
+        <div class="cd-field"><label>模型</label>
+          <select data-field="model"><option ${c.model==='GPT-4o'?'selected':''}>GPT-4o</option><option ${c.model==='Claude Sonnet'?'selected':''}>Claude Sonnet</option><option ${c.model==='Qwen-Max'?'selected':''}>Qwen-Max</option></select>
+        </div>
+        <div class="cd-field"><label>System Prompt</label><textarea data-field="systemPrompt">${c.systemPrompt}</textarea></div>
+        <div class="cd-field"><label>Temperature</label><input data-field="temperature" value="${c.temperature}"></div>`;
+    case 'tool':
+      return `
+        <div class="cd-field"><label>能力工具</label>
+          <select data-field="toolName"><option ${c.toolName==='kyb_verify'?'selected':''}>kyb_verify</option><option ${c.toolName==='sparql_validate'?'selected':''}>sparql_validate</option><option ${c.toolName==='sme_lead_scoring'?'selected':''}>sme_lead_scoring</option></select>
+        </div>
+        <div class="cd-field"><label>gRPC Endpoint</label><input data-field="endpoint" value="${c.endpoint}"></div>
+        <div class="cd-field"><label>超时时间(ms)</label><input data-field="timeout" value="${c.timeout}"></div>`;
+    case 'end':
+      return `
+        <div class="cd-field"><label>返回字段</label><textarea data-field="outputFields">${c.outputFields}</textarea></div>
+        <div class="cd-field"><label>状态码</label><input data-field="statusCode" value="${c.statusCode}"></div>`;
+    default:
+      return `<div class="cd-empty">该节点类型暂无可配置项</div>`;
+  }
+}
+
+function openConfigDrawer(node, el){
+  document.querySelectorAll('#page2 .wf-node').forEach(n=>n.classList.remove('selected'));
+  el.classList.add('selected');
+  const meta = NODE_KIND_META[node.kind];
+  document.getElementById('cd-kind').textContent = meta.label + ' 节点配置';
+  document.getElementById('cd-title').textContent = node.title;
+  document.getElementById('cd-body').innerHTML = fieldsFor(node);
+  p2Drawer.classList.add('open');
+
+  document.querySelectorAll('#cd-body [data-field]').forEach(input=>{
+    if(input.classList.contains('cd-radio-row')){
+      input.querySelectorAll('button').forEach(btn=>{
+        btn.addEventListener('click',()=>{
+          input.querySelectorAll('button').forEach(b=>b.classList.remove('active'));
+          btn.classList.add('active');
+          node.config[input.dataset.field] = btn.dataset.value;
+        });
+      });
+    } else if(node.kind==='mapping' && input.dataset.field==='ontologySource'){
+      // 本体切换 → 映射文件是绑定衍生值,重渲染整个面板才能刷新那个禁用输入框的显示值。
+      input.addEventListener('change',()=>{
+        node.config.ontologySource = input.value;
+        openConfigDrawer(node, el);
+      });
+    } else {
+      input.addEventListener('input',()=>{ node.config[input.dataset.field] = input.value; });
+    }
+  });
+}
+document.getElementById('cd-close').addEventListener('click', ()=>{
+  p2Drawer.classList.remove('open');
+  document.querySelectorAll('#page2 .wf-node').forEach(n=>n.classList.remove('selected'));
+});
+
+renderNodes();
+renderWires();
+/* ---- debug run: highlights the main-path nodes n0..n4 in order ---- */
+const P2_TRACE_STEPS = [
+  { nodeId:'n0', title:'开始 · Webhook 触发', duration:'4ms', json:null },
+  { nodeId:'n6', title:'关系映射 · 读取本体 + R2RML', duration:'46ms', json:'{ "classes": 128, "predicates": 640, "cache": "hit" }' },
+  { nodeId:'n1', title:'Classifier 分流', duration:'82ms', json:'{ "matched": true, "branch": "核验" }' },
+  { nodeId:'n2', title:'核验 Agent', duration:'612ms', json:null },
+  { nodeId:'n3', title:'kyb_verify (gRPC)', duration:'1.14s', json:'{ "company": "示例科技有限公司",\\n  "risk_level": "low" }' },
+  { nodeId:'n4', title:'结束 · 返回结果', duration:'3ms', json:null },
+];
+let p2State = P2_TRACE_STEPS.map(s=>({...s, status:'pending'}));
+const p2TraceEl = document.getElementById('p2-trace');
+
+function renderTrace(){
+  p2TraceEl.innerHTML = p2State.map((s,i)=>{
+    const glyph = { success:'✓', failed:'✕', running:'●', pending:'○' }[s.status];
+    const expandable = !!s.json;
+    return `<div class="timeline-step ${expandable? 'expandable':''}" data-idx="${i}">
+      <div class="row">
+        <div class="status-dot ${s.status}">${glyph}</div>
+        <div class="step-title">${s.title}</div>
+        <div class="step-duration">${s.status==='pending' ? '' : s.duration}</div>
+        ${expandable? '<div class="caret">▸</div>' : ''}
+      </div>
+      ${expandable? `<div class="json-preview">${s.json}</div>` : ''}
+    </div>`;
+  }).join('');
+  p2TraceEl.querySelectorAll('.timeline-step.expandable').forEach(el=>{
+    el.querySelector('.row').addEventListener('click',()=> el.classList.toggle('expanded'));
+  });
+}
+renderTrace();
+
+function nodeEl(id){ return p2CanvasInner.querySelector(`.wf-node[data-id="${id}"]`); }
+
+document.getElementById('p2-run').addEventListener('click', function(){
+  const runBtn = this;
+  runBtn.disabled = true;
+  runBtn.textContent = '运行中…';
+  document.getElementById('p2-banner').classList.remove('show');
+  document.getElementById('p2-publish').disabled = true;
+  p2State = P2_TRACE_STEPS.map(s=>({...s, status:'pending'}));
+  P2_TRACE_STEPS.forEach(s=>{ const el = nodeEl(s.nodeId); if(el) el.classList.remove('running','success'); });
+  renderTrace();
+
+  let i = 0;
+  function step(){
+    if(i>0){
+      p2State[i-1].status='success';
+      const prevEl = nodeEl(p2State[i-1].nodeId);
+      if(prevEl){ prevEl.classList.remove('running'); prevEl.classList.add('success'); }
+    }
+    if(i < p2State.length){
+      p2State[i].status='running';
+      const curEl = nodeEl(p2State[i].nodeId);
+      if(curEl) curEl.classList.add('running');
+      renderTrace();
+      i++;
+      setTimeout(step, 550);
+    } else {
+      renderTrace();
+      runBtn.disabled = false;
+      runBtn.textContent = '▶ 运行调试';
+      document.getElementById('p2-banner').classList.add('show');
+      document.getElementById('p2-publish').disabled = false;
+    }
+  }
+  step();
+});
+
+document.querySelectorAll('#p2-debug-tabs button').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('#p2-debug-tabs button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+/* ---------- Page 3: tabs + history + copy ---------- */
+document.querySelectorAll('#p3-tabs button').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('#p3-tabs button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('#page3 .tab-panel').forEach(p=>p.classList.remove('active'));
+    document.getElementById('p3-panel-'+btn.dataset.tab).classList.add('active');
+  });
+});
+document.querySelectorAll('#page3 .history-item').forEach(item=>{
+  item.addEventListener('click',()=>{
+    document.querySelectorAll('#page3 .history-item').forEach(i=>i.classList.remove('active'));
+    item.classList.add('active');
+  });
+});
+document.querySelectorAll('#page3 .copy-chip').forEach(chip=>{
+  chip.addEventListener('click',()=>{
+    const key = chip.dataset.copy;
+    let text = key;
+    if(key==='curl-request') text = document.getElementById('p3-curl-request').innerText;
+    if(key==='curl-response') text = document.getElementById('p3-curl-response').innerText;
+    navigator.clipboard?.writeText(text).catch(()=>{});
+    const original = chip.textContent;
+    chip.textContent = '已复制'; chip.classList.add('copied');
+    setTimeout(()=>{ chip.textContent = original; chip.classList.remove('copied'); }, 1200);
+  });
+});
+
+/* ---------- Page 4: log rows + trace panel ---------- */
+const LOG_ROWS = [
+  { time:'2026-08-02 14:32:08', agent:'企业KYB核验助手', status:'success', duration:'1.91s', trigger:'对话测试',
+    trace:[ {title:'开始 · Webhook 触发', duration:'4ms', status:'success'},
+            {title:'关系映射 · 读取本体 + R2RML', duration:'46ms', status:'success', json:'{ "classes": 128, "predicates": 640, "cache": "hit" }'},
+            {title:'Classifier 分流', duration:'82ms', status:'success', json:'{ "matched": true, "branch": "核验" }'},
+            {title:'核验 Agent', duration:'612ms', status:'success'},
+            {title:'kyb_verify (gRPC)', duration:'1.14s', status:'success', json:'{ "company": "示例科技有限公司",\\n  "risk_level": "low" }'},
+            {title:'结束 · 返回结果', duration:'3ms', status:'success'} ] },
+  { time:'2026-08-02 14:20:41', agent:'SME 获客助手', status:'success', duration:'0.94s', trigger:'API 调用',
+    trace:[ {title:'开始 · API 调用', duration:'2ms', status:'success'},
+            {title:'获客状态机', duration:'420ms', status:'success', json:'{ "stage": "已分层", "score": 82 }'},
+            {title:'结束 · 返回结果', duration:'3ms', status:'success'} ] },
+  { time:'2026-08-02 13:58:12', agent:'企业风险名单核查', status:'failed', duration:'2.31s', trigger:'API 调用',
+    trace:[ {title:'开始 · API 调用', duration:'2ms', status:'success'},
+            {title:'名单比对服务', duration:'2.1s', status:'failed', json:'{ "error": "upstream_timeout" }'},
+            {title:'结束 · 异常终止', duration:'—', status:'failed'} ] },
+  { time:'2026-08-02 13:40:03', agent:'企业KYB核验助手', status:'running', duration:'—', trigger:'对话测试',
+    trace:[ {title:'开始 · Webhook 触发', duration:'4ms', status:'success'},
+            {title:'关系映射 · 读取本体 + R2RML', duration:'44ms', status:'success'},
+            {title:'Classifier 分流', duration:'80ms', status:'success'},
+            {title:'核验 Agent', duration:'—', status:'running'},
+            {title:'kyb_verify (gRPC)', duration:'—', status:'pending'},
+            {title:'结束 · 返回结果', duration:'—', status:'pending'} ] },
+  { time:'2026-08-02 11:12:55', agent:'SME 获客助手', status:'success', duration:'1.05s', trigger:'API 调用',
+    trace:[ {title:'开始 · API 调用', duration:'2ms', status:'success'},
+            {title:'获客状态机', duration:'980ms', status:'success'},
+            {title:'结束 · 返回结果', duration:'3ms', status:'success'} ] },
+  { time:'2026-08-02 09:47:20', agent:'企业KYB核验助手', status:'success', duration:'1.75s', trigger:'定时任务',
+    trace:[ {title:'开始 · 定时触发', duration:'3ms', status:'success'},
+            {title:'关系映射 · 读取本体 + R2RML', duration:'41ms', status:'success'},
+            {title:'Classifier 分流', duration:'75ms', status:'success'},
+            {title:'核验 Agent', duration:'590ms', status:'success'},
+            {title:'kyb_verify (gRPC)', duration:'1.03s', status:'success'},
+            {title:'结束 · 返回结果', duration:'3ms', status:'success'} ] },
+];
+
+const p4Table = document.getElementById('p4-log-table');
+function renderLogTable(){
+  const header = `<div class="log-row header-row">
+    <div class="col time">时间</div><div class="col agent">Agent</div><div class="col status">状态</div><div class="col duration">耗时</div><div class="col trigger">触发方式</div>
+  </div>`;
+  const rows = LOG_ROWS.map((r,i)=>`<div class="log-row ${i===0?'selected':''}" data-idx="${i}">
+    <div class="col time">${r.time}</div>
+    <div class="col agent">${r.agent}</div>
+    <div class="col status">${badgeHtml(r.status)}</div>
+    <div class="col duration">${r.duration}</div>
+    <div class="col trigger">${r.trigger}</div>
+  </div>`).join('');
+  p4Table.innerHTML = header + rows;
+  p4Table.querySelectorAll('.log-row:not(.header-row)').forEach(row=>{
+    row.addEventListener('click',()=>{
+      p4Table.querySelectorAll('.log-row').forEach(r=>r.classList.remove('selected'));
+      row.classList.add('selected');
+      renderP4Trace(LOG_ROWS[+row.dataset.idx]);
+    });
+  });
+}
+function renderP4Trace(logRow){
+  document.getElementById('p4-trace-sub').textContent = `${logRow.agent} · ${logRow.time} · 只读`;
+  const el = document.getElementById('p4-trace');
+  el.innerHTML = logRow.trace.map(s=>{
+    const glyph = { success:'✓', failed:'✕', running:'●', pending:'○' }[s.status];
+    const expandable = !!s.json;
+    return `<div class="timeline-step ${expandable?'expandable':''}">
+      <div class="row">
+        <div class="status-dot ${s.status}">${glyph}</div>
+        <div class="step-title">${s.title}</div>
+        <div class="step-duration">${s.duration}</div>
+        ${expandable? '<div class="caret">▸</div>' : ''}
+      </div>
+      ${expandable? `<div class="json-preview">${s.json}</div>` : ''}
+    </div>`;
+  }).join('');
+  el.querySelectorAll('.timeline-step.expandable').forEach(step=>{
+    step.querySelector('.row').addEventListener('click',()=>step.classList.toggle('expanded'));
+  });
+}
+renderLogTable();
+renderP4Trace(LOG_ROWS[0]);
+</script>
+
+</body>
+</html>
+
