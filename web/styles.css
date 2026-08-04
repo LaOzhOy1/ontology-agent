@@ -1234,34 +1234,74 @@ select {
   border-color: #4a4f59;
 }
 
-.workflow-node::after {
-  content: "";
+.node-port {
   position: absolute;
-  top: 50%;
-  right: -5px;
-  width: 8px;
-  height: 8px;
+  z-index: 3;
+  width: 11px;
+  height: 11px;
   transform: translateY(-50%);
   border: 2px solid var(--surface);
   border-radius: 50%;
+  outline: none;
   background: var(--muted-2);
+  box-shadow: 0 0 0 1px rgba(122, 128, 140, 0.18);
+  cursor: crosshair;
+  transition: background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
-.workflow-node:not(.trigger)::before {
+.node-port::before {
   content: "";
   position: absolute;
-  top: 50%;
-  left: -5px;
-  width: 8px;
-  height: 8px;
-  transform: translateY(-50%);
-  border: 2px solid var(--surface);
+  inset: -9px;
   border-radius: 50%;
-  background: var(--muted-2);
 }
 
-.workflow-node.end::after {
-  display: none;
+.node-port.source[data-port-label]::after {
+  content: attr(data-port-label);
+  position: absolute;
+  top: 50%;
+  right: 13px;
+  max-width: 72px;
+  overflow: hidden;
+  transform: translateY(-50%);
+  color: var(--muted-2);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-port.target {
+  left: -6px;
+}
+
+.node-port.source {
+  right: -6px;
+}
+
+.node-port:hover,
+.node-port.connected {
+  transform: translateY(-50%) scale(1.18);
+  box-shadow: 0 0 0 4px rgba(82, 120, 255, 0.12);
+}
+
+.node-port.drop-valid {
+  background: var(--success) !important;
+  box-shadow: 0 0 0 7px rgba(67, 170, 120, 0.18);
+  transform: translateY(-50%) scale(1.35);
+}
+
+.node-port.drop-invalid {
+  background: var(--danger) !important;
+  box-shadow: 0 0 0 7px rgba(220, 83, 83, 0.18);
+  transform: translateY(-50%) scale(1.35);
+}
+
+.canvas.is-connecting,
+.canvas.is-connecting .workflow-node {
+  cursor: crosshair;
 }
 
 .workflow-node.agent {
@@ -1287,28 +1327,23 @@ select {
   animation: node-running-surface 1.6s ease-in-out infinite;
 }
 
-.workflow-node.agent::before,
-.workflow-node.agent::after {
+.workflow-node.agent .node-port {
   background: var(--blue);
 }
 
-.workflow-node.code::before,
-.workflow-node.code::after {
+.workflow-node.code .node-port {
   background: #43aa78;
 }
 
-.workflow-node.if_else::before,
-.workflow-node.if_else::after {
+.workflow-node.if_else .node-port {
   background: #d8a94f;
 }
 
-.workflow-node.for::before,
-.workflow-node.for::after {
+.workflow-node.for .node-port {
   background: #996ce8;
 }
 
-.workflow-node.running::before,
-.workflow-node.running::after {
+.workflow-node.running .node-port {
   border-color: #20232a;
   background: var(--blue-hover);
   animation: node-running-port 1.35s ease-in-out infinite;
@@ -1463,6 +1498,53 @@ select {
   vector-effect: non-scaling-stroke;
 }
 
+.edge.selected {
+  stroke: #7b9aff;
+  stroke-width: 2.25;
+  filter: drop-shadow(0 0 4px rgba(82, 120, 255, 0.34));
+}
+
+.edge-hit-area {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 22;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.connection-preview {
+  stroke: #7b9aff;
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+  pointer-events: none;
+  animation: connection-preview-flow 0.7s linear infinite;
+}
+
+.edge-delete-control {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.edge-delete-control circle {
+  fill: #20232a;
+  stroke: #7b9aff;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.edge-delete-control path {
+  fill: none;
+  stroke: #c9d3ff;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.edge-delete-control:hover circle {
+  fill: #2b3040;
+  stroke: #9db1ff;
+}
+
 .edge-running {
   stroke: var(--blue-hover);
   stroke-width: 2;
@@ -1522,6 +1604,45 @@ select {
   to {
     stroke-dashoffset: -20;
   }
+}
+
+@keyframes connection-preview-flow {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+
+.connection-inspector-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.connection-inspector-card > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted-2);
+  font-size: 10px;
+}
+
+.connection-inspector-card strong {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-delete-button {
+  width: 100%;
+  margin-top: 2px;
+  color: #ec9292;
 }
 
 .canvas-shortcuts {

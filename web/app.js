@@ -38,6 +38,7 @@ import {
   screenToFlow,
   zoomAtPoint,
 } from "./canvas-viewport.js";
+import { bezierPath, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
 
 const NODE_DEFS = Object.fromEntries(
   ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
@@ -199,6 +200,7 @@ const state = storedDraft?.payload
 normalizeState(state);
 
 let selectedNodeId = state.nodes[1]?.id ?? null;
+let selectedEdgeId = null;
 let lastSavedHash = storedDraft?.hash ?? null;
 let dragState = null;
 let spacePressed = false;
@@ -636,6 +638,7 @@ function replaceEditorState(next) {
   pendingResume = null;
   nodeRunMap = {};
   nodePanelMode = "settings";
+  selectedEdgeId = null;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
 }
 
@@ -666,6 +669,7 @@ async function openAgent(agentId) {
   lastSavedHash = null;
   nodeRunMap = {};
   nodePanelMode = "settings";
+  selectedEdgeId = null;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
   showEditor();
 }
@@ -849,9 +853,11 @@ function render() {
   els.nodeCount.textContent = t("canvas.nodeCount", { count: state.nodes.length });
   els.saveCount.textContent = t("canvas.saveCount", { count: state.saveHistory.length });
   const selected = getSelectedNode();
-  els.selectedHint.textContent = selected
-    ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
-    : t("canvas.selectHint");
+  els.selectedHint.textContent = selectedEdgeId
+    ? t("canvas.selectedConnectionHint")
+    : selected
+      ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
+      : t("canvas.selectHint");
 }
 
 function renderViewport() {
@@ -889,17 +895,20 @@ function syncNodeSelection() {
     element.classList.toggle("selected", element.dataset.nodeId === selectedNodeId);
   }
   const selected = getSelectedNode();
-  els.selectedHint.textContent = selected
-    ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
-    : t("canvas.selectHint");
+  els.selectedHint.textContent = selectedEdgeId
+    ? t("canvas.selectedConnectionHint")
+    : selected
+      ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
+      : t("canvas.selectHint");
 }
 
 function renderNodes() {
   els.nodeLayer.innerHTML = "";
   for (const node of state.nodes) {
-    const element = document.createElement("button");
+    const element = document.createElement("div");
     element.className = `workflow-node ${node.type} ${node.status || "idle"}${node.id === selectedNodeId ? " selected" : ""}`;
-    element.type = "button";
+    element.setAttribute("role", "button");
+    element.tabIndex = 0;
     element.style.transform = `translate(${node.x}px, ${node.y}px)`;
     element.dataset.nodeId = node.id;
     element.setAttribute("aria-busy", String(node.status === "running"));
@@ -919,11 +928,18 @@ function renderNodes() {
       <div class="node-detail"></div>
       <div class="node-status"><span class="status-pill"></span><span>${statusLabel(node.status)}</span></div>
     `;
+    appendNodePorts(element, node);
     element.querySelector(".node-name").textContent = node.name;
     element.querySelector(".node-detail").textContent = nodeDetail(node);
     element.addEventListener("click", (event) => {
       event.stopPropagation();
       if (performance.now() < suppressNodeClickUntil) return;
+      selectNode(node.id, true);
+      render();
+    });
+    element.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
       selectNode(node.id, true);
       render();
     });
@@ -954,14 +970,56 @@ function renderNodes() {
   }
 }
 
+function appendNodePorts(element, node) {
+  if (node.type !== "trigger") element.appendChild(createNodePort(node, "target", "", 50));
+  const handles = sourceHandles(node);
+  for (const [index, handle] of handles.entries()) {
+    element.appendChild(createNodePort(node, "source", handle.id, ((index + 1) * 100) / (handles.length + 1)));
+  }
+}
+
+function createNodePort(node, kind, handleID, topPercent) {
+  const port = document.createElement("span");
+  port.className = `node-port ${kind}`;
+  const connected = state.edges.some((edge) =>
+    kind === "source"
+      ? edge.source === node.id && String(edge.sourceHandle ?? "") === handleID
+      : edge.target === node.id,
+  );
+  port.classList.toggle("connected", connected);
+  port.style.top = `${topPercent}%`;
+  port.dataset.portKind = kind;
+  port.dataset.nodeId = node.id;
+  port.dataset.portHandle = handleID;
+  if (kind === "source" && handleID) port.dataset.portLabel = handleID;
+  port.setAttribute("role", "button");
+  port.setAttribute("aria-label", t(kind === "source" ? "canvas.sourcePort" : "canvas.targetPort", {
+    name: node.name,
+    handle: handleID || t("canvas.defaultPort"),
+  }));
+  port.title = `${t(kind === "source" ? "canvas.dragSourcePort" : "canvas.dragTargetPort")}${handleID ? ` · ${handleID}` : ""}`;
+  port.addEventListener("click", (event) => event.stopPropagation());
+  port.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || spacePressed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    startConnection(event, node, kind, handleID);
+  });
+  return port;
+}
+
 function renderEdges() {
   const width = els.canvas.clientWidth;
   const height = els.canvas.clientHeight;
   els.edgeLayer.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  if (selectedEdgeId && !state.edges.some((edge) => edge.id === selectedEdgeId)) selectedEdgeId = null;
   els.edgeLayer.innerHTML = `
     <defs>
       <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M 0 0 L 10 5 L 0 10 z" fill="#596170"></path>
+      </marker>
+      <marker id="arrow-selected" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#7b9aff"></path>
       </marker>
       <marker id="arrow-running" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M 0 0 L 10 5 L 0 10 z" fill="#5278ff"></path>
@@ -972,14 +1030,20 @@ function renderEdges() {
     const source = state.nodes.find((node) => node.id === edge.source);
     const target = state.nodes.find((node) => node.id === edge.target);
     if (!source || !target) continue;
-    const sourcePoint = { x: source.x + WORKFLOW_NODE_WIDTH, y: source.y + WORKFLOW_NODE_HEIGHT / 2 };
-    const targetPoint = { x: target.x, y: target.y + WORKFLOW_NODE_HEIGHT / 2 };
-    const mid = Math.max(48, (targetPoint.x - sourcePoint.x) / 2);
-    const d = `M ${sourcePoint.x} ${sourcePoint.y} C ${sourcePoint.x + mid} ${sourcePoint.y}, ${targetPoint.x - mid} ${targetPoint.y}, ${targetPoint.x} ${targetPoint.y}`;
+    const sourcePoint = portPoint(source, "source", edge.sourceHandle, {
+      width: WORKFLOW_NODE_WIDTH,
+      height: WORKFLOW_NODE_HEIGHT,
+    });
+    const targetPoint = portPoint(target, "target", "", {
+      width: WORKFLOW_NODE_WIDTH,
+      height: WORKFLOW_NODE_HEIGHT,
+    });
+    const d = bezierPath(sourcePoint, targetPoint);
+    const isSelected = edge.id === selectedEdgeId;
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("class", "edge");
+    path.setAttribute("class", `edge${isSelected ? " selected" : ""}`);
     path.setAttribute("d", d);
-    path.setAttribute("marker-end", "url(#arrow)");
+    path.setAttribute("marker-end", `url(#${isSelected ? "arrow-selected" : "arrow"})`);
     els.edgeLayer.appendChild(path);
 
     if (edge.sourceHandle) {
@@ -998,15 +1062,92 @@ function renderEdges() {
       activityPath.setAttribute("marker-end", "url(#arrow-running)");
       els.edgeLayer.appendChild(activityPath);
     }
+
+    const hitArea = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    hitArea.setAttribute("class", "edge-hit-area");
+    hitArea.setAttribute("d", d);
+    hitArea.dataset.edgeId = edge.id;
+    hitArea.addEventListener("pointerdown", (event) => event.stopPropagation());
+    hitArea.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      selectEdge(edge.id);
+      render();
+    });
+    els.edgeLayer.appendChild(hitArea);
+
+    if (isSelected) appendEdgeDeleteControl(edge, sourcePoint, targetPoint);
   }
+
+  if (dragState?.kind === "connect") {
+    const origin = state.nodes.find((node) => node.id === dragState.originNodeId);
+    if (origin && dragState.cursor) {
+      const originPoint = portPoint(origin, dragState.originKind, dragState.originHandle, {
+        width: WORKFLOW_NODE_WIDTH,
+        height: WORKFLOW_NODE_HEIGHT,
+      });
+      const sourcePoint = dragState.originKind === "source" ? originPoint : dragState.cursor;
+      const targetPoint = dragState.originKind === "source" ? dragState.cursor : originPoint;
+      const preview = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      preview.setAttribute("class", "edge connection-preview");
+      preview.setAttribute("d", bezierPath(sourcePoint, targetPoint));
+      preview.setAttribute("marker-end", "url(#arrow-selected)");
+      els.edgeLayer.appendChild(preview);
+    }
+  }
+}
+
+function appendEdgeDeleteControl(edge, sourcePoint, targetPoint) {
+  const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  group.setAttribute("class", "edge-delete-control");
+  group.setAttribute("transform", `translate(${(sourcePoint.x + targetPoint.x) / 2} ${(sourcePoint.y + targetPoint.y) / 2})`);
+  group.setAttribute("role", "button");
+  group.setAttribute("aria-label", t("canvas.deleteConnection"));
+  group.innerHTML = '<circle r="11"></circle><path d="M-3.5-3.5 3.5 3.5M3.5-3.5-3.5 3.5"></path>';
+  group.addEventListener("pointerdown", (event) => event.stopPropagation());
+  group.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    deleteEdge(edge.id);
+  });
+  els.edgeLayer.appendChild(group);
 }
 
 function renderInspector() {
   const selected = getSelectedNode();
+  const selectedEdge = getSelectedEdge();
   els.configContent.innerHTML = "";
   els.nodeRunContent.innerHTML = "";
   els.nodeRunButton.hidden = !selected || selected.type === "end";
   els.nodeRunButton.disabled = Boolean(activeRunMode);
+  if (selectedEdge) {
+    const source = state.nodes.find((node) => node.id === selectedEdge.source);
+    const target = state.nodes.find((node) => node.id === selectedEdge.target);
+    els.configPanelKicker.textContent = "CONNECTION";
+    els.configPanelTitle.textContent = t("canvas.connection");
+    els.configSubtitle.textContent = `${source?.name ?? selectedEdge.source} → ${target?.name ?? selectedEdge.target}`;
+    els.nodePanelTabs.hidden = true;
+    els.configContent.hidden = false;
+    els.nodeRunContent.hidden = true;
+    const summary = document.createElement("div");
+    summary.className = "connection-inspector-card";
+    const branch = selectedEdge.sourceHandle
+      ? `<span>${escapeHTML(t("canvas.branch"))}</span><strong>${escapeHTML(selectedEdge.sourceHandle)}</strong>`
+      : "";
+    summary.innerHTML = `
+      <div><span>${escapeHTML(t("canvas.fromNode"))}</span><strong>${escapeHTML(source?.name ?? selectedEdge.source)}</strong></div>
+      <div><span>${escapeHTML(t("canvas.toNode"))}</span><strong>${escapeHTML(target?.name ?? selectedEdge.target)}</strong></div>
+      ${branch}
+    `;
+    const remove = document.createElement("button");
+    remove.className = "button ghost connection-delete-button";
+    remove.type = "button";
+    remove.textContent = t("canvas.disconnect");
+    remove.addEventListener("click", () => deleteEdge(selectedEdge.id));
+    summary.appendChild(remove);
+    els.configContent.append(summary);
+    return;
+  }
   if (!selected) {
     els.configPanelKicker.textContent = "INSPECTOR";
     els.configPanelTitle.textContent = t("inspector.config");
@@ -1902,6 +2043,7 @@ function applyDSLToEditor(dsl) {
   state.timeline = [];
   nodeRunMap = {};
   nodePanelMode = "settings";
+  selectedEdgeId = null;
   pendingResume = null;
   resetNodeStatuses();
 }
@@ -2258,15 +2400,27 @@ function getSelectedNode() {
   return state.nodes.find((node) => node.id === selectedNodeId) ?? null;
 }
 
+function getSelectedEdge() {
+  return state.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
+}
+
 function selectNode(nodeId, preferLastRun) {
   const changedNode = selectedNodeId !== nodeId;
   selectedNodeId = nodeId;
+  selectedEdgeId = null;
   if (preferLastRun) {
     nodePanelMode = nodeRunMap[nodeId] ? "last-run" : "settings";
     setActiveTab("config");
     return;
   }
   if (changedNode && !nodeRunMap[nodeId]) nodePanelMode = "settings";
+}
+
+function selectEdge(edgeId) {
+  selectedEdgeId = edgeId;
+  selectedNodeId = null;
+  nodePanelMode = "settings";
+  setActiveTab("config");
 }
 
 function updateAgentConfig(node, key, value) {
@@ -2442,6 +2596,12 @@ function onPointerMove(event) {
     renderViewport();
     return;
   }
+  if (dragState.kind === "connect") {
+    dragState.cursor = canvasPoint(event.clientX, event.clientY);
+    updateConnectionDropTarget(event.clientX, event.clientY);
+    renderEdges();
+    return;
+  }
 
   const node = state.nodes.find((candidate) => candidate.id === dragState.nodeId);
   if (!node) return;
@@ -2464,11 +2624,33 @@ function onCanvasPointerDown(event) {
   event.preventDefault();
   if (!event.target.closest(".workflow-node")) {
     selectedNodeId = null;
+    selectedEdgeId = null;
     nodePanelMode = "settings";
     renderInspector();
     syncNodeSelection();
+    renderEdges();
   }
   startCanvasPan(event);
+}
+
+function startConnection(event, node, kind, handleID) {
+  selectedEdgeId = null;
+  const point = portPoint(node, kind, handleID, {
+    width: WORKFLOW_NODE_WIDTH,
+    height: WORKFLOW_NODE_HEIGHT,
+  });
+  dragState = {
+    kind: "connect",
+    pointerId: event.pointerId,
+    originKind: kind,
+    originNodeId: node.id,
+    originHandle: handleID,
+    cursor: point,
+    dropTarget: null,
+    moved: false,
+  };
+  els.canvas.classList.add("is-connecting");
+  renderEdges();
 }
 
 function startCanvasPan(event) {
@@ -2487,6 +2669,14 @@ function startCanvasPan(event) {
 
 function onPointerEnd(event) {
   if (!dragState || event.pointerId !== dragState.pointerId) return;
+  if (dragState.kind === "connect") {
+    const connection = dragState;
+    dragState = null;
+    els.canvas.classList.remove("is-connecting");
+    clearConnectionDropTargets();
+    completeConnection(connection, event.clientX, event.clientY);
+    return;
+  }
   const didMove = dragState.moved;
   const kind = dragState.kind;
   dragState = null;
@@ -2494,6 +2684,83 @@ function onPointerEnd(event) {
   if (didMove) markDirty();
   if (didMove && kind === "pan") suppressNodeClickUntil = performance.now() + 250;
   if (kind === "node") renderNodes();
+}
+
+function updateConnectionDropTarget(clientX, clientY) {
+  clearConnectionDropTargets();
+  const expectedKind = dragState.originKind === "source" ? "target" : "source";
+  const port = document.elementFromPoint(clientX, clientY)?.closest(`.node-port[data-port-kind="${expectedKind}"]`);
+  dragState.dropTarget = null;
+  if (!port) return;
+
+  const connection = connectionFromPorts(dragState, port);
+  const validation = validateConnection(state.nodes, state.edges, connection);
+  port.classList.add(validation.valid ? "drop-valid" : "drop-invalid");
+  dragState.dropTarget = {
+    nodeId: port.dataset.nodeId,
+    handle: port.dataset.portHandle ?? "",
+    kind: expectedKind,
+    validation,
+  };
+}
+
+function clearConnectionDropTargets() {
+  for (const port of els.nodeLayer.querySelectorAll(".node-port.drop-valid, .node-port.drop-invalid")) {
+    port.classList.remove("drop-valid", "drop-invalid");
+  }
+}
+
+function completeConnection(connectionState, clientX, clientY) {
+  const expectedKind = connectionState.originKind === "source" ? "target" : "source";
+  const port = document.elementFromPoint(clientX, clientY)?.closest(`.node-port[data-port-kind="${expectedKind}"]`);
+  if (!port) {
+    renderEdges();
+    return;
+  }
+  const connection = connectionFromPorts(connectionState, port);
+  const validation = validateConnection(state.nodes, state.edges, connection);
+  if (!validation.valid) {
+    showToast(t(`connection.error.${validation.reason}`), "error");
+    renderEdges();
+    return;
+  }
+
+  const edge = {
+    id: `edge-${Date.now().toString(36)}-${state.edges.length + 1}`,
+    source: connection.source,
+    target: connection.target,
+    ...(connection.sourceHandle ? { sourceHandle: connection.sourceHandle } : {}),
+  };
+  state.edges.push(edge);
+  selectEdge(edge.id);
+  markDirty();
+  showToast(t("connection.created"));
+  render();
+}
+
+function connectionFromPorts(connectionState, port) {
+  if (connectionState.originKind === "source") {
+    return {
+      source: connectionState.originNodeId,
+      target: port.dataset.nodeId,
+      sourceHandle: connectionState.originHandle,
+    };
+  }
+  return {
+    source: port.dataset.nodeId,
+    target: connectionState.originNodeId,
+    sourceHandle: port.dataset.portHandle ?? "",
+  };
+}
+
+function deleteEdge(edgeId) {
+  const index = state.edges.findIndex((edge) => edge.id === edgeId);
+  if (index < 0) return;
+  state.edges.splice(index, 1);
+  if (selectedEdgeId === edgeId) selectedEdgeId = null;
+  markDirty();
+  showToast(t("connection.deleted"));
+  render();
 }
 
 function onCanvasWheel(event) {
@@ -2536,6 +2803,19 @@ function fitCanvasView() {
 
 function onCanvasKeyDown(event) {
   if (!els.editorView.classList.contains("active") || isEditableTarget(event.target)) return;
+  if (event.key === "Escape" && dragState?.kind === "connect") {
+    event.preventDefault();
+    dragState = null;
+    els.canvas.classList.remove("is-connecting");
+    clearConnectionDropTargets();
+    renderEdges();
+    return;
+  }
+  if (["Delete", "Backspace"].includes(event.key) && selectedEdgeId) {
+    event.preventDefault();
+    deleteEdge(selectedEdgeId);
+    return;
+  }
   if (event.code === "Space") {
     event.preventDefault();
     spacePressed = true;
@@ -2582,6 +2862,16 @@ function translateDefaultNodeNames(previousDefaults) {
 
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
 }
 
 function delay(ms) {
