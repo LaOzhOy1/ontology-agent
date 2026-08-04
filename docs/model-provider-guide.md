@@ -130,7 +130,7 @@ models:
 - 测试只使用占位密钥；
 - 厂商错误可以返回状态和消息，但不得包含请求头；
 - 外部 `.env` 使用 `ONTOAGENT_DOTENV_PATH` 引用，避免复制共享密钥；
-- OpenAI、DeepSeek 等 Provider 未配置时不得伪造成功响应；Anthropic 本地 fallback 仅用于现有开发演示，并须在 UI 中显示未配置状态。
+- 所有 Provider 未配置时均不得伪造成功响应；Anthropic 本地 fallback 只能由 `ONTOAGENT_DEMO_MODE=true` 显式启用，默认必须返回缺少凭据错误。
 
 ## 8. API 契约
 

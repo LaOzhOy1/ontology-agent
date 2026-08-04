@@ -20,6 +20,7 @@ Runtime modules:
 - `api.js`: JSON/SSE API transport;
 - `model-providers.js`: manifest-backed model form fields;
 - `run-events.js`: trace event normalization;
+- `run-policy.js`: explicit Demo mode and successful-backend-run policy;
 - `workflow-state.js`: DSL, layout, compatibility normalization, and content hashing.
 - `canvas-viewport.js`: workflow/screen coordinates, zoom anchoring, and fit-view geometry.
 - `workflow-connections.js`: ports, edge geometry, and connection validation.
@@ -41,8 +42,9 @@ Two views, no left sidebar (minimal dark B2B tool theme with a restrained blue b
 - Agent config editing covers `provider`, `model_id`, `system_prompt`, and model-supported parameters. Provider/model metadata comes only from `GET /model-providers`; `model-providers.js` converts the backend Schema into generic fields.
 - Agent Skill binding covers `current_time` and `simple_calculator` as string IDs in `skill_ids`.
 - The toolbar exposes Agent ID, Session ID, and Debug Input so the same page can test `demo-agent`, `parallel-agent`, and session memory.
-- Draft saving is explicit and hash-deduplicated. Unchanged content skips save recording.
-- Debug run first attempts `POST http://127.0.0.1:8080/agents/demo-agent/run` as SSE with the default development API key. If unavailable, local simulated SSE-style events update node states and the timeline.
+- Draft saving is explicit and hash-deduplicated. A locally saved but unsynced draft is retried and blocks debugging until the backend confirms it.
+- Workflow and node debugging consume `POST /agents/{id}/draft/run` and `POST /agents/{id}/draft/nodes/{node_id}/run`. Backend errors remain visible and do not become simulated successes.
+- Local simulated events require the explicit `ontoagent.demo.mode=true` browser flag. They remain labeled as simulations and never unlock publishing.
 - After a debug run, clicking a node opens its **Last Run** panel with status, duration, input/output, metadata, and the ordered LLM/Skill/MCP invocation process captured by the backend trace.
 
 Optional local overrides:
@@ -50,4 +52,5 @@ Optional local overrides:
 ```js
 localStorage.setItem("ontoagent.api.base", "http://127.0.0.1:8080");
 localStorage.setItem("ontoagent.api.key", "dev-api-key");
+localStorage.setItem("ontoagent.demo.mode", "true"); // Optional explicit UI demo mode only.
 ```

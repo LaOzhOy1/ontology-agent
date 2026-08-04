@@ -33,10 +33,25 @@ curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
   -d '{"session_id":"session-a","input":"what did I say?"}'
 ```
 
-Single-node debug:
+Published single-node execution:
 
 ```sh
 curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/nodes/agent/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"hello"}'
+```
+
+Draft workflow and single-node debugging use separate routes so editor changes
+can be tested without publishing them first:
+
+```sh
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/draft/run \
+  -H 'X-API-Key: dev-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"hello"}'
+
+curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/draft/nodes/agent/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
   -d '{"input":"hello"}'
@@ -68,9 +83,11 @@ curl -s http://127.0.0.1:8080/agents/demo-agent/versions \
   -H 'X-API-Key: dev-api-key'
 ```
 
-Skill call through the local fallback tool loop:
+Skill call through the explicit demo-only local tool loop:
 
 ```sh
+ONTOAGENT_DEMO_MODE=true make run
+
 curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
@@ -116,6 +133,7 @@ curl -s http://127.0.0.1:8080/runs/<run_id>/trace \
 - `ONTOAGENT_MODEL_PROVIDER_PATH`
 - `ONTOAGENT_UI_CATALOG_PATH`
 - `ONTOAGENT_POSTGRES_DSN`
+- `ONTOAGENT_DEMO_MODE` (defaults to `false`; enables explicit local simulation only for development demos)
 - `ANTHROPIC_API_KEY`
 - `ANTHROPIC_MODEL`
 - `OPENAI_API_KEY`
@@ -131,7 +149,7 @@ Provider metadata is loaded from `configs/model_providers/*.yaml`. These manifes
 
 Localized application type, node, Skill, MCP server, and MCP tool presentation metadata is loaded from `configs/ui_catalog.json`. The Web editor consumes `GET /ui-catalog`; fixed interface copy remains in `web/i18n.js`. See `docs/development/internationalization.md` for the source-of-truth boundary and locale rules.
 
-OpenAI uses the Responses API, DeepSeek uses Chat Completions, and Anthropic uses Messages. OpenAI and DeepSeek never silently fall back to mock responses. Anthropic keeps a deterministic local fallback for development when `ANTHROPIC_API_KEY` is absent.
+OpenAI uses the Responses API, DeepSeek uses Chat Completions, and Anthropic uses Messages. Providers never silently fall back to mock responses. Anthropic's deterministic local fallback is available only when `ONTOAGENT_DEMO_MODE=true`; the default is a missing-credential error.
 
 Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.jsonl` for development. Set `ONTOAGENT_POSTGRES_DSN` or `postgres_dsn` in `configs/app.json` to use Postgres; the API starts by creating the `session_messages` table if needed.
 
@@ -143,7 +161,7 @@ Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.
 - M4: Skill registry/dispatcher, bound-skill enforcement, local `current_time` and `simple_calculator` handlers, proxy handler skeleton, and local tool loop.
 - M5: MCP tool integration. A client pool starts one stdio JSON-RPC MCP server per configured id, merges its tools with Skills into one tool set for the model (with an optional per-agent tool whitelist), and routes each tool call back to its source.
 - M6: HITL suspend/resume. The built-in `human_handoff` skill suspends the tool loop, the run snapshot (messages + pending tool + graph progress) is persisted to disk, and `POST /runs/{run_id}/resume` continues from the snapshot under the same `run_id`. HITL on a node that can run in a parallel branch is rejected at DSL validation time.
-- M7: local draft/publish/archive/rollback store and HTTP APIs, with runtime reads from published DSL.
+- M7: local draft/publish/archive/rollback store and HTTP APIs. Production runtime reads the published DSL; dedicated draft debug routes read the current draft, including after HITL resume.
 - M8: node-level trace persistence and `GET /runs/{run_id}/trace`, backed by the same events streamed over SSE (including `waiting_human` and ordered Agent LLM/Skill/MCP invocation details).
 - M9: run-scoped structured variables and typed Code / If-Else / For nodes. Selectors are shared across node types, branch edges use deterministic `source_handle` routing, and For bodies aggregate isolated per-item outputs in input order.
 
@@ -184,7 +202,9 @@ Serve the ES-module frontend:
 make web
 ```
 
-Then open `http://127.0.0.1:5173`. It calls `http://127.0.0.1:8080` by default. The editor supports simplified Chinese and English and stores the selected locale in the browser. The model configuration panel and localized capability descriptions require their backend catalogs; debug runs retain their local event fallback for UI development.
+Then open `http://127.0.0.1:5173`. It calls `http://127.0.0.1:8080` by default. The editor supports simplified Chinese and English and stores the selected locale in the browser. The model configuration panel and localized capability descriptions require their backend catalogs. Debug runs require a backend-synced draft and expose backend errors instead of silently simulating success.
+
+For an explicit UI-only demo fallback, set `localStorage.setItem("ontoagent.demo.mode", "true")`. Simulated runs are labeled as local, never count as a successful debug run, and cannot unlock publishing. Remove the key or set it to `"false"` for normal development.
 
 ## Verify
 

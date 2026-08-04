@@ -66,4 +66,4 @@ Acceptance:
 - `POST /agents/demo/nodes/agent_1/run` executes one node.
 - `web/index.html` opens without a build step.
 - Frontend can save a draft only when content changes.
-- Frontend debug timeline updates from backend SSE or local fallback events.
+- Frontend debug timeline updates from backend SSE; local fallback events require an explicit Demo mode and never count as a successful debug run.

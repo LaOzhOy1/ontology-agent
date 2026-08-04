@@ -12,6 +12,7 @@ web/
   ui-catalog.js        后端业务元数据的本地化与查询
   model-providers.js   后端 Provider Schema 到通用表单字段的转换
   run-events.js        后端运行事件标准化
+  run-policy.js        Demo 模式开关与真实调试成功判定
   workflow-state.js    DSL 转换、布局、状态兼容和内容哈希
   canvas-viewport.js   画布视口、坐标换算、锚点缩放和适配视图
   workflow-connections.js  端口定义、连线几何和连接合法性校验
@@ -46,6 +47,15 @@ web/
 - HITL 与潜在并行执行路径的冲突。
 
 issue 必须包含稳定的 `code`，并在可以归因时带上 `nodeId` 或 `edgeId`。固定文案由 `i18n.js` 提供中英文翻译。问题面板点击节点问题后应选中并居中目标节点；存在错误时，运行和发布入口必须保持拦截状态。拓扑或执行配置变化会清除“已成功调试”状态，单纯平移、缩放和移动节点不会清除。
+
+## 调试运行与模拟策略
+
+- 调试前必须把当前草稿同步到后端；仅保存在浏览器的草稿不能运行；
+- 整图和单节点调试必须调用 `/agents/{id}/draft/.../run`，生产 `/agents/{id}/run` 始终执行已发布版本；
+- 后端、鉴权、网络和 SSE 错误必须展示真实错误，不得默认生成模拟成功结果；
+- 本地模拟只能由 `ontoagent.demo.mode=true` 显式开启，所有模拟事件必须标记 `local-simulation`；
+- 只有完整结束、无失败且全部来源为 `backend-sse` 的整图运行可以解锁发布；本地模拟、客户端错误、等待人工和单节点运行均不能解锁发布；
+- HITL 草稿调试的快照必须保存定义来源，恢复时继续读取草稿，不得切换到已发布版本。
 
 ## 校验
 
