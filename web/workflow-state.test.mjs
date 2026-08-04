@@ -25,6 +25,7 @@ test("draft edges preserve If/Else source handles", () => {
     agentName: "Conditional",
     sessionId: "session",
     failureStrategy: "fail_fast",
+    viewport: { x: -125, y: 48, zoom: 1.25 },
     nodes: [
       { id: "start", type: "trigger", x: 0, y: 0, config: {} },
       { id: "end", type: "end", x: 10, y: 0, config: {} },
@@ -32,4 +33,6 @@ test("draft edges preserve If/Else source handles", () => {
     edges: [{ source: "start", target: "end", sourceHandle: "yes" }],
   });
   assert.equal(payload.dsl.edges[0].source_handle, "yes");
+  assert.deepEqual(payload.dsl.viewport, { x: -125, y: 48, zoom: 1.25 });
+  assert.deepEqual(payload.dsl.nodes[1].position, { x: 10, y: 0 });
 });

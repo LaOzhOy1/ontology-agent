@@ -1161,6 +1161,9 @@ select {
   background-image: radial-gradient(circle, rgba(109, 115, 128, 0.23) 1px, transparent 1px);
   background-position: -1px -1px;
   background-size: 22px 22px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
 
 .canvas::before {
@@ -1175,6 +1178,22 @@ select {
   box-shadow: inset 0 0 0 2px var(--blue-border);
 }
 
+.canvas.is-panning {
+  cursor: grabbing;
+}
+
+.canvas.space-pan-ready {
+  cursor: grab;
+}
+
+.canvas-viewport {
+  position: absolute;
+  inset: 0;
+  transform: translate(0, 0) scale(1);
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
 .edge-layer,
 .node-layer {
   position: absolute;
@@ -1184,6 +1203,7 @@ select {
 .edge-layer {
   width: 100%;
   height: 100%;
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -1201,6 +1221,12 @@ select {
   text-align: left;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   transition: border-color 130ms ease, background 130ms ease, box-shadow 130ms ease;
+  cursor: grab;
+  user-select: none;
+}
+
+.workflow-node:active {
+  cursor: grabbing;
 }
 
 .workflow-node:hover {
@@ -1500,7 +1526,7 @@ select {
 
 .canvas-shortcuts {
   position: absolute;
-  right: 14px;
+  left: 14px;
   bottom: 13px;
   padding: 6px 8px;
   border: 1px solid var(--border-subtle);
@@ -1513,6 +1539,82 @@ select {
 .canvas-shortcuts kbd {
   color: var(--muted);
   font-family: inherit;
+}
+
+.canvas-interaction-toolbar {
+  position: absolute;
+  right: 14px;
+  bottom: 13px;
+  z-index: 4;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: rgba(24, 25, 29, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(8px);
+}
+
+.canvas-control-button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.canvas-control-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.canvas-control-button:disabled {
+  color: var(--muted-2);
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.canvas-control-button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.canvas-zoom-select {
+  width: 60px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  outline: none;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.canvas-zoom-select:hover,
+.canvas-zoom-select:focus-visible {
+  background: var(--surface-hover);
+}
+
+.canvas-control-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--border);
 }
 
 /* Inspector */

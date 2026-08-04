@@ -1,4 +1,5 @@
 import { defaultModelID, defaultProviderID, reconcileAgentModelConfig } from "./model-providers.js";
+import { normalizeViewport } from "./canvas-viewport.js";
 
 export function normalizeAgentConfig(config) {
   const normalized = {
@@ -105,6 +106,7 @@ export function draftPayload(state) {
     dsl: {
       id: state.agentId,
       execution: { failure_strategy: state.failureStrategy ?? "fail_fast" },
+      viewport: normalizeViewport(state.viewport),
       nodes: state.nodes.map(toDslNode),
       edges: state.edges.map((edge) => ({
         from: edge.source,
@@ -159,6 +161,7 @@ export function normalizeState(nextState) {
   if (!("sessionId" in nextState)) nextState.sessionId = "session-a";
   if (!("debugInput" in nextState)) nextState.debugInput = "hello";
   if (!("failureStrategy" in nextState)) nextState.failureStrategy = "fail_fast";
+  nextState.viewport = normalizeViewport(nextState.viewport);
   for (const node of nextState.nodes ?? []) {
     node.config = normalizeNodeConfig(node);
     if (node.type === "agent") {
