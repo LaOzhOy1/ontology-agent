@@ -21,6 +21,8 @@ Runtime modules:
 - `model-providers.js`: manifest-backed model form fields;
 - `run-events.js`: trace event normalization;
 - `run-policy.js`: explicit Demo mode and successful-backend-run policy;
+- `observability.js`: run query parameters, summary normalization, and trace event pairing;
+- `run-logs-view.js`: run log table and Result / Details / Trace workbench lifecycle;
 - `workflow-state.js`: DSL, layout, compatibility normalization, and content hashing.
 - `canvas-viewport.js`: workflow/screen coordinates, zoom anchoring, and fit-view geometry.
 - `workflow-connections.js`: ports, edge geometry, and connection validation.
@@ -28,10 +30,11 @@ Runtime modules:
 
 See [`docs/development/frontend-architecture.md`](../docs/development/frontend-architecture.md) for module rules.
 
-Two views, no left sidebar (minimal dark B2B tool theme with a restrained blue brand accent):
+Three views, no left sidebar (minimal dark B2B tool theme with a restrained blue brand accent):
 
 1. **Space view** (landing): a filterable three-column application grid with status filtering, sorting, loading skeletons, and a contextual create dialog. The dialog starts from a template, a minimal blank workflow, or an imported JSON DSL file. Each card shows the agent name and id, structure/status pills, node counts, and publish time. Cards are loaded from `GET /agents`. Clicking a card opens it in the editor.
 2. **Editor view** (workflow canvas): a compact top bar, a dedicated run-context strip, the node palette, a dotted DOM canvas with SVG edges, and the right inspector (Config / Debug). The canvas supports cursor-anchored wheel zoom, blank-area/Space/middle-button panning, node dragging, discrete zoom controls, and fit view. Opening an agent loads its DSL via `GET /agents/{id}/draft`; node positions and the viewport are persisted in the DSL, while legacy definitions without positions use graph-depth layout.
+3. **Logs view** (observability): a PortAI-inspired filterable run table and split detail panel. The landing page exposes separate **Search logs** and **Trace search** entry points. Runs come from `GET /logs/runs`; selecting one loads `GET /logs/runs/{run_id}` and displays Result, Details, and an expandable node Trace with inputs, outputs, errors, durations, and backend call-process data.
 
 ## Scope
 

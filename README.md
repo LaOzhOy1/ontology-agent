@@ -119,6 +119,18 @@ curl -s http://127.0.0.1:8080/runs/<run_id>/trace \
   -H 'X-API-Key: dev-api-key'
 ```
 
+Run logs and call-chain detail:
+
+```sh
+curl -s 'http://127.0.0.1:8080/logs/runs?agent_id=demo-agent&status=completed&page=1&page_size=20' \
+  -H 'X-API-Key: dev-api-key'
+
+curl -s http://127.0.0.1:8080/logs/runs/<run_id> \
+  -H 'X-API-Key: dev-api-key'
+```
+
+The landing page exposes **Search logs** and **Trace search**. Both use persisted backend events; the UI does not manufacture local history. See [`docs/development/observability.md`](docs/development/observability.md) for aggregation, filter, compatibility, and sensitive-data rules.
+
 ## Configuration
 
 `cmd/api` loads an optional root `.env`, then reads `configs/app.json`. Process-level environment variables take precedence. Supported variables include:
@@ -164,6 +176,7 @@ Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.
 - M7: local draft/publish/archive/rollback store and HTTP APIs. Production runtime reads the published DSL; dedicated draft debug routes read the current draft, including after HITL resume.
 - M8: node-level trace persistence and `GET /runs/{run_id}/trace`, backed by the same events streamed over SSE (including `waiting_human` and ordered Agent LLM/Skill/MCP invocation details).
 - M9: run-scoped structured variables and typed Code / If-Else / For nodes. Selectors are shared across node types, branch edges use deterministic `source_handle` routing, and For bodies aggregate isolated per-item outputs in input order.
+- M10: run-level log aggregation and query APIs, application/status/time/node filters, and a bilingual PortAI-inspired Result / Details / Trace workbench backed by persisted node events.
 
 ### MCP tools (M5)
 
