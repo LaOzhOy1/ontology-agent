@@ -5,6 +5,7 @@
 - [模型 Provider 接入与配置规范](model-provider-guide.md)
 - [Go 项目开发规范](development/go-project-guide.md)
 - [Web 前端模块规范](development/frontend-architecture.md)
+- [工作流画布交互规范](development/canvas-interactions.md)
 - [中英文与 UI Catalog 规范](development/internationalization.md)
 - [Web 前端说明](../web/README.md)
 
