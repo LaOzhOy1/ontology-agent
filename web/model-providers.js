@@ -15,7 +15,7 @@ export function getModelProvider(providerID) {
 }
 
 export function defaultProviderID() {
-  return providers[0]?.id ?? "";
+  return providers.find((provider) => provider.configured)?.id ?? providers[0]?.id ?? "";
 }
 
 export function defaultModelID(providerID) {
@@ -63,6 +63,14 @@ export function providerFields(providerID, modelID) {
 
 export function reconcileAgentModelConfig(config) {
   if (!config || typeof config !== "object") return config;
+  // Provider metadata loads asynchronously after a browser draft is restored.
+  // Preserve the stored selection until the backend catalog is available;
+  // treating an empty catalog as an invalid selection would erase provider and
+  // model IDs before the first request completes.
+  if (!providers.length) {
+    if (typeof config.system_prompt !== "string") config.system_prompt = "";
+    return config;
+  }
   if (!getModelProvider(config.provider)) config.provider = defaultProviderID();
   const models = modelIDs(config.provider);
   if (!models.includes(config.model_id)) config.model_id = defaultModelID(config.provider);
