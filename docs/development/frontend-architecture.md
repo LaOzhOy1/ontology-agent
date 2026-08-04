@@ -13,6 +13,8 @@ web/
   model-providers.js   后端 Provider Schema 到通用表单字段的转换
   run-events.js        后端运行事件标准化
   run-policy.js        Demo 模式开关与真实调试成功判定
+  observability.js     运行查询参数、摘要兼容和节点事件配对
+  run-logs-view.js     日志列表与结果 / 详情 / 调用链视图生命周期
   workflow-state.js    DSL 转换、布局、状态兼容和内容哈希
   canvas-viewport.js   画布视口、坐标换算、锚点缩放和适配视图
   workflow-connections.js  端口定义、连线几何和连接合法性校验
@@ -31,6 +33,7 @@ web/
 - 工作流运行前约束统一由 `workflow-validation.js` 返回结构化 issue，视图层只负责本地化、定位节点和展示问题，不得复制校验规则；
 - 画布交互必须遵守 [工作流画布交互规范](canvas-interactions.md)，节点、连线和拖入操作共享工作流坐标；
 - SSE 原始字段兼容只放在 `run-events.js`；
+- 跨 Run 的日志查询和调用链事件配对只放在 `observability.js`，视图 DOM 只放在 `run-logs-view.js`；
 - 模块不得通过 `window` 暴露可变全局状态；
 - 单个新增模块原则上控制在 500 行以内；`app.js` 的后续功能应优先下沉，不再继续增长。
 
@@ -56,6 +59,10 @@ issue 必须包含稳定的 `code`，并在可以归因时带上 `nodeId` 或 `e
 - 本地模拟只能由 `ontoagent.demo.mode=true` 显式开启，所有模拟事件必须标记 `local-simulation`；
 - 只有完整结束、无失败且全部来源为 `backend-sse` 的整图运行可以解锁发布；本地模拟、客户端错误、等待人工和单节点运行均不能解锁发布；
 - HITL 草稿调试的快照必须保存定义来源，恢复时继续读取草稿，不得切换到已发布版本。
+
+## 运行日志与调用链
+
+首页日志工作台只消费 `GET /logs/runs` 与 `GET /logs/runs/{run_id}`，不得从本地调试状态拼装历史记录。运行摘要、状态优先级、筛选语义、旧事件兼容和敏感数据要求见 [运行日志与调用链规范](observability.md)。
 
 ## 校验
 
