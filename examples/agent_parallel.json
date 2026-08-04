@@ -1,0 +1,75 @@
+{
+  "id": "parallel-agent",
+  "execution": {
+    "failure_strategy": "best_effort"
+  },
+  "nodes": [
+    {
+      "id": "trigger",
+      "type": "trigger"
+    },
+    {
+      "id": "agent_a",
+      "type": "agent",
+      "config": {
+        "provider": "anthropic",
+        "model_id": "claude-3-5-sonnet-latest",
+        "system_prompt": "Summarize the input from angle A.",
+        "temperature": 0.2,
+        "skill_ids": ["current_time"]
+      }
+    },
+    {
+      "id": "agent_b",
+      "type": "agent",
+      "config": {
+        "provider": "anthropic",
+        "model_id": "claude-3-5-sonnet-latest",
+        "system_prompt": "Summarize the input from angle B.",
+        "temperature": 0.2,
+        "skill_ids": ["current_time"]
+      }
+    },
+    {
+      "id": "agent_c",
+      "type": "agent",
+      "config": {
+        "provider": "anthropic",
+        "model_id": "claude-3-5-sonnet-latest",
+        "system_prompt": "Summarize the input from angle C.",
+        "temperature": 0.2,
+        "skill_ids": ["current_time"]
+      }
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ],
+  "edges": [
+    {
+      "from": "trigger",
+      "to": "agent_a"
+    },
+    {
+      "from": "trigger",
+      "to": "agent_b"
+    },
+    {
+      "from": "trigger",
+      "to": "agent_c"
+    },
+    {
+      "from": "agent_a",
+      "to": "end"
+    },
+    {
+      "from": "agent_b",
+      "to": "end"
+    },
+    {
+      "from": "agent_c",
+      "to": "end"
+    }
+  ]
+}

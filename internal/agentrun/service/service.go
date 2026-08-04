@@ -1,0 +1,390 @@
+// Package service runs agent nodes through model adapters.
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"ontofly/internal/agentrun/dto"
+	sessiondto "ontofly/internal/session/dto"
+	sessionmodel "ontofly/internal/session/model"
+	skilldto "ontofly/internal/skill/dto"
+)
+
+// SessionMemory reads and writes conversation history.
+type SessionMemory interface {
+	ListMessages(ctx context.Context, sessionID string) ([]sessiondto.Message, error)
+	AppendMessage(ctx context.Context, request sessiondto.AppendMessageRequest) (*sessiondto.Message, error)
+}
+
+// SkillDispatcher lists and executes Skills bound to an Agent.
+type SkillDispatcher interface {
+	ListAllowed(ctx context.Context, allowedSkillIDs []string) ([]skilldto.Skill, error)
+	Dispatch(ctx context.Context, request skilldto.DispatchRequest) (*skilldto.DispatchResponse, error)
+}
+
+// MCPTools lists and calls tools exposed by bound MCP servers.
+type MCPTools interface {
+	ListTools(ctx context.Context, serverID string) ([]MCPTool, error)
+	CallTool(ctx context.Context, serverID string, name string, arguments map[string]any) (string, error)
+}
+
+// toolRoute records where a tool call is dispatched: a local Skill or an MCP server.
+type toolRoute struct {
+	mcp      bool
+	serverID string
+}
+
+// Service dispatches agent node requests to provider adapters.
+type Service struct {
+	adapters        map[string]Adapter
+	sessionMemory   SessionMemory
+	skillDispatcher SkillDispatcher
+	mcpTools        MCPTools
+}
+
+const maxToolRounds = 6
+
+// New creates an Agent runtime service.
+func New(claudeAdapter Adapter, sessionMemory SessionMemory, skillDispatcher ...SkillDispatcher) *Service {
+	service := &Service{
+		adapters:        map[string]Adapter{"anthropic": claudeAdapter},
+		sessionMemory:   sessionMemory,
+		skillDispatcher: nil,
+	}
+	if len(skillDispatcher) > 0 {
+		service.skillDispatcher = skillDispatcher[0]
+	}
+	return service
+}
+
+// WithAdapter registers a model adapter for a provider name.
+func (s *Service) WithAdapter(provider string, adapter Adapter) *Service {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" || adapter == nil {
+		return s
+	}
+	if s.adapters == nil {
+		s.adapters = map[string]Adapter{}
+	}
+	s.adapters[provider] = adapter
+	return s
+}
+
+// WithMCPTools attaches an MCP tool source so bound MCP servers enter the tool loop.
+func (s *Service) WithMCPTools(mcpTools MCPTools) *Service {
+	s.mcpTools = mcpTools
+	return s
+}
+
+// RunAgent executes a single agent node, running the full tool loop until the
+// model returns text, the loop suspends for human input, or the round cap trips.
+func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*dto.RunAgentResponse, error) {
+	adapter, err := s.adapterFor(request.Config.Provider)
+	if err != nil {
+		return nil, err
+	}
+
+	messages, err := s.buildMessages(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	tools, routes, err := s.boundTools(ctx, request.Config)
+	if err != nil {
+		return nil, err
+	}
+	response, err := s.runToolLoop(ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes)
+	if err != nil {
+		return nil, err
+	}
+	if response.Suspended {
+		return response, nil
+	}
+	if err := s.persistTurn(ctx, request.SessionID, request.Input, response.Text); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// ResumeAgent continues a suspended agent tool loop after human input arrives.
+func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentRequest) (*dto.RunAgentResponse, error) {
+	adapter, err := s.adapterFor(request.Config.Provider)
+	if err != nil {
+		return nil, err
+	}
+	tools, routes, err := s.boundTools(ctx, request.Config)
+	if err != nil {
+		return nil, err
+	}
+
+	// The human input becomes the result of the tool call that suspended the loop.
+	messages := append([]dto.Message(nil), request.Messages...)
+	messages = append(messages, dto.Message{
+		Role:       "tool",
+		Content:    request.HumanInput,
+		ToolCallID: request.PendingTool.ID,
+		ToolName:   request.PendingTool.Name,
+	})
+
+	response, err := s.runToolLoop(ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes)
+	if err != nil {
+		return nil, err
+	}
+	if response.Suspended {
+		return response, nil
+	}
+	if err := s.persistTurn(ctx, request.SessionID, request.Input, response.Text); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// boundTools assembles the tool set exposed to the model from bound Skills and
+// MCP servers, and a route map used to dispatch each tool call back to its source.
+func (s *Service) boundTools(ctx context.Context, config dto.AgentConfig) ([]dto.ToolDefinition, map[string]toolRoute, error) {
+	tools := []dto.ToolDefinition{}
+	routes := map[string]toolRoute{}
+
+	if len(config.SkillIDs) > 0 && s.skillDispatcher != nil {
+		skills, err := s.skillDispatcher.ListAllowed(ctx, config.SkillIDs)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, skill := range skills {
+			tools = append(tools, dto.ToolDefinition{
+				Name:        skill.Name,
+				Description: skill.Description,
+				Parameters:  skill.Parameters,
+			})
+			routes[skill.Name] = toolRoute{mcp: false}
+		}
+	}
+
+	if len(config.MCPServerIDs) > 0 && s.mcpTools != nil {
+		whitelist := toSet(config.MCPToolWhitelist)
+		for _, serverID := range config.MCPServerIDs {
+			mcpToolList, err := s.mcpTools.ListTools(ctx, serverID)
+			if err != nil {
+				return nil, nil, fmt.Errorf("list mcp tools for %q: %w", serverID, err)
+			}
+			for _, tool := range mcpToolList {
+				if len(whitelist) > 0 && !whitelist[tool.Name] {
+					continue
+				}
+				tools = append(tools, dto.ToolDefinition{
+					Name:        tool.Name,
+					Description: tool.Description,
+					Parameters:  tool.InputSchema,
+				})
+				routes[tool.Name] = toolRoute{mcp: true, serverID: serverID}
+			}
+		}
+	}
+
+	if len(tools) == 0 {
+		return nil, nil, nil
+	}
+	return tools, routes, nil
+}
+
+func (s *Service) runToolLoop(
+	ctx context.Context,
+	adapter Adapter,
+	runID string,
+	nodeID string,
+	config dto.AgentConfig,
+	messages []dto.Message,
+	tools []dto.ToolDefinition,
+	routes map[string]toolRoute,
+) (*dto.RunAgentResponse, error) {
+	invocations := []dto.Invocation{}
+	for round := 0; round < maxToolRounds; round++ {
+		modelStartedAt := time.Now().UTC()
+		response, err := adapter.Invoke(ctx, dto.InvokeRequest{
+			RunID:    runID,
+			NodeID:   nodeID,
+			Config:   config,
+			Messages: messages,
+			Tools:    tools,
+		})
+		if err != nil {
+			return nil, err
+		}
+		modelOutput := any(response.Text)
+		if len(response.ToolCalls) > 0 {
+			modelOutput = map[string]any{"tool_calls": response.ToolCalls}
+		}
+		invocations = append(invocations, dto.Invocation{
+			Kind:       "llm",
+			Name:       config.ModelID,
+			Round:      round + 1,
+			Status:     "completed",
+			StartedAt:  modelStartedAt,
+			DurationMS: time.Since(modelStartedAt).Milliseconds(),
+			Input: map[string]any{
+				"messages":    append([]dto.Message(nil), messages...),
+				"temperature": config.Temperature,
+				"tool_count":  len(tools),
+			},
+			Output: modelOutput,
+		})
+		if len(response.ToolCalls) == 0 {
+			response.Invocations = append([]dto.Invocation(nil), invocations...)
+			return response, nil
+		}
+
+		for _, toolCall := range response.ToolCalls {
+			route, known := routes[toolCall.Name]
+			if !known {
+				return nil, fmt.Errorf("model requested unbound tool %q", toolCall.Name)
+			}
+			toolStartedAt := time.Now().UTC()
+			invocation := dto.Invocation{
+				Kind:      "skill",
+				Name:      toolCall.Name,
+				Round:     round + 1,
+				Status:    "completed",
+				StartedAt: toolStartedAt,
+				Input:     toolCall.Arguments,
+			}
+			if route.mcp {
+				invocation.Kind = "mcp"
+			}
+
+			// Record the assistant's tool-call turn before executing it.
+			messages = append(messages, dto.Message{
+				Role:          "assistant",
+				Content:       "tool_call:" + toolCall.Name,
+				ToolCallID:    toolCall.ID,
+				ToolName:      toolCall.Name,
+				ToolArguments: toolCall.Arguments,
+			})
+
+			if route.mcp {
+				content, err := s.mcpTools.CallTool(ctx, route.serverID, toolCall.Name, toolCall.Arguments)
+				if err != nil {
+					return nil, err
+				}
+				invocation.Output = content
+				invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+				invocations = append(invocations, invocation)
+				messages = append(messages, dto.Message{
+					Role:       "tool",
+					Content:    content,
+					ToolCallID: toolCall.ID,
+					ToolName:   toolCall.Name,
+				})
+				continue
+			}
+
+			if s.skillDispatcher == nil {
+				return nil, fmt.Errorf("model requested a skill but skill dispatcher is not configured")
+			}
+			result, err := s.skillDispatcher.Dispatch(ctx, skilldto.DispatchRequest{
+				AllowedSkillIDs: config.SkillIDs,
+				Name:            toolCall.Name,
+				Arguments:       toolCall.Arguments,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if result.NeedsHuman {
+				invocation.Status = "waiting_human"
+				invocation.Output = map[string]any{"human_prompt": result.HumanPrompt}
+				invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+				invocations = append(invocations, invocation)
+				// Suspend: the messages so far (including the assistant tool-call
+				// turn, but NOT a tool result) are the resume point.
+				return &dto.RunAgentResponse{
+					Suspended:   true,
+					Invocations: append([]dto.Invocation(nil), invocations...),
+					Suspension: &dto.Suspension{
+						Messages:    append([]dto.Message(nil), messages...),
+						PendingTool: toolCall,
+						HumanPrompt: result.HumanPrompt,
+					},
+				}, nil
+			}
+			invocation.Output = result.Content
+			invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+			invocations = append(invocations, invocation)
+			messages = append(messages, dto.Message{
+				Role:       "tool",
+				Content:    result.Content,
+				ToolCallID: toolCall.ID,
+				ToolName:   toolCall.Name,
+			})
+		}
+	}
+	return nil, fmt.Errorf("tool loop exceeded %d rounds", maxToolRounds)
+}
+
+func (s *Service) adapterFor(provider string) (Adapter, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	adapter := s.adapters[provider]
+	if adapter == nil {
+		return nil, fmt.Errorf("model adapter for provider %q is not configured", provider)
+	}
+	return adapter, nil
+}
+
+func (s *Service) buildMessages(ctx context.Context, request dto.RunAgentRequest) ([]dto.Message, error) {
+	if request.SessionID == "" || s.sessionMemory == nil {
+		return []dto.Message{
+			{
+				Role:    sessionmodel.RoleUser,
+				Content: request.Input,
+			},
+		}, nil
+	}
+	history, err := s.sessionMemory.ListMessages(ctx, request.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]dto.Message, 0, len(history)+1)
+	for _, message := range history {
+		messages = append(messages, dto.Message{
+			Role:    message.Role,
+			Content: message.Content,
+		})
+	}
+	messages = append(messages, dto.Message{
+		Role:    sessionmodel.RoleUser,
+		Content: request.Input,
+	})
+	return messages, nil
+}
+
+func (s *Service) persistTurn(ctx context.Context, sessionID string, input string, text string) error {
+	if sessionID == "" || s.sessionMemory == nil {
+		return nil
+	}
+	if _, err := s.sessionMemory.AppendMessage(ctx, sessiondto.AppendMessageRequest{
+		SessionID: sessionID,
+		Role:      sessionmodel.RoleUser,
+		Content:   input,
+	}); err != nil {
+		return err
+	}
+	if _, err := s.sessionMemory.AppendMessage(ctx, sessiondto.AppendMessageRequest{
+		SessionID: sessionID,
+		Role:      sessionmodel.RoleAssistant,
+		Content:   text,
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+func toSet(values []string) map[string]bool {
+	if len(values) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value] = true
+	}
+	return set
+}

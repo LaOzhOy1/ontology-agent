@@ -1,0 +1,154 @@
+package deepseek
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"ontofly/internal/agentrun/dto"
+	"ontofly/internal/modelprovider"
+)
+
+func newTestAdapter(t *testing.T, server *httptest.Server) *Adapter {
+	t.Helper()
+	t.Setenv("TEST_DEEPSEEK_API_KEY", "test-key")
+	adapter, err := New(testManifest(server.URL), server.Client())
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	return adapter
+}
+
+func testManifest(baseURL string) modelprovider.Manifest {
+	min, max := 0.0, 2.0
+	return modelprovider.Manifest{
+		ID: "deepseek", Label: "DeepSeek", Adapter: "chat_completions", DefaultModel: "deepseek-v4-flash",
+		Endpoint: modelprovider.EndpointConfig{DefaultBaseURL: baseURL, APIKeyEnv: "TEST_DEEPSEEK_API_KEY", BaseURLEnv: "TEST_DEEPSEEK_BASE_URL", DefaultModelEnv: "TEST_DEEPSEEK_MODEL"},
+		EnvFallbacks: []modelprovider.EnvFallback{{
+			When: map[string]string{"LLM_PROVIDER": "deepseek"}, APIKeyEnv: "LLM_API_KEY", BaseURLEnv: "LLM_BASE_URL", DefaultModelEnv: "LLM_MODEL",
+		}},
+		Discovery: modelprovider.DiscoveryRules{IncludePatterns: []string{"(?i)deepseek"}},
+		Models: []modelprovider.ModelCard{
+			{ID: "deepseek-v4-flash", Parameters: map[string]modelprovider.ParameterRule{"temperature": {Supported: true, Type: "number", Min: &min, Max: &max}}},
+			{ID: "deepseek-chat"},
+			{ID: "deepseek-reasoner"},
+		},
+	}
+}
+
+func TestDeepSeekAdapterInvokesChatCompletionsAndParsesToolCall(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			t.Fatalf("path = %q, want /chat/completions", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Fatalf("authorization header was not set")
+		}
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if request.Model != "deepseek-chat" || len(request.Tools) != 1 {
+			t.Fatalf("request = %#v, want model and one tool", request)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call-1","type":"function","function":{"name":"current_time","arguments":"{}"}}]}}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	response, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Input:    "what time is it?",
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat", SystemPrompt: "be concise", Temperature: 0.5},
+		Messages: []dto.Message{{Role: "user", Content: "what time is it?"}},
+		Tools:    []dto.ToolDefinition{{Name: "current_time", Parameters: map[string]any{"type": "object"}}},
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+	if len(response.ToolCalls) != 1 || response.ToolCalls[0].Name != "current_time" {
+		t.Fatalf("tool calls = %#v", response.ToolCalls)
+	}
+}
+
+func TestDeepSeekAdapterListsModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			t.Fatalf("path = %q, want /models", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"deepseek-reasoner"},{"id":"deepseek-chat"}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	models, err := adapter.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels returned error: %v", err)
+	}
+	if len(models) != 2 || models[0] != "deepseek-chat" || models[1] != "deepseek-reasoner" {
+		t.Fatalf("models = %#v", models)
+	}
+}
+
+func TestDeepSeekV4AdapterUsesStructuredThinkingOptions(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if request.Thinking == nil || request.Thinking.Type != "enabled" || request.ReasoningEffort != "high" {
+			t.Errorf("thinking settings = %#v, effort = %q", request.Thinking, request.ReasoningEffort)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-v4-flash"},
+		Messages: []dto.Message{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+}
+
+func TestDeepSeekAdapterDoesNotMockWhenUnconfigured(t *testing.T) {
+	t.Setenv("TEST_DEEPSEEK_API_KEY", "")
+	adapter, newErr := New(testManifest("https://api.deepseek.com"), http.DefaultClient)
+	if newErr != nil {
+		t.Fatalf("New returned error: %v", newErr)
+	}
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{})
+	if err == nil {
+		t.Fatal("Invoke should fail when DeepSeek credentials are absent")
+	}
+}
+
+func TestDeepSeekAdapterUsesOntoBizLLMEnvironment(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("DEEPSEEK_BASE_URL", "")
+	t.Setenv("DEEPSEEK_MODEL", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+	t.Setenv("LLM_PROVIDER", "deepseek")
+	t.Setenv("LLM_API_KEY", "ontobiz-key")
+	t.Setenv("LLM_BASE_URL", "https://deepseek.example/v1/")
+	t.Setenv("LLM_MODEL", "deepseek-v4-flash")
+	t.Setenv("TEST_DEEPSEEK_API_KEY", "")
+	t.Setenv("TEST_DEEPSEEK_BASE_URL", "")
+	t.Setenv("TEST_DEEPSEEK_MODEL", "")
+
+	adapter, err := New(testManifest("https://api.deepseek.com"), nil)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	if adapter.APIKey() != "ontobiz-key" || adapter.BaseURL() != "https://deepseek.example/v1" {
+		t.Fatalf("adapter environment mapping did not use OntoBiz aliases")
+	}
+	if adapter.DefaultModel() != "deepseek-v4-flash" {
+		t.Fatalf("default model = %q", adapter.DefaultModel())
+	}
+}

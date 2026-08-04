@@ -1,0 +1,47 @@
+id: deepseek
+label: DeepSeek
+order: 30
+adapter: chat_completions
+
+endpoint:
+  default_base_url: https://api.deepseek.com
+  api_key_env: DEEPSEEK_API_KEY
+  base_url_env: DEEPSEEK_BASE_URL
+  default_model_env: DEEPSEEK_MODEL
+
+env_fallbacks:
+  - when: { LLM_PROVIDER: deepseek }
+    api_key_env: LLM_API_KEY
+    base_url_env: LLM_BASE_URL
+    default_model_env: LLM_MODEL
+  - when: { LLM_PROVIDER: deepseek }
+    api_key_env: OPENAI_API_KEY
+    base_url_env: OPENAI_BASE_URL
+
+default_model: deepseek-v4-flash
+
+discovery:
+  include_patterns:
+    - '(?i)deepseek'
+
+models:
+  - id: deepseek-v4-flash
+    label: DeepSeek V4 Flash
+    capabilities: { tools: true, reasoning: true }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
+  - id: deepseek-v4-pro
+    label: DeepSeek V4 Pro
+    capabilities: { tools: true, reasoning: true }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
+  - id: deepseek-chat
+    label: DeepSeek Chat
+    capabilities: { tools: true, reasoning: false }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
+  - id: deepseek-reasoner
+    label: DeepSeek Reasoner
+    capabilities: { tools: true, reasoning: true }
+    parameters:
+      temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }

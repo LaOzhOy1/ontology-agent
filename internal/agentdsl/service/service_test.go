@@ -1,0 +1,171 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"ontofly/internal/agentdsl/dto"
+	"ontofly/internal/agentdsl/model"
+)
+
+func TestGetDefinitionValidatesLinearM1DSL(t *testing.T) {
+	service := New(staticDefinitionRepo{definition: validDefinition()})
+
+	definition, err := service.GetDefinition(context.Background(), "demo-agent")
+	if err != nil {
+		t.Fatalf("GetDefinition returned error: %v", err)
+	}
+	if definition.ID != "demo-agent" {
+		t.Fatalf("definition id = %q, want demo-agent", definition.ID)
+	}
+	if len(definition.Nodes) != 3 {
+		t.Fatalf("node count = %d, want 3", len(definition.Nodes))
+	}
+	if definition.Nodes[1].Type != dto.NodeTypeAgent {
+		t.Fatalf("second node type = %q, want agent", definition.Nodes[1].Type)
+	}
+}
+
+func TestGetDefinitionAllowsHITLOnLinearSpine(t *testing.T) {
+	definition := validDefinition()
+	definition.Nodes[1].Config.HITL = true
+	service := New(staticDefinitionRepo{definition: definition})
+
+	if _, err := service.GetDefinition(context.Background(), "demo-agent"); err != nil {
+		t.Fatalf("HITL on a linear agent node should be allowed, got: %v", err)
+	}
+}
+
+func TestGetDefinitionRejectsHITLInParallelBranch(t *testing.T) {
+	// trigger -> {agent_a, agent_b} -> end; agent_a and agent_b run concurrently.
+	definition := &model.AgentDefinition{
+		ID: "parallel-agent",
+		Execution: model.ExecutionConfig{
+			FailureStrategy: model.FailureStrategyBestEffort,
+		},
+		Nodes: []model.Node{
+			{ID: "trigger", Type: model.NodeTypeTrigger},
+			{ID: "agent_a", Type: model.NodeTypeAgent, Config: model.AgentConfig{
+				Provider: "anthropic", ModelID: "m", HITL: true,
+			}},
+			{ID: "agent_b", Type: model.NodeTypeAgent, Config: model.AgentConfig{
+				Provider: "anthropic", ModelID: "m",
+			}},
+			{ID: "end", Type: model.NodeTypeEnd},
+		},
+		Edges: []model.Edge{
+			{From: "trigger", To: "agent_a"},
+			{From: "trigger", To: "agent_b"},
+			{From: "agent_a", To: "end"},
+			{From: "agent_b", To: "end"},
+		},
+	}
+	service := New(staticDefinitionRepo{definition: definition})
+
+	_, err := service.GetDefinition(context.Background(), "parallel-agent")
+	if err == nil {
+		t.Fatal("expected rejection of HITL inside a parallel branch")
+	}
+	if !strings.Contains(err.Error(), "parallel branches") {
+		t.Fatalf("error = %q, want parallel branches rejection", err.Error())
+	}
+}
+
+func TestGetDefinitionRejectsUnsupportedNodeType(t *testing.T) {
+	definition := validDefinition()
+	definition.Nodes[1].Type = model.NodeType("unknown")
+	service := New(staticDefinitionRepo{definition: definition})
+
+	_, err := service.GetDefinition(context.Background(), "demo-agent")
+	if err == nil {
+		t.Fatal("GetDefinition returned nil error")
+	}
+	if !strings.Contains(err.Error(), "unsupported node type") {
+		t.Fatalf("error = %q, want unsupported node type", err.Error())
+	}
+}
+
+func TestGetDefinitionRejectsInvalidAgentConfig(t *testing.T) {
+	definition := validDefinition()
+	definition.Nodes[1].Config.Provider = ""
+	service := New(staticDefinitionRepo{definition: definition})
+
+	_, err := service.GetDefinition(context.Background(), "demo-agent")
+	if err == nil {
+		t.Fatal("GetDefinition returned nil error")
+	}
+	if !strings.Contains(err.Error(), "provider is required") {
+		t.Fatalf("error = %q, want provider is required", err.Error())
+	}
+}
+
+func TestGetDefinitionAllowsDeepSeekAgentConfig(t *testing.T) {
+	definition := validDefinition()
+	definition.Nodes[1].Config.Provider = "deepseek"
+	definition.Nodes[1].Config.ModelID = "deepseek-v4-flash"
+	definition.Nodes[1].Config.Temperature = 1.5
+	service := New(staticDefinitionRepo{definition: definition})
+
+	if _, err := service.GetDefinition(context.Background(), "demo-agent"); err != nil {
+		t.Fatalf("DeepSeek config should be valid, got: %v", err)
+	}
+}
+
+func TestGetDefinitionAllowsOpenAIAgentConfig(t *testing.T) {
+	definition := validDefinition()
+	definition.Nodes[1].Config.Provider = "openai"
+	definition.Nodes[1].Config.ModelID = "gpt-5.4"
+	definition.Nodes[1].Config.Temperature = 1.5
+	service := New(staticDefinitionRepo{definition: definition})
+
+	if _, err := service.GetDefinition(context.Background(), "demo-agent"); err != nil {
+		t.Fatalf("OpenAI config should be valid, got: %v", err)
+	}
+}
+
+type staticDefinitionRepo struct {
+	definition *model.AgentDefinition
+}
+
+func (r staticDefinitionRepo) GetDefinition(ctx context.Context, agentID string) (*model.AgentDefinition, error) {
+	_ = ctx
+	_ = agentID
+	return r.definition, nil
+}
+
+func validDefinition() *model.AgentDefinition {
+	return &model.AgentDefinition{
+		ID: "demo-agent",
+		Nodes: []model.Node{
+			{
+				ID:   "trigger",
+				Type: model.NodeTypeTrigger,
+			},
+			{
+				ID:   "agent",
+				Type: model.NodeTypeAgent,
+				Config: model.AgentConfig{
+					Provider:     "anthropic",
+					ModelID:      "claude-3-5-sonnet-latest",
+					SystemPrompt: "Answer directly.",
+					Temperature:  0.2,
+				},
+			},
+			{
+				ID:   "end",
+				Type: model.NodeTypeEnd,
+			},
+		},
+		Edges: []model.Edge{
+			{
+				From: "trigger",
+				To:   "agent",
+			},
+			{
+				From: "agent",
+				To:   "end",
+			},
+		},
+	}
+}

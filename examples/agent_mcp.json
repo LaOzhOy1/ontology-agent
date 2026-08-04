@@ -1,0 +1,29 @@
+{
+  "id": "mcp-agent",
+  "nodes": [
+    {
+      "id": "trigger",
+      "type": "trigger"
+    },
+    {
+      "id": "agent",
+      "type": "agent",
+      "config": {
+        "provider": "anthropic",
+        "model_id": "claude-3-5-sonnet-latest",
+        "system_prompt": "You can call MCP tools exposed by the bound server to answer the user.",
+        "temperature": 0.2,
+        "mcp_server_ids": ["demo"],
+        "mcp_tool_whitelist": ["echo", "system_time"]
+      }
+    },
+    {
+      "id": "end",
+      "type": "end"
+    }
+  ],
+  "edges": [
+    { "from": "trigger", "to": "agent" },
+    { "from": "agent", "to": "end" }
+  ]
+}
