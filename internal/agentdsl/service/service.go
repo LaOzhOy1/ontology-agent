@@ -3,7 +3,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"ontofly/internal/agentdsl/dto"
 	"ontofly/internal/agentdsl/model"
@@ -176,12 +178,6 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 	if definition.ID == "" {
 		return fmt.Errorf("agent definition id is required")
 	}
-	if len(definition.Nodes) < 3 {
-		return fmt.Errorf("workflow requires at least three nodes")
-	}
-	if len(definition.Edges) == 0 {
-		return fmt.Errorf("workflow requires at least one edge")
-	}
 	if definition.Execution.FailureStrategy == "" {
 		definition.Execution.FailureStrategy = model.FailureStrategyFailFast
 	}
@@ -190,31 +186,72 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 		return fmt.Errorf("unsupported failure_strategy %q", definition.Execution.FailureStrategy)
 	}
 
-	nodeByID := make(map[string]model.Node, len(definition.Nodes))
+	if err := s.validateGraph(definition.Nodes, definition.Edges, false); err != nil {
+		return err
+	}
+
+	if err := s.validateHITLPlacement(definition); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested bool) error {
+	if len(nodes) < 2 {
+		return fmt.Errorf("workflow requires at least a trigger and an end node")
+	}
+	if len(edges) == 0 {
+		return fmt.Errorf("workflow requires at least one edge")
+	}
+
+	nodeByID := make(map[string]model.Node, len(nodes))
 	typeCount := map[model.NodeType]int{}
-	for _, node := range definition.Nodes {
+	for index := range nodes {
+		node := &nodes[index]
 		if node.ID == "" {
 			return fmt.Errorf("node id is required")
 		}
 		if _, exists := nodeByID[node.ID]; exists {
 			return fmt.Errorf("duplicate node id %q", node.ID)
 		}
-		if node.Type != model.NodeTypeTrigger && node.Type != model.NodeTypeAgent && node.Type != model.NodeTypeEnd {
+		if node.AgentConfig == nil && node.LegacyConfig != nil && node.Type == model.NodeTypeAgent {
+			node.AgentConfig = node.LegacyConfig
+			node.LegacyConfig = nil
+		}
+
+		var err error
+		switch node.Type {
+		case model.NodeTypeTrigger, model.NodeTypeEnd:
+		case model.NodeTypeAgent:
+			if node.AgentConfig == nil {
+				err = fmt.Errorf("agent_config is required")
+			} else if nested && node.AgentConfig.HITL {
+				err = fmt.Errorf("hitl is not supported inside a for body")
+			} else {
+				err = s.validateAgentConfig(*node.AgentConfig)
+			}
+		case model.NodeTypeCode:
+			err = validateCodeConfig(node.CodeConfig)
+		case model.NodeTypeIfElse:
+			err = validateIfElseConfig(node.IfElseConfig)
+		case model.NodeTypeFor:
+			err = s.validateForConfig(node.ForConfig)
+		default:
 			return fmt.Errorf("unsupported node type %q", node.Type)
 		}
-		if node.Type == model.NodeTypeAgent {
-			if err := s.validateAgentConfig(node.Config); err != nil {
-				return fmt.Errorf("node %q config invalid: %w", node.ID, err)
-			}
+		if err != nil {
+			return fmt.Errorf("node %q config invalid: %w", node.ID, err)
 		}
-		nodeByID[node.ID] = node
+		nodeByID[node.ID] = *node
 		typeCount[node.Type]++
 	}
-	if typeCount[model.NodeTypeTrigger] != 1 || typeCount[model.NodeTypeAgent] < 1 || typeCount[model.NodeTypeEnd] != 1 {
-		return fmt.Errorf("workflow requires one trigger, at least one agent, and one end node")
+	if typeCount[model.NodeTypeTrigger] != 1 || typeCount[model.NodeTypeEnd] != 1 {
+		return fmt.Errorf("workflow requires exactly one trigger and one end node")
 	}
 
-	for _, edge := range definition.Edges {
+	seenEdges := map[string]bool{}
+	branchHandles := map[string]map[string]bool{}
+	for _, edge := range edges {
 		from, ok := nodeByID[edge.From]
 		if !ok {
 			return fmt.Errorf("edge from node %q not found", edge.From)
@@ -229,12 +266,258 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 		if to.Type == model.NodeTypeTrigger {
 			return fmt.Errorf("trigger node cannot have incoming edges")
 		}
+		if from.Type == model.NodeTypeIfElse && strings.TrimSpace(edge.SourceHandle) == "" {
+			return fmt.Errorf("if_else edge %q -> %q requires source_handle", edge.From, edge.To)
+		}
+		if from.Type != model.NodeTypeIfElse && edge.SourceHandle != "" {
+			return fmt.Errorf("source_handle is only valid on if_else edges")
+		}
+		key := edge.From + "\x00" + edge.To + "\x00" + edge.SourceHandle
+		if seenEdges[key] {
+			return fmt.Errorf("duplicate edge %q -> %q", edge.From, edge.To)
+		}
+		seenEdges[key] = true
+		if edge.SourceHandle != "" {
+			if branchHandles[edge.From] == nil {
+				branchHandles[edge.From] = map[string]bool{}
+			}
+			branchHandles[edge.From][edge.SourceHandle] = true
+		}
 	}
-
-	if err := s.validateHITLPlacement(definition); err != nil {
+	for _, node := range nodes {
+		if node.Type != model.NodeTypeIfElse || node.IfElseConfig == nil {
+			continue
+		}
+		for _, conditionCase := range node.IfElseConfig.Cases {
+			if !branchHandles[node.ID][conditionCase.ID] {
+				return fmt.Errorf("node %q case %q has no matching outgoing edge", node.ID, conditionCase.ID)
+			}
+		}
+		elseID := node.IfElseConfig.ElseCaseID
+		if elseID == "" {
+			elseID = "else"
+		}
+		if !branchHandles[node.ID][elseID] {
+			return fmt.Errorf("node %q else branch %q has no matching outgoing edge", node.ID, elseID)
+		}
+	}
+	if err := validateAcyclic(nodes, edges); err != nil {
+		return err
+	}
+	if err := validateConnected(nodes, edges); err != nil {
 		return err
 	}
 	return nil
+}
+
+func validateCodeConfig(config *model.CodeConfig) error {
+	if config == nil {
+		return fmt.Errorf("code_config is required")
+	}
+	if config.Language == "" {
+		config.Language = "javascript"
+	}
+	if config.Language != "javascript" && config.Language != "nodejs" {
+		return fmt.Errorf("unsupported language %q", config.Language)
+	}
+	if strings.TrimSpace(config.Code) == "" {
+		return fmt.Errorf("code is required")
+	}
+	if config.TimeoutMS == 0 {
+		config.TimeoutMS = 5000
+	}
+	if config.TimeoutMS < 1 || config.TimeoutMS > 30000 {
+		return fmt.Errorf("timeout_ms must be between 1 and 30000")
+	}
+	seen := map[string]bool{}
+	for _, binding := range config.Inputs {
+		if strings.TrimSpace(binding.Name) == "" || len(binding.Selector) == 0 {
+			return fmt.Errorf("code input name and selector are required")
+		}
+		if seen[binding.Name] {
+			return fmt.Errorf("duplicate code input %q", binding.Name)
+		}
+		seen[binding.Name] = true
+	}
+	for name, schema := range config.Outputs {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("output name is required")
+		}
+		if err := validateValueSchema(schema, 0); err != nil {
+			return fmt.Errorf("output %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func validateValueSchema(schema model.ValueSchema, depth int) error {
+	if depth > 32 {
+		return fmt.Errorf("schema depth exceeds 32")
+	}
+	allowed := map[string]bool{"any": true, "null": true, "boolean": true, "number": true, "string": true, "list": true, "map": true}
+	if !allowed[schema.Type] {
+		return fmt.Errorf("unsupported value type %q", schema.Type)
+	}
+	if schema.Type == "list" && schema.Items != nil {
+		if err := validateValueSchema(*schema.Items, depth+1); err != nil {
+			return err
+		}
+	}
+	for _, child := range schema.Properties {
+		if err := validateValueSchema(child, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateIfElseConfig(config *model.IfElseConfig) error {
+	if config == nil || len(config.Cases) == 0 {
+		return fmt.Errorf("at least one case is required")
+	}
+	if config.ElseCaseID == "" {
+		config.ElseCaseID = "else"
+	}
+	seen := map[string]bool{config.ElseCaseID: true}
+	for _, conditionCase := range config.Cases {
+		if strings.TrimSpace(conditionCase.ID) == "" || seen[conditionCase.ID] {
+			return fmt.Errorf("case id is required and must be unique")
+		}
+		seen[conditionCase.ID] = true
+		logical := conditionCase.LogicalOperator
+		if logical == "" {
+			logical = "and"
+		}
+		if logical != "and" && logical != "or" {
+			return fmt.Errorf("case %q logical_operator must be and or or", conditionCase.ID)
+		}
+		if len(conditionCase.Conditions) == 0 {
+			return fmt.Errorf("case %q requires at least one condition", conditionCase.ID)
+		}
+		for _, condition := range conditionCase.Conditions {
+			if len(condition.Selector) == 0 || strings.TrimSpace(condition.Operator) == "" {
+				return fmt.Errorf("case %q condition selector and operator are required", conditionCase.ID)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) validateForConfig(config *model.ForConfig) error {
+	if config == nil {
+		return fmt.Errorf("for_config is required")
+	}
+	if len(config.IteratorSelector) == 0 || len(config.OutputSelector) == 0 {
+		return fmt.Errorf("iterator_selector and output_selector are required")
+	}
+	if config.ItemVariable == "" {
+		config.ItemVariable = "item"
+	}
+	if config.IndexVariable == "" {
+		config.IndexVariable = "index"
+	}
+	if config.Parallelism == 0 {
+		config.Parallelism = 1
+	}
+	if config.Parallelism < 1 || config.Parallelism > 32 {
+		return fmt.Errorf("parallelism must be between 1 and 32")
+	}
+	if config.ErrorMode == "" {
+		config.ErrorMode = "terminated"
+	}
+	if config.ErrorMode != "terminated" && config.ErrorMode != "continue-on-error" && config.ErrorMode != "remove-abnormal-output" {
+		return fmt.Errorf("unsupported error_mode %q", config.ErrorMode)
+	}
+	if config.MaxIterations == 0 {
+		config.MaxIterations = 1000
+	}
+	if config.MaxIterations < 1 || config.MaxIterations > 10000 {
+		return fmt.Errorf("max_iterations must be between 1 and 10000")
+	}
+	return s.validateGraph(config.Body.Nodes, config.Body.Edges, true)
+}
+
+func validateAcyclic(nodes []model.Node, edges []model.Edge) error {
+	indegree := make(map[string]int, len(nodes))
+	successors := make(map[string][]string, len(nodes))
+	for _, node := range nodes {
+		indegree[node.ID] = 0
+	}
+	for _, edge := range edges {
+		indegree[edge.To]++
+		successors[edge.From] = append(successors[edge.From], edge.To)
+	}
+	queue := make([]string, 0, len(nodes))
+	for id, count := range indegree {
+		if count == 0 {
+			queue = append(queue, id)
+		}
+	}
+	visited := 0
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		visited++
+		for _, next := range successors[id] {
+			indegree[next]--
+			if indegree[next] == 0 {
+				queue = append(queue, next)
+			}
+		}
+	}
+	if visited != len(nodes) {
+		return fmt.Errorf("workflow contains a cycle")
+	}
+	return nil
+}
+
+func validateConnected(nodes []model.Node, edges []model.Edge) error {
+	var triggerID, endID string
+	successors := make(map[string][]string, len(nodes))
+	predecessors := make(map[string][]string, len(nodes))
+	for _, node := range nodes {
+		if node.Type == model.NodeTypeTrigger {
+			triggerID = node.ID
+		}
+		if node.Type == model.NodeTypeEnd {
+			endID = node.ID
+		}
+	}
+	for _, edge := range edges {
+		successors[edge.From] = append(successors[edge.From], edge.To)
+		predecessors[edge.To] = append(predecessors[edge.To], edge.From)
+	}
+	reachableFromStart := traverse(triggerID, successors)
+	canReachEnd := traverse(endID, predecessors)
+	for _, node := range nodes {
+		if !reachableFromStart[node.ID] {
+			return fmt.Errorf("node %q is not reachable from trigger", node.ID)
+		}
+		if !canReachEnd[node.ID] {
+			return fmt.Errorf("node %q cannot reach end", node.ID)
+		}
+	}
+	return nil
+}
+
+func traverse(start string, adjacency map[string][]string) map[string]bool {
+	visited := map[string]bool{}
+	if start == "" {
+		return visited
+	}
+	queue := []string{start}
+	visited[start] = true
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, next := range adjacency[id] {
+			if !visited[next] {
+				visited[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	return visited
 }
 
 // validateHITLPlacement rejects HITL on any node that can run concurrently with
@@ -244,7 +527,7 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 func (s *Service) validateHITLPlacement(definition *model.AgentDefinition) error {
 	hasHITL := false
 	for _, node := range definition.Nodes {
-		if node.Type == model.NodeTypeAgent && node.Config.HITL {
+		if node.Type == model.NodeTypeAgent && node.AgentConfig != nil && node.AgentConfig.HITL {
 			hasHITL = true
 			break
 		}
@@ -255,7 +538,7 @@ func (s *Service) validateHITLPlacement(definition *model.AgentDefinition) error
 
 	reachable := reachabilityClosure(definition)
 	for _, node := range definition.Nodes {
-		if node.Type != model.NodeTypeAgent || !node.Config.HITL {
+		if node.Type != model.NodeTypeAgent || node.AgentConfig == nil || !node.AgentConfig.HITL {
 			continue
 		}
 		for _, other := range definition.Nodes {
@@ -318,75 +601,27 @@ func (s *Service) validateAgentConfig(config model.AgentConfig) error {
 }
 
 func (s *Service) toDTO(definition *model.AgentDefinition) *dto.AgentDefinition {
-	nodes := make([]dto.Node, 0, len(definition.Nodes))
-	for _, node := range definition.Nodes {
-		nodes = append(nodes, dto.Node{
-			ID:   node.ID,
-			Type: dto.NodeType(node.Type),
-			Config: dto.AgentConfig{
-				Provider:         node.Config.Provider,
-				ModelID:          node.Config.ModelID,
-				SystemPrompt:     node.Config.SystemPrompt,
-				Temperature:      node.Config.Temperature,
-				SkillIDs:         append([]string(nil), node.Config.SkillIDs...),
-				MCPServerIDs:     append([]string(nil), node.Config.MCPServerIDs...),
-				MCPToolWhitelist: append([]string(nil), node.Config.MCPToolWhitelist...),
-				HITL:             node.Config.HITL,
-			},
-		})
+	data, err := json.Marshal(definition)
+	if err != nil {
+		panic(err)
 	}
-
-	edges := make([]dto.Edge, 0, len(definition.Edges))
-	for _, edge := range definition.Edges {
-		edges = append(edges, dto.Edge{
-			From: edge.From,
-			To:   edge.To,
-		})
+	var result dto.AgentDefinition
+	if err := json.Unmarshal(data, &result); err != nil {
+		panic(err)
 	}
-
-	return &dto.AgentDefinition{
-		ID: definition.ID,
-		Execution: dto.ExecutionConfig{
-			FailureStrategy: dto.FailureStrategy(definition.Execution.FailureStrategy),
-		},
-		Nodes: nodes,
-		Edges: edges,
-	}
+	return &result
 }
 
 func (s *Service) toModel(definition dto.AgentDefinition) model.AgentDefinition {
-	nodes := make([]model.Node, 0, len(definition.Nodes))
-	for _, node := range definition.Nodes {
-		nodes = append(nodes, model.Node{
-			ID:   node.ID,
-			Type: model.NodeType(node.Type),
-			Config: model.AgentConfig{
-				Provider:         node.Config.Provider,
-				ModelID:          node.Config.ModelID,
-				SystemPrompt:     node.Config.SystemPrompt,
-				Temperature:      node.Config.Temperature,
-				SkillIDs:         append([]string(nil), node.Config.SkillIDs...),
-				MCPServerIDs:     append([]string(nil), node.Config.MCPServerIDs...),
-				MCPToolWhitelist: append([]string(nil), node.Config.MCPToolWhitelist...),
-				HITL:             node.Config.HITL,
-			},
-		})
+	data, err := json.Marshal(definition)
+	if err != nil {
+		panic(err)
 	}
-	edges := make([]model.Edge, 0, len(definition.Edges))
-	for _, edge := range definition.Edges {
-		edges = append(edges, model.Edge{
-			From: edge.From,
-			To:   edge.To,
-		})
+	var result model.AgentDefinition
+	if err := json.Unmarshal(data, &result); err != nil {
+		panic(err)
 	}
-	return model.AgentDefinition{
-		ID: definition.ID,
-		Execution: model.ExecutionConfig{
-			FailureStrategy: model.FailureStrategy(definition.Execution.FailureStrategy),
-		},
-		Nodes: nodes,
-		Edges: edges,
-	}
+	return result
 }
 
 func toVersion(record model.DefinitionRecord) dto.Version {

@@ -38,16 +38,18 @@ type SnapshotToolCall struct {
 // and the workflow-level graph state (completed nodes + their outputs) so a
 // resume can rebuild the exact execution position after a process restart.
 type RunSnapshot struct {
-	RunID          string             `json:"run_id"`
-	AgentID        string             `json:"agent_id"`
-	SessionID      string             `json:"session_id,omitempty"`
-	State          RunState           `json:"state"`
-	SuspendedNode  string             `json:"suspended_node"`
-	Input          string             `json:"input"`
-	HumanPrompt    string             `json:"human_prompt"`
-	Messages       []SnapshotMessage  `json:"messages"`
-	PendingTool    SnapshotToolCall   `json:"pending_tool"`
-	CompletedNodes []string           `json:"completed_nodes,omitempty"`
-	Outputs        map[string]string  `json:"outputs,omitempty"`
-	CreatedAt      time.Time          `json:"created_at"`
+	RunID          string            `json:"run_id"`
+	AgentID        string            `json:"agent_id"`
+	SessionID      string            `json:"session_id,omitempty"`
+	State          RunState          `json:"state"`
+	SuspendedNode  string            `json:"suspended_node"`
+	Input          any               `json:"input"`
+	HumanPrompt    string            `json:"human_prompt"`
+	Messages       []SnapshotMessage `json:"messages"`
+	PendingTool    SnapshotToolCall  `json:"pending_tool"`
+	CompletedNodes []string          `json:"completed_nodes,omitempty"`
+	SkippedNodes   []string          `json:"skipped_nodes,omitempty"`
+	Outputs        map[string]any    `json:"outputs,omitempty"`
+	RouteHandles   map[string]string `json:"route_handles,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
 }

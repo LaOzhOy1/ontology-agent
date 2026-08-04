@@ -24,12 +24,12 @@ func TestStoreRepositoryPublishAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetDefinition returned error: %v", err)
 	}
-	if published.Nodes[1].Config.SystemPrompt != "first prompt" {
-		t.Fatalf("published prompt = %q, want first prompt", published.Nodes[1].Config.SystemPrompt)
+	if published.Nodes[1].AgentConfig.SystemPrompt != "first prompt" {
+		t.Fatalf("published prompt = %q, want first prompt", published.Nodes[1].AgentConfig.SystemPrompt)
 	}
 
 	draft := *published
-	draft.Nodes[1].Config.SystemPrompt = "second prompt"
+	draft.Nodes[1].AgentConfig.SystemPrompt = "second prompt"
 	if err := repo.UpdateDraft(ctx, "demo-agent", draft); err != nil {
 		t.Fatalf("UpdateDraft returned error: %v", err)
 	}
@@ -58,8 +58,8 @@ func TestStoreRepositoryPublishAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetDraft returned error: %v", err)
 	}
-	if rolledBack.Nodes[1].Config.SystemPrompt != "first prompt" {
-		t.Fatalf("rolled back prompt = %q, want first prompt", rolledBack.Nodes[1].Config.SystemPrompt)
+	if rolledBack.Nodes[1].AgentConfig.SystemPrompt != "first prompt" {
+		t.Fatalf("rolled back prompt = %q, want first prompt", rolledBack.Nodes[1].AgentConfig.SystemPrompt)
 	}
 
 	recordsAfterRollback, err := repo.ListVersions(ctx, "demo-agent")
@@ -83,7 +83,7 @@ func mustDefinitionJSON(t *testing.T, agentID string, prompt string) []byte {
 			{
 				ID:   "agent",
 				Type: model.NodeTypeAgent,
-				Config: model.AgentConfig{
+				AgentConfig: &model.AgentConfig{
 					Provider:     "anthropic",
 					ModelID:      "claude-3-5-sonnet-latest",
 					SystemPrompt: prompt,
