@@ -39,3 +39,26 @@ test("SSE errors preserve the backend message", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("run logs use authenticated list and detail routes", async () => {
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return new Response(JSON.stringify({ runs: [], total: 0 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const api = createAPI("http://127.0.0.1:8080", "test-key");
+    await api.listRuns(new URLSearchParams({ status: "failed", page: "1" }));
+    await api.getRun("run/a");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requests[0].url, "http://127.0.0.1:8080/logs/runs?status=failed&page=1");
+  assert.equal(requests[1].url, "http://127.0.0.1:8080/logs/runs/run%2Fa");
+  assert.equal(requests[1].options.headers["X-API-Key"], "test-key");
+});
