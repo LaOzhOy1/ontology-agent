@@ -1,0 +1,47 @@
+# OntoAgent Web Skeleton
+
+This is the first-stage static web application skeleton for the OntoAgent workflow editor.
+
+## Run
+
+Serve the ES modules through HTTP:
+
+```sh
+make web
+```
+
+Open `http://127.0.0.1:5173`. No install or build step is required.
+
+## Structure
+
+Runtime modules:
+
+- `app.js`: view composition and DOM events;
+- `api.js`: JSON/SSE API transport;
+- `model-providers.js`: manifest-backed model form fields;
+- `run-events.js`: trace event normalization;
+- `workflow-state.js`: DSL, layout, compatibility normalization, and content hashing.
+
+See [`docs/development/frontend-architecture.md`](../docs/development/frontend-architecture.md) for module rules.
+
+Two views, no left sidebar (minimal dark B2B tool theme with a restrained blue brand accent):
+
+1. **Space view** (landing): a filterable three-column application grid with status filtering, sorting, loading skeletons, and a contextual create dialog. The dialog starts from a template, a minimal blank workflow, or an imported JSON DSL file. Each card shows the agent name and id, structure/status pills, node counts, and publish time. Cards are loaded from `GET /agents`. Clicking a card opens it in the editor.
+2. **Editor view** (workflow canvas): a compact top bar, a dedicated run-context strip, the node palette, a dotted DOM canvas with SVG edges, and the right inspector (Config / Debug). Opening an agent loads its DSL via `GET /agents/{id}/draft` and auto-lays-out nodes by graph depth (positions are not persisted server-side).
+
+## Scope
+
+- Supports only `Trigger`, `Agent`, and `End` nodes.
+- Agent config editing covers `provider`, `model_id`, `system_prompt`, and model-supported parameters. Provider/model metadata comes only from `GET /model-providers`; `model-providers.js` converts the backend Schema into generic fields.
+- Agent Skill binding covers `current_time` and `simple_calculator` as string IDs in `skill_ids`.
+- The toolbar exposes Agent ID, Session ID, and Debug Input so the same page can test `demo-agent`, `parallel-agent`, and session memory.
+- Draft saving is explicit and hash-deduplicated. Unchanged content skips save recording.
+- Debug run first attempts `POST http://127.0.0.1:8080/agents/demo-agent/run` as SSE with the default development API key. If unavailable, local simulated SSE-style events update node states and the timeline.
+- After a debug run, clicking a node opens its **Last Run** panel with status, duration, input/output, metadata, and the ordered LLM/Skill/MCP invocation process captured by the backend trace.
+
+Optional local overrides:
+
+```js
+localStorage.setItem("ontoagent.api.base", "http://127.0.0.1:8080");
+localStorage.setItem("ontoagent.api.key", "dev-api-key");
+```

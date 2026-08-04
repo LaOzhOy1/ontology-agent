@@ -1,0 +1,87 @@
+let providers = [];
+let providersByID = new Map();
+
+export function setModelProviders(nextProviders) {
+  providers = (Array.isArray(nextProviders) ? nextProviders : []).map(normalizeProvider);
+  providersByID = new Map(providers.map((provider) => [provider.id, provider]));
+}
+
+export function listModelProviders() {
+  return providers;
+}
+
+export function getModelProvider(providerID) {
+  return providersByID.get(providerID) ?? null;
+}
+
+export function defaultProviderID() {
+  return providers[0]?.id ?? "";
+}
+
+export function defaultModelID(providerID) {
+  const provider = getModelProvider(providerID);
+  if (!provider) return "";
+  return provider.default_model || provider.models[0]?.id || "";
+}
+
+export function modelIDs(providerID) {
+  return (getModelProvider(providerID)?.models ?? []).map((model) => model.id);
+}
+
+export function providerFields(providerID, modelID) {
+  const provider = getModelProvider(providerID);
+  if (!provider) return [];
+  const selectedModel = provider.models.find((model) => model.id === modelID) ?? provider.models[0] ?? null;
+  const fields = [
+    {
+      key: "model_id",
+      labelKey: "model.model",
+      type: "select",
+      options: provider.models.map((model) => model.id),
+    },
+    {
+      key: "system_prompt",
+      labelKey: "model.systemPrompt",
+      type: "textarea",
+      placeholderKey: "model.systemPromptPlaceholder",
+    },
+  ];
+  const temperature = selectedModel?.parameters?.temperature;
+  if (temperature?.supported) {
+    fields.push({
+      key: "temperature",
+      labelKey: "model.temperature",
+      type: temperature.type || "number",
+      min: numberOr(temperature.min, 0),
+      max: numberOr(temperature.max, 2),
+      step: numberOr(temperature.step, 0.1),
+      default: numberOr(temperature.default, 0.3),
+    });
+  }
+  return fields;
+}
+
+export function reconcileAgentModelConfig(config) {
+  if (!config || typeof config !== "object") return config;
+  if (!getModelProvider(config.provider)) config.provider = defaultProviderID();
+  const models = modelIDs(config.provider);
+  if (!models.includes(config.model_id)) config.model_id = defaultModelID(config.provider);
+  const fields = providerFields(config.provider, config.model_id);
+  const temperature = fields.find((field) => field.key === "temperature");
+  if (temperature && typeof config.temperature !== "number") config.temperature = temperature.default;
+  if (typeof config.system_prompt !== "string") config.system_prompt = "";
+  return config;
+}
+
+function normalizeProvider(provider) {
+  return {
+    ...provider,
+    models: (Array.isArray(provider.models) ? provider.models : []).map((model) =>
+      typeof model === "string" ? { id: model, label: model, parameters: {} } : { parameters: {}, ...model },
+    ),
+  };
+}
+
+function numberOr(value, fallback) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
