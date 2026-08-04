@@ -1,7 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { setModelProviders } from "./model-providers.js";
 import { draftPayload, normalizeNodeConfig, toDslNode } from "./workflow-state.js";
+
+test("restoring a draft preserves its provider before the catalog loads", () => {
+  setModelProviders([]);
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: {
+      provider: "deepseek",
+      model_id: "deepseek-v4-flash",
+      system_prompt: "",
+      temperature: 0.3,
+    },
+  });
+  assert.equal(restored.provider, "deepseek");
+  assert.equal(restored.model_id, "deepseek-v4-flash");
+
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 10, y: 20, config: restored });
+  assert.equal(serialized.agent_config.provider, "deepseek");
+  assert.equal(serialized.agent_config.model_id, "deepseek-v4-flash");
+});
+
+test("a missing provider recovers to the first configured backend provider", () => {
+  setModelProviders([
+    { id: "anthropic", configured: false, default_model: "claude-test", models: [{ id: "claude-test" }] },
+    { id: "deepseek", configured: true, default_model: "deepseek-v4-flash", models: [{ id: "deepseek-v4-flash" }] },
+  ]);
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: { provider: "", model_id: "", system_prompt: "", temperature: 0.3 },
+  });
+  assert.equal(restored.provider, "deepseek");
+  assert.equal(restored.model_id, "deepseek-v4-flash");
+});
 
 test("typed node configs serialize without a shared flat config", () => {
   const code = {
