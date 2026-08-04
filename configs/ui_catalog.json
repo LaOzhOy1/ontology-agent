@@ -33,6 +33,36 @@
       }
     },
     {
+      "id": "code",
+      "name": { "zh-CN": "代码", "en-US": "Code" },
+      "default_name": { "zh-CN": "代码", "en-US": "Code" },
+      "short_description": { "zh-CN": "结构化计算", "en-US": "Structured compute" },
+      "description": {
+        "zh-CN": "在受限 JavaScript 运行器中执行代码，并将 Map、List、String 等 JSON 值写入工作流变量。",
+        "en-US": "Runs code in a restricted JavaScript runtime and writes JSON values such as maps, lists, and strings to workflow variables."
+      }
+    },
+    {
+      "id": "if_else",
+      "name": { "zh-CN": "条件分支", "en-US": "If / Else" },
+      "default_name": { "zh-CN": "条件分支", "en-US": "If / Else" },
+      "short_description": { "zh-CN": "条件路由", "en-US": "Conditional routing" },
+      "description": {
+        "zh-CN": "按顺序计算条件组，并只激活命中的分支。",
+        "en-US": "Evaluates condition groups in order and activates only the matching branch."
+      }
+    },
+    {
+      "id": "for",
+      "name": { "zh-CN": "For 循环", "en-US": "For Each" },
+      "default_name": { "zh-CN": "For 循环", "en-US": "For Each" },
+      "short_description": { "zh-CN": "列表迭代", "en-US": "List iteration" },
+      "description": {
+        "zh-CN": "遍历 List，为每轮注入 item/index，执行隔离的子工作流并聚合输出。",
+        "en-US": "Iterates a list, injects item/index into an isolated sub-workflow, and aggregates its outputs."
+      }
+    },
+    {
       "id": "end",
       "name": { "zh-CN": "结束", "en-US": "End" },
       "default_name": { "zh-CN": "结束", "en-US": "End" },

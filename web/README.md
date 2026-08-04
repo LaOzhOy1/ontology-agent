@@ -31,7 +31,8 @@ Two views, no left sidebar (minimal dark B2B tool theme with a restrained blue b
 
 ## Scope
 
-- Supports only `Trigger`, `Agent`, and `End` nodes.
+- Supports `Trigger`, `Agent`, `Code`, `If / Else`, `For Each`, and `End` nodes. Node configs are stored in typed DSL fields (`agent_config`, `code_config`, `if_else_config`, and `for_config`).
+- Code/If/Else/For share structured variable selectors. Code output schemas keep map/list/string/number/boolean/null values intact, If/Else edges persist `source_handle`, and For bodies are editable as nested DSL.
 - Agent config editing covers `provider`, `model_id`, `system_prompt`, and model-supported parameters. Provider/model metadata comes only from `GET /model-providers`; `model-providers.js` converts the backend Schema into generic fields.
 - Agent Skill binding covers `current_time` and `simple_calculator` as string IDs in `skill_ids`.
 - The toolbar exposes Agent ID, Session ID, and Debug Input so the same page can test `demo-agent`, `parallel-agent`, and session memory.

@@ -13,6 +13,61 @@ export function normalizeAgentConfig(config) {
   return reconcileAgentModelConfig(normalized);
 }
 
+export function normalizeCodeConfig(config = {}) {
+  return {
+    language: config.language === "nodejs" ? "nodejs" : "javascript",
+    code: typeof config.code === "string" ? config.code : "function main(inputs) {\n  return { result: inputs.input };\n}",
+    inputs: Array.isArray(config.inputs)
+      ? config.inputs.map((binding) => ({ name: String(binding.name ?? ""), selector: normalizeSelector(binding.selector) }))
+      : [],
+    outputs: config.outputs && typeof config.outputs === "object" ? config.outputs : { result: { type: "any" } },
+    result_variable: String(config.result_variable ?? "result"),
+    timeout_ms: Number.isFinite(config.timeout_ms) ? config.timeout_ms : 5000,
+  };
+}
+
+export function normalizeIfElseConfig(config = {}) {
+  return {
+    cases: Array.isArray(config.cases)
+      ? config.cases.map((conditionCase, index) => ({
+          id: String(conditionCase.id ?? conditionCase.case_id ?? `case_${index + 1}`),
+          logical_operator: conditionCase.logical_operator === "or" ? "or" : "and",
+          conditions: Array.isArray(conditionCase.conditions)
+            ? conditionCase.conditions.map((condition) => ({
+                selector: normalizeSelector(condition.selector ?? condition.variable_selector),
+                operator: String(condition.operator ?? condition.comparison_operator ?? "is"),
+                ...(condition.value_selector ? { value_selector: normalizeSelector(condition.value_selector) } : { value: condition.value }),
+              }))
+            : [],
+        }))
+      : [],
+    else_case_id: String(config.else_case_id ?? "else"),
+  };
+}
+
+export function normalizeForConfig(config = {}) {
+  return {
+    iterator_selector: normalizeSelector(config.iterator_selector),
+    output_selector: normalizeSelector(config.output_selector),
+    item_variable: String(config.item_variable ?? "item"),
+    index_variable: String(config.index_variable ?? "index"),
+    parallelism: Number.isInteger(config.parallelism) ? config.parallelism : 1,
+    error_mode: ["terminated", "continue-on-error", "remove-abnormal-output"].includes(config.error_mode)
+      ? config.error_mode
+      : "terminated",
+    max_iterations: Number.isInteger(config.max_iterations) ? config.max_iterations : 1000,
+    body: config.body && typeof config.body === "object" ? structuredClone(config.body) : { nodes: [], edges: [] },
+  };
+}
+
+export function normalizeNodeConfig(node) {
+  if (node.type === "agent") return normalizeAgentConfig(node.agent_config ?? node.config ?? {});
+  if (node.type === "code") return normalizeCodeConfig(node.code_config ?? node.config ?? {});
+  if (node.type === "if_else") return normalizeIfElseConfig(node.if_else_config ?? node.config ?? {});
+  if (node.type === "for") return normalizeForConfig(node.for_config ?? node.config ?? {});
+  return {};
+}
+
 export function layeredLayout(nodes, edges) {
   const successors = new Map(nodes.map((node) => [node.id, []]));
   const indegree = new Map(nodes.map((node) => [node.id, 0]));
@@ -51,35 +106,40 @@ export function draftPayload(state) {
       id: state.agentId,
       execution: { failure_strategy: state.failureStrategy ?? "fail_fast" },
       nodes: state.nodes.map(toDslNode),
-      edges: state.edges.map((edge) => ({ from: edge.source, to: edge.target })),
+      edges: state.edges.map((edge) => ({
+        from: edge.source,
+        to: edge.target,
+        ...(edge.sourceHandle ? { source_handle: edge.sourceHandle } : {}),
+      })),
     },
   };
 }
 
 export function toDslNode(node) {
-  if (node.type !== "agent") {
-    return {
-      id: node.id,
-      type: node.type,
-      position: { x: Math.round(node.x), y: Math.round(node.y) },
-      config: {},
-    };
-  }
-  const config = {
-    provider: node.config.provider,
-    model_id: node.config.model_id,
-    system_prompt: node.config.system_prompt,
-    temperature: node.config.temperature,
-    skill_ids: node.config.skill_ids ?? [],
-  };
-  if ((node.config.mcp_server_ids ?? []).length) config.mcp_server_ids = node.config.mcp_server_ids;
-  if (node.config.hitl) config.hitl = true;
-  return {
+  const result = {
     id: node.id,
     type: node.type,
     position: { x: Math.round(node.x), y: Math.round(node.y) },
-    config,
   };
+  if (node.type === "agent") {
+    const config = {
+      provider: node.config.provider,
+      model_id: node.config.model_id,
+      system_prompt: node.config.system_prompt,
+      temperature: node.config.temperature,
+      skill_ids: node.config.skill_ids ?? [],
+    };
+    if ((node.config.mcp_server_ids ?? []).length) config.mcp_server_ids = node.config.mcp_server_ids;
+    if (node.config.hitl) config.hitl = true;
+    result.agent_config = config;
+  } else if (node.type === "code") {
+    result.code_config = structuredClone(node.config);
+  } else if (node.type === "if_else") {
+    result.if_else_config = structuredClone(node.config);
+  } else if (node.type === "for") {
+    result.for_config = structuredClone(node.config);
+  }
+  return result;
 }
 
 export async function contentHash(value) {
@@ -100,16 +160,19 @@ export function normalizeState(nextState) {
   if (!("debugInput" in nextState)) nextState.debugInput = "hello";
   if (!("failureStrategy" in nextState)) nextState.failureStrategy = "fail_fast";
   for (const node of nextState.nodes ?? []) {
-    if (node.type !== "agent") continue;
-    if (node.config.provider === "claude") node.config.provider = "anthropic";
-    if (!node.config.provider) node.config.provider = defaultProviderID();
-    if (!node.config.model_id && node.config.model) node.config.model_id = node.config.model;
-    if (!node.config.model_id) node.config.model_id = defaultModelID(node.config.provider);
-    if (!Array.isArray(node.config.skill_ids)) node.config.skill_ids = [];
-    if (!Array.isArray(node.config.mcp_server_ids)) node.config.mcp_server_ids = [];
-    if (typeof node.config.hitl !== "boolean") node.config.hitl = false;
-    delete node.config.model;
+    node.config = normalizeNodeConfig(node);
+    if (node.type === "agent") {
+      if (node.config.provider === "claude") node.config.provider = "anthropic";
+      if (!node.config.provider) node.config.provider = defaultProviderID();
+      if (!node.config.model_id && node.config.model) node.config.model_id = node.config.model;
+      if (!node.config.model_id) node.config.model_id = defaultModelID(node.config.provider);
+      delete node.config.model;
+    }
   }
+}
+
+function normalizeSelector(selector) {
+  return Array.isArray(selector) ? selector.map((segment) => String(segment)).filter(Boolean) : [];
 }
 
 function stableStringify(value) {
