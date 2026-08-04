@@ -1,0 +1,1965 @@
+import { consumeEventStream, createAPI } from "./api.js";
+import {
+  defaultModelID,
+  defaultProviderID,
+  listModelProviders,
+  modelIDs,
+  providerFields,
+  reconcileAgentModelConfig,
+  setModelProviders,
+} from "./model-providers.js";
+import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
+import { currentLocale, setLocale, supportedLocales, t, translatePage } from "./i18n.js";
+import {
+  applicationType,
+  hasUICatalog,
+  listCatalogLocales,
+  listMCPServers,
+  listSkills,
+  nodeDefinition,
+  setUICatalog,
+} from "./ui-catalog.js";
+import { contentHash, draftPayload, layeredLayout, normalizeAgentConfig, normalizeState, toDslNode } from "./workflow-state.js";
+
+const NODE_DEFS = Object.fromEntries(
+  ["trigger", "agent", "end"].map((type) => [
+    type,
+    {
+      type,
+      get label() {
+        return nodeDefinition(type).label;
+      },
+      get defaultName() {
+        return nodeDefinition(type).defaultName;
+      },
+      get detail() {
+        return nodeDefinition(type).detail;
+      },
+      get shortDescription() {
+        return nodeDefinition(type).shortDescription;
+      },
+    },
+  ]),
+);
+
+const WORKFLOW_NODE_WIDTH = 208;
+const WORKFLOW_NODE_HEIGHT = 92;
+
+const API_BASE = localStorage.getItem("ontoagent.api.base") || "http://127.0.0.1:8080";
+const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
+const api = createAPI(API_BASE, API_KEY);
+
+let modelProviderStatus = {};
+
+const initialState = {
+  agentId: "demo-agent",
+  agentName: "Demo Workflow",
+  sessionId: "session-a",
+  debugInput: "hello",
+  failureStrategy: "fail_fast",
+  nodes: [
+    {
+      id: "trigger",
+      type: "trigger",
+      name: NODE_DEFS.trigger.defaultName,
+      x: 90,
+      y: 138,
+      status: "idle",
+      config: {},
+    },
+    {
+      id: "agent",
+      type: "agent",
+      name: NODE_DEFS.agent.defaultName,
+      x: 365,
+      y: 138,
+      status: "idle",
+      config: {
+        provider: "anthropic",
+        model_id: "",
+        system_prompt: "You are a focused workflow agent. Use the input and return a concise, structured answer.",
+        temperature: 0.3,
+        skill_ids: ["current_time", "simple_calculator"],
+        mcp_server_ids: [],
+        hitl: false,
+      },
+    },
+    {
+      id: "end",
+      type: "end",
+      name: NODE_DEFS.end.defaultName,
+      x: 640,
+      y: 138,
+      status: "idle",
+      config: {},
+    },
+  ],
+  edges: [
+    { id: "edge-1", source: "trigger", target: "agent" },
+    { id: "edge-2", source: "agent", target: "end" },
+  ],
+  saveHistory: [],
+  timeline: [],
+};
+
+const els = {
+  spaceView: document.querySelector("#spaceView"),
+  editorView: document.querySelector("#editorView"),
+  agentList: document.querySelector("#agentList"),
+  agentCountLabel: document.querySelector("#agentCountLabel"),
+  agentSearch: document.querySelector("#agentSearch"),
+  newAgentButton: document.querySelector("#newAgentButton"),
+  snippetsButton: document.querySelector("#snippetsButton"),
+  statusFilter: document.querySelector("#statusFilter"),
+  sortFilter: document.querySelector("#sortFilter"),
+  createDialog: document.querySelector("#createDialog"),
+  closeCreateDialog: document.querySelector("#closeCreateDialog"),
+  dslFileInput: document.querySelector("#dslFileInput"),
+  toast: document.querySelector("#toast"),
+  backButton: document.querySelector("#backButton"),
+  agentName: document.querySelector("#agentName"),
+  draftState: document.querySelector("#draftState"),
+  saveDraftButton: document.querySelector("#saveDraftButton"),
+  runDebugButton: document.querySelector("#runDebugButton"),
+  runDebugButtonLabel: document.querySelector("#runDebugButtonLabel"),
+  publishButton: document.querySelector("#publishButton"),
+  agentIdInput: document.querySelector("#agentIdInput"),
+  sessionIdInput: document.querySelector("#sessionIdInput"),
+  debugInput: document.querySelector("#debugInput"),
+  canvas: document.querySelector("#canvas"),
+  nodeLayer: document.querySelector("#nodeLayer"),
+  edgeLayer: document.querySelector("#edgeLayer"),
+  configContent: document.querySelector("#configContent"),
+  nodeRunContent: document.querySelector("#nodeRunContent"),
+  nodePanelTabs: document.querySelector("#nodePanelTabs"),
+  nodeSettingsTab: document.querySelector("#nodeSettingsTab"),
+  nodeLastRunTab: document.querySelector("#nodeLastRunTab"),
+  nodeRunStatusDot: document.querySelector("#nodeRunStatusDot"),
+  nodeRunButton: document.querySelector("#nodeRunButton"),
+  nodeRunButtonLabel: document.querySelector("#nodeRunButtonLabel"),
+  configPanelKicker: document.querySelector("#configPanelKicker"),
+  configPanelTitle: document.querySelector("#configPanelTitle"),
+  configSubtitle: document.querySelector("#configSubtitle"),
+  selectedHint: document.querySelector("#selectedHint"),
+  nodeCount: document.querySelector("#nodeCount"),
+  saveCount: document.querySelector("#saveCount"),
+  timeline: document.querySelector("#timeline"),
+  runSummary: document.querySelector("#runSummary"),
+  configTab: document.querySelector("#configTab"),
+  debugTab: document.querySelector("#debugTab"),
+  configPanel: document.querySelector("#configPanel"),
+  debugPanel: document.querySelector("#debugPanel"),
+  workflowRunDialog: document.querySelector("#workflowRunDialog"),
+  workflowRunForm: document.querySelector("#workflowRunForm"),
+  closeWorkflowRunDialog: document.querySelector("#closeWorkflowRunDialog"),
+  cancelWorkflowRun: document.querySelector("#cancelWorkflowRun"),
+  startWorkflowRun: document.querySelector("#startWorkflowRun"),
+  workflowRunAgentMeta: document.querySelector("#workflowRunAgentMeta"),
+  workflowRunSessionMeta: document.querySelector("#workflowRunSessionMeta"),
+  nodeRunDialog: document.querySelector("#nodeRunDialog"),
+  nodeRunForm: document.querySelector("#nodeRunForm"),
+  closeNodeRunDialog: document.querySelector("#closeNodeRunDialog"),
+  cancelNodeRun: document.querySelector("#cancelNodeRun"),
+  startNodeRun: document.querySelector("#startNodeRun"),
+  nodeRunDialogSubtitle: document.querySelector("#nodeRunDialogSubtitle"),
+  nodeRunScopeName: document.querySelector("#nodeRunScopeName"),
+  nodeRunScopeType: document.querySelector("#nodeRunScopeType"),
+  nodeDebugInput: document.querySelector("#nodeDebugInput"),
+  languageSwitchers: document.querySelectorAll(".language-switcher"),
+};
+
+const storedDraft = loadStoredDraft();
+const state = storedDraft?.payload
+  ? { ...structuredClone(initialState), ...storedDraft.payload, timeline: [] }
+  : structuredClone(initialState);
+normalizeState(state);
+
+let selectedNodeId = state.nodes[1]?.id ?? null;
+let lastSavedHash = storedDraft?.hash ?? null;
+let dragState = null;
+let pendingResume = null;
+let nodeRunMap = {};
+let nodePanelMode = "settings";
+let activeRunMode = null;
+let activeNodeRunId = null;
+let nodeRunDialogNodeId = null;
+
+let agentSummaries = [];
+let toastTimer = null;
+let draftPresentation = { key: "editor.unsaved", variant: "", values: {} };
+
+init();
+
+function init() {
+  translatePage();
+  els.agentName.value = state.agentName;
+  els.agentIdInput.value = state.agentId;
+  els.sessionIdInput.value = state.sessionId;
+  els.debugInput.value = state.debugInput;
+  bindEvents();
+  bindSpaceEvents();
+  bindLanguageSwitchers();
+  renderLanguageOptions();
+  renderNodePalette();
+  renderDraftState();
+  els.runSummary.textContent = t("inspector.notRun");
+  render();
+  showSpace();
+  void loadModelProviders();
+  void loadUICatalog();
+}
+
+function bindLanguageSwitchers() {
+  for (const switcher of els.languageSwitchers) {
+    switcher.addEventListener("change", () => changeLocale(switcher.value));
+  }
+}
+
+function changeLocale(nextLocale) {
+  const previousDefaults = Object.fromEntries(Object.keys(NODE_DEFS).map((type) => [type, NODE_DEFS[type].defaultName]));
+  setLocale(nextLocale);
+  translateDefaultNodeNames(previousDefaults);
+  translatePage();
+  renderLanguageOptions();
+  renderNodePalette();
+  render();
+  renderDraftState();
+  refreshRunSummaryLocale();
+  refreshOpenDialogLocale();
+  els.runDebugButtonLabel.textContent = activeRunMode === "workflow" ? t("editor.running") : t("editor.debugRun");
+  if (els.spaceView.classList.contains("active")) renderAgentList(els.agentSearch.value);
+}
+
+function renderLanguageOptions() {
+  const locales = listCatalogLocales();
+  const options = locales.length
+    ? locales
+    : supportedLocales().map((id) => ({ id, label: id === "zh-CN" ? "简体中文" : "English" }));
+  for (const switcher of els.languageSwitchers) {
+    switcher.innerHTML = "";
+    for (const locale of options) {
+      const option = document.createElement("option");
+      option.value = locale.id;
+      option.textContent = locale.label;
+      switcher.append(option);
+    }
+    switcher.value = currentLocale();
+  }
+}
+
+function renderNodePalette() {
+  document.querySelectorAll(".node-palette").forEach((button) => {
+    const definition = NODE_DEFS[button.dataset.nodeType];
+    if (!definition) return;
+    button.querySelector('[data-node-catalog="name"]').textContent = definition.label;
+    button.querySelector('[data-node-catalog="short"]').textContent = definition.shortDescription;
+  });
+}
+
+function bindSpaceEvents() {
+  els.backButton.addEventListener("click", showSpace);
+  els.newAgentButton.addEventListener("click", openCreateDialog);
+  els.snippetsButton.addEventListener("click", openCreateDialog);
+  els.closeCreateDialog.addEventListener("click", closeCreateDialog);
+  els.createDialog.addEventListener("click", (event) => {
+    if (event.target === els.createDialog) closeCreateDialog();
+  });
+  els.closeWorkflowRunDialog.addEventListener("click", closeWorkflowRunDialog);
+  els.cancelWorkflowRun.addEventListener("click", closeWorkflowRunDialog);
+  els.workflowRunDialog.addEventListener("click", (event) => {
+    if (event.target === els.workflowRunDialog) closeWorkflowRunDialog();
+  });
+  els.workflowRunForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    state.debugInput = els.debugInput.value;
+    closeWorkflowRunDialog();
+    void runDebug();
+  });
+  els.closeNodeRunDialog.addEventListener("click", closeNodeRunDialog);
+  els.cancelNodeRun.addEventListener("click", closeNodeRunDialog);
+  els.nodeRunDialog.addEventListener("click", (event) => {
+    if (event.target === els.nodeRunDialog) closeNodeRunDialog();
+  });
+  els.nodeRunForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const nodeId = nodeRunDialogNodeId;
+    const input = parseRunInput(els.nodeDebugInput.value);
+    closeNodeRunDialog();
+    if (nodeId) void runSingleNode(nodeId, input);
+  });
+  document.querySelectorAll("[data-create-action]").forEach((button) => {
+    button.addEventListener("click", () => handleCreateAction(button.dataset.createAction));
+  });
+  els.dslFileInput.addEventListener("change", importDSLFile);
+  els.agentSearch.addEventListener("input", () => renderAgentList(els.agentSearch.value));
+  els.statusFilter.addEventListener("change", () => renderAgentList(els.agentSearch.value));
+  els.sortFilter.addEventListener("change", () => renderAgentList(els.agentSearch.value));
+  window.addEventListener("keydown", (event) => {
+    if (
+      els.spaceView.classList.contains("active") &&
+      (event.metaKey || event.ctrlKey) &&
+      event.key.toLowerCase() === "k"
+    ) {
+      event.preventDefault();
+      els.agentSearch.focus();
+    }
+    if (event.key === "Escape") {
+      if (!els.nodeRunDialog.hidden) closeNodeRunDialog();
+      else if (!els.workflowRunDialog.hidden) closeWorkflowRunDialog();
+      else if (!els.createDialog.hidden) closeCreateDialog();
+    }
+  });
+}
+
+function showSpace() {
+  closeCreateDialog();
+  closeWorkflowRunDialog();
+  closeNodeRunDialog();
+  els.spaceView.classList.add("active");
+  els.editorView.classList.remove("active");
+  fetchAgents();
+}
+
+function showEditor() {
+  els.editorView.classList.add("active");
+  els.spaceView.classList.remove("active");
+  render();
+}
+
+async function fetchAgents() {
+  els.agentCountLabel.textContent = t("common.loading");
+  renderAgentSkeletons();
+  try {
+    const data = await api.listAgents();
+    agentSummaries = data.agents ?? [];
+  } catch (error) {
+    // Fallback so the space view still renders without a backend.
+    agentSummaries = [
+      { agent_id: "demo-agent", state: "published", node_count: 3, agent_node_count: 1, has_published: true },
+    ];
+  }
+  renderAgentList(els.agentSearch.value);
+}
+
+async function loadModelProviders() {
+  try {
+    const payload = await api.listModelProviders();
+    setModelProviders(payload.providers ?? []);
+    modelProviderStatus = Object.fromEntries(listModelProviders().map((provider) => [provider.id, provider]));
+    for (const node of state.nodes) {
+      if (node.type === "agent") reconcileAgentModelConfig(node.config);
+    }
+    render();
+  } catch (error) {
+    setModelProviders([]);
+    modelProviderStatus = { _error: String(error.message ?? error) };
+    if (els.editorView.classList.contains("active")) renderInspector();
+  }
+}
+
+async function loadUICatalog() {
+  const previousDefaults = Object.fromEntries(Object.keys(NODE_DEFS).map((type) => [type, NODE_DEFS[type].defaultName]));
+  try {
+    setUICatalog(await api.getUICatalog());
+  } catch {
+    setUICatalog(null);
+  }
+  translateDefaultNodeNames(previousDefaults);
+  renderLanguageOptions();
+  renderNodePalette();
+  render();
+  if (els.spaceView.classList.contains("active")) renderAgentList(els.agentSearch.value);
+}
+
+function renderAgentList(query) {
+  const filter = (query ?? "").trim().toLowerCase();
+  const status = els.statusFilter.value;
+  const sort = els.sortFilter.value;
+  const items = agentSummaries
+    .filter((agent) => {
+      const matchesSearch =
+        !filter || agentDisplayName(agent.agent_id).toLowerCase().includes(filter) || agent.agent_id.toLowerCase().includes(filter);
+      const published = agent.state === "published" || agent.has_published;
+      const matchesStatus = status === "all" || (status === "published" ? published : !published);
+      return matchesSearch && matchesStatus;
+    })
+    .sort((left, right) => {
+      if (sort === "name") return agentDisplayName(left.agent_id).localeCompare(agentDisplayName(right.agent_id), currentLocale());
+      if (sort === "nodes") return right.node_count - left.node_count;
+      const rightTime = right.published_at ? new Date(right.published_at).getTime() : 0;
+      const leftTime = left.published_at ? new Date(left.published_at).getTime() : 0;
+      return rightTime - leftTime;
+    });
+  els.agentCountLabel.textContent = t("space.count", { visible: items.length, total: agentSummaries.length });
+  els.agentList.innerHTML = "";
+
+  if (!items.length) {
+    els.agentList.append(spaceEmptyState(agentSummaries.length === 0));
+    return;
+  }
+  for (const agent of items) {
+    els.agentList.append(renderAgentCard(agent));
+  }
+}
+
+function renderAgentCard(agent) {
+  const card = document.createElement("button");
+  card.className = "agent-card";
+  card.type = "button";
+  const name = agentDisplayName(agent.agent_id);
+  const published = agent.state === "published" || agent.has_published;
+  const publishedAt = agent.published_at
+    ? new Date(agent.published_at).toLocaleDateString(currentLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : null;
+
+  card.innerHTML = `
+    <div class="agent-card-head">
+      <div class="agent-avatar">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="7" width="14" height="11" rx="3"></rect>
+          <path d="M12 4v3M9 12h.01M15 12h.01M9 15h6"></path>
+        </svg>
+      </div>
+      <span class="agent-card-menu" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg>
+      </span>
+    </div>
+    <div class="agent-main">
+      <div class="agent-name-row">
+        <span class="agent-name"></span>
+        <span class="pill chatflow"></span>
+        <span class="pill ${published ? "published" : "draft"}"></span>
+      </div>
+      <div class="agent-id"></div>
+      <div class="agent-desc"></div>
+    </div>
+    <div class="agent-card-foot">
+      <div class="agent-meta"></div>
+      <span class="agent-open"><span></span><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"></path></svg></span>
+    </div>
+  `;
+  card.querySelector(".agent-name").textContent = name;
+  card.querySelector(".pill.chatflow").textContent = applicationType("chatflow").label;
+  card.querySelector(`.pill.${published ? "published" : "draft"}`).textContent = t(published ? "space.published" : "space.draft");
+  card.querySelector(".agent-id").textContent = agent.agent_id;
+  card.querySelector(".agent-desc").textContent = t("space.cardDescription", {
+    nodes: agent.node_count,
+    agents: agent.agent_node_count,
+    description: applicationType("chatflow").detail,
+  });
+  card.querySelector(".agent-meta").textContent = publishedAt ? t("space.publishedAt", { date: publishedAt }) : t("space.draftOnly");
+  card.querySelector(".agent-open span").textContent = t("space.openEditor");
+
+  card.addEventListener("click", () => openAgent(agent.agent_id));
+  return card;
+}
+
+function spaceEmptyState(noAgentsAtAll) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "empty-card";
+  wrapper.innerHTML = `
+    <div class="empty-card-inner">
+      <div class="empty-icon">
+        <svg viewBox="0 0 24 24"><path d="${noAgentsAtAll ? "M12 5v14M5 12h14" : "M5 6h14M7 10h10M9 14h6M10 18h4"}"></path></svg>
+      </div>
+      <h3></h3>
+      <p></p>
+    </div>
+  `;
+  wrapper.querySelector("h3").textContent = t(noAgentsAtAll ? "space.emptyFirstTitle" : "space.emptySearchTitle");
+  wrapper.querySelector("p").textContent = noAgentsAtAll
+    ? t("space.emptyFirstDescription")
+    : t("space.emptySearchDescription");
+  return wrapper;
+}
+
+function renderAgentSkeletons() {
+  els.agentList.innerHTML = Array.from({ length: 6 }, () => `
+    <div class="agent-card skeleton-card" aria-hidden="true">
+      <div class="skeleton-icon"></div>
+      <div class="skeleton-line medium"></div>
+      <div class="skeleton-line"></div>
+      <div class="skeleton-line short"></div>
+    </div>
+  `).join("");
+}
+
+function openCreateDialog() {
+  closeWorkflowRunDialog();
+  closeNodeRunDialog();
+  els.createDialog.hidden = false;
+  syncDialogBodyState();
+  window.setTimeout(() => els.createDialog.querySelector("[data-create-action]")?.focus(), 0);
+}
+
+function closeCreateDialog() {
+  els.createDialog.hidden = true;
+  syncDialogBodyState();
+}
+
+function openWorkflowRunDialog() {
+  if (activeRunMode) return;
+  closeCreateDialog();
+  closeNodeRunDialog();
+  els.debugInput.value = state.debugInput;
+  els.workflowRunAgentMeta.textContent = state.agentId;
+  els.workflowRunSessionMeta.textContent = state.sessionId || "—";
+  els.workflowRunDialog.hidden = false;
+  syncDialogBodyState();
+  window.setTimeout(() => els.debugInput.focus(), 0);
+}
+
+function closeWorkflowRunDialog() {
+  els.workflowRunDialog.hidden = true;
+  syncDialogBodyState();
+}
+
+function openNodeRunDialog() {
+  const node = getSelectedNode();
+  if (!node || node.type === "end" || activeRunMode) return;
+  closeCreateDialog();
+  closeWorkflowRunDialog();
+  nodeRunDialogNodeId = node.id;
+  els.nodeRunScopeName.textContent = node.name;
+  els.nodeRunScopeType.textContent = NODE_DEFS[node.type].label;
+  els.nodeRunDialogSubtitle.textContent = t("nodeRun.namedSubtitle", { name: node.name });
+  els.nodeDebugInput.value = formatEditableRunInput(inferNodeRunInput(node));
+  els.nodeRunDialog.hidden = false;
+  syncDialogBodyState();
+  window.setTimeout(() => els.nodeDebugInput.focus(), 0);
+}
+
+function closeNodeRunDialog() {
+  els.nodeRunDialog.hidden = true;
+  nodeRunDialogNodeId = null;
+  syncDialogBodyState();
+}
+
+function syncDialogBodyState() {
+  const hasOpenDialog = !els.createDialog.hidden || !els.workflowRunDialog.hidden || !els.nodeRunDialog.hidden;
+  document.body.classList.toggle("dialog-open", hasOpenDialog);
+}
+
+function handleCreateAction(action) {
+  if (action === "import") {
+    els.dslFileInput.click();
+    return;
+  }
+  resetToNewAgent(action === "template");
+}
+
+function resetToNewAgent(fromTemplate) {
+  const next = structuredClone(initialState);
+  const suffix = Date.now().toString(36);
+  next.agentId = `agent-${suffix}`;
+  next.agentName = t(fromTemplate ? "draft.templateName" : "draft.unnamed");
+  next.sessionId = `session-${suffix.slice(-5)}`;
+  next.saveHistory = [];
+  next.timeline = [];
+  if (!fromTemplate) {
+    const agentNode = next.nodes.find((node) => node.type === "agent");
+    agentNode.config.system_prompt = "";
+    agentNode.config.skill_ids = [];
+  }
+  replaceEditorState(next);
+  closeCreateDialog();
+  showEditor();
+  setDraftState("editor.unsaved", "");
+  showToast(t(fromTemplate ? "draft.createdTemplate" : "draft.createdBlank"));
+}
+
+async function importDSLFile() {
+  const [file] = els.dslFileInput.files ?? [];
+  els.dslFileInput.value = "";
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const dsl = parsed.definition ?? parsed.dsl ?? parsed;
+    validateImportedDSL(dsl);
+    state.agentId = dsl.id;
+    state.agentName = agentDisplayName(dsl.id);
+    state.sessionId = `session-${Date.now().toString(36).slice(-5)}`;
+    state.debugInput = "hello";
+    state.saveHistory = [];
+    applyDSLToEditor(dsl);
+    lastSavedHash = null;
+    selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
+    closeCreateDialog();
+    showEditor();
+    setDraftState("draft.importedUnsaved", "");
+    showToast(t("draft.imported", { name: file.name }));
+  } catch (error) {
+    showToast(t("draft.importFailed", { error: error.message ?? error }), "error");
+  }
+}
+
+function validateImportedDSL(dsl) {
+  if (!dsl || typeof dsl !== "object") throw new Error(t("validation.invalidObject"));
+  if (!dsl.id || typeof dsl.id !== "string") throw new Error(t("validation.missingID"));
+  if (!Array.isArray(dsl.nodes) || !Array.isArray(dsl.edges)) throw new Error(t("validation.missingGraph"));
+  if (dsl.nodes.length < 3) throw new Error(t("validation.minimumNodes"));
+  const supportedTypes = new Set(Object.keys(NODE_DEFS));
+  if (dsl.nodes.some((node) => !node.id || !supportedTypes.has(node.type))) throw new Error(t("validation.unsupportedNode"));
+}
+
+function replaceEditorState(next) {
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, structuredClone(next));
+  normalizeState(state);
+  lastSavedHash = null;
+  pendingResume = null;
+  nodeRunMap = {};
+  nodePanelMode = "settings";
+  selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
+}
+
+function showToast(message, variant = "") {
+  window.clearTimeout(toastTimer);
+  els.toast.textContent = message;
+  els.toast.className = `toast ${variant}`.trim();
+  els.toast.hidden = false;
+  toastTimer = window.setTimeout(() => {
+    els.toast.hidden = true;
+  }, 3200);
+}
+
+function agentDisplayName(agentId) {
+  return agentId
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+async function openAgent(agentId) {
+  state.agentId = agentId;
+  state.agentName = agentDisplayName(agentId);
+  els.agentIdInput.value = agentId;
+  els.agentName.value = state.agentName;
+  await loadAgentIntoEditor(agentId);
+  lastSavedHash = null;
+  nodeRunMap = {};
+  nodePanelMode = "settings";
+  selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
+  showEditor();
+}
+
+function bindEvents() {
+  document.querySelectorAll(".node-palette").forEach((button) => {
+    button.addEventListener("click", () => addNode(button.dataset.nodeType));
+    button.addEventListener("dragstart", (event) => {
+      event.dataTransfer.setData("text/plain", button.dataset.nodeType);
+      event.dataTransfer.effectAllowed = "copy";
+    });
+  });
+
+  els.canvas.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    els.canvas.classList.add("drag-over");
+  });
+
+  els.canvas.addEventListener("dragleave", () => {
+    els.canvas.classList.remove("drag-over");
+  });
+
+  els.canvas.addEventListener("drop", (event) => {
+    event.preventDefault();
+    els.canvas.classList.remove("drag-over");
+    const type = event.dataTransfer.getData("text/plain");
+    if (!NODE_DEFS[type]) return;
+    const point = canvasPoint(event.clientX, event.clientY);
+    addNode(type, point.x - WORKFLOW_NODE_WIDTH / 2, point.y - WORKFLOW_NODE_HEIGHT / 2);
+  });
+
+  els.canvas.addEventListener("pointerdown", (event) => {
+    if (event.target === els.canvas || event.target === els.nodeLayer) {
+      selectedNodeId = null;
+      nodePanelMode = "settings";
+      render();
+    }
+  });
+
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", () => {
+    dragState = null;
+  });
+  window.addEventListener("resize", renderEdges);
+
+  els.agentName.addEventListener("input", () => {
+    state.agentName = els.agentName.value.trim() || t("draft.unnamed");
+    markDirty();
+  });
+  els.agentIdInput.addEventListener("input", () => {
+    state.agentId = els.agentIdInput.value.trim() || "demo-agent";
+    markDirty();
+  });
+  els.sessionIdInput.addEventListener("input", () => {
+    state.sessionId = els.sessionIdInput.value.trim();
+    markDirty();
+  });
+  els.debugInput.addEventListener("input", () => {
+    state.debugInput = els.debugInput.value;
+  });
+
+  els.saveDraftButton.addEventListener("click", saveDraft);
+  els.runDebugButton.addEventListener("click", openWorkflowRunDialog);
+  els.nodeRunButton.addEventListener("click", openNodeRunDialog);
+  els.publishButton.addEventListener("click", publishAgent);
+  els.configTab.addEventListener("click", () => setActiveTab("config"));
+  els.debugTab.addEventListener("click", () => setActiveTab("debug"));
+  els.nodeSettingsTab.addEventListener("click", () => {
+    nodePanelMode = "settings";
+    renderInspector();
+  });
+  els.nodeLastRunTab.addEventListener("click", () => {
+    if (!nodeRunMap[selectedNodeId]) return;
+    nodePanelMode = "last-run";
+    renderInspector();
+  });
+}
+
+function addNode(type, x, y) {
+  const count = state.nodes.filter((node) => node.type === type).length + 1;
+  const id = `${type}-${Date.now().toString(36)}-${count}`;
+  const fallbackX = 100 + ((state.nodes.length * 42) % 420);
+  const fallbackY = 330 + ((state.nodes.length * 36) % 190);
+  const node = {
+    id,
+    type,
+    name: `${NODE_DEFS[type].defaultName} ${count}`,
+    x: Number.isFinite(x) ? clamp(x, 20, 900) : fallbackX,
+    y: Number.isFinite(y) ? clamp(y, 20, 520) : fallbackY,
+    status: "idle",
+    config:
+      type === "agent"
+        ? {
+            provider: defaultProviderID(),
+            model_id: defaultModelID(defaultProviderID()),
+            system_prompt: "",
+            temperature: 0.3,
+            skill_ids: [],
+            mcp_server_ids: [],
+            hitl: false,
+          }
+        : {},
+  };
+  state.nodes.push(node);
+  selectedNodeId = id;
+  nodePanelMode = "settings";
+  markDirty();
+  render();
+}
+
+function render() {
+  els.agentName.value = state.agentName;
+  els.agentIdInput.value = state.agentId;
+  els.sessionIdInput.value = state.sessionId;
+  els.debugInput.value = state.debugInput;
+  renderNodes();
+  renderEdges();
+  renderInspector();
+  renderTimeline();
+  els.nodeCount.textContent = t("canvas.nodeCount", { count: state.nodes.length });
+  els.saveCount.textContent = t("canvas.saveCount", { count: state.saveHistory.length });
+  const selected = getSelectedNode();
+  els.selectedHint.textContent = selected
+    ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
+    : t("canvas.selectHint");
+}
+
+function renderNodes() {
+  els.nodeLayer.innerHTML = "";
+  for (const node of state.nodes) {
+    const element = document.createElement("button");
+    element.className = `workflow-node ${node.type} ${node.status || "idle"}${node.id === selectedNodeId ? " selected" : ""}`;
+    element.type = "button";
+    element.style.transform = `translate(${node.x}px, ${node.y}px)`;
+    element.dataset.nodeId = node.id;
+    element.setAttribute("aria-busy", String(node.status === "running"));
+    element.innerHTML = `
+      <div class="node-title">
+        <span class="node-name"></span>
+        <span class="node-title-meta">
+          <span class="node-type">${NODE_DEFS[node.type].label}</span>
+          <span class="node-running-indicator" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle class="node-spinner-track" cx="12" cy="12" r="8"></circle>
+              <path class="node-spinner-lead" d="M12 4a8 8 0 0 1 8 8"></path>
+            </svg>
+          </span>
+        </span>
+      </div>
+      <div class="node-detail"></div>
+      <div class="node-status"><span class="status-pill"></span><span>${statusLabel(node.status)}</span></div>
+    `;
+    element.querySelector(".node-name").textContent = node.name;
+    element.querySelector(".node-detail").textContent = nodeDetail(node);
+    element.addEventListener("click", (event) => {
+      event.stopPropagation();
+      selectNode(node.id, true);
+      render();
+    });
+    element.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      selectNode(node.id, true);
+      const point = canvasPoint(event.clientX, event.clientY);
+      dragState = {
+        nodeId: node.id,
+        offsetX: point.x - node.x,
+        offsetY: point.y - node.y,
+      };
+      element.setPointerCapture?.(event.pointerId);
+      render();
+    });
+    els.nodeLayer.appendChild(element);
+  }
+}
+
+function renderEdges() {
+  const width = els.canvas.clientWidth;
+  const height = els.canvas.clientHeight;
+  els.edgeLayer.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  els.edgeLayer.innerHTML = `
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#596170"></path>
+      </marker>
+      <marker id="arrow-running" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#5278ff"></path>
+      </marker>
+    </defs>
+  `;
+  for (const edge of state.edges) {
+    const source = state.nodes.find((node) => node.id === edge.source);
+    const target = state.nodes.find((node) => node.id === edge.target);
+    if (!source || !target) continue;
+    const sourcePoint = { x: source.x + WORKFLOW_NODE_WIDTH, y: source.y + WORKFLOW_NODE_HEIGHT / 2 };
+    const targetPoint = { x: target.x, y: target.y + WORKFLOW_NODE_HEIGHT / 2 };
+    const mid = Math.max(48, (targetPoint.x - sourcePoint.x) / 2);
+    const d = `M ${sourcePoint.x} ${sourcePoint.y} C ${sourcePoint.x + mid} ${sourcePoint.y}, ${targetPoint.x - mid} ${targetPoint.y}, ${targetPoint.x} ${targetPoint.y}`;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("class", "edge");
+    path.setAttribute("d", d);
+    path.setAttribute("marker-end", "url(#arrow)");
+    els.edgeLayer.appendChild(path);
+
+    if (source.status === "running" || target.status === "running") {
+      const activityPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      activityPath.setAttribute("class", "edge edge-running");
+      activityPath.setAttribute("d", d);
+      activityPath.setAttribute("marker-end", "url(#arrow-running)");
+      els.edgeLayer.appendChild(activityPath);
+    }
+  }
+}
+
+function renderInspector() {
+  const selected = getSelectedNode();
+  els.configContent.innerHTML = "";
+  els.nodeRunContent.innerHTML = "";
+  els.nodeRunButton.hidden = !selected || selected.type === "end";
+  els.nodeRunButton.disabled = Boolean(activeRunMode);
+  if (!selected) {
+    els.configPanelKicker.textContent = "INSPECTOR";
+    els.configPanelTitle.textContent = t("inspector.config");
+    els.configSubtitle.textContent = t("inspector.noSelection");
+    els.nodePanelTabs.hidden = true;
+    els.configContent.hidden = false;
+    els.nodeRunContent.hidden = true;
+    els.configContent.append(emptyState(t("inspector.selectNode")));
+    return;
+  }
+
+  const runRecord = nodeRunMap[selected.id] ?? null;
+  const isSelectedNodeRunning = activeRunMode === "node" && activeNodeRunId === selected.id;
+  els.nodeRunButtonLabel.textContent = isSelectedNodeRunning
+    ? t("editor.running")
+    : runRecord
+      ? t("inspector.rerunNode")
+      : t("inspector.runNode");
+  els.nodeRunButton.classList.toggle("is-running", isSelectedNodeRunning);
+  els.nodeRunButton.setAttribute("aria-busy", String(isSelectedNodeRunning));
+  if (!runRecord && nodePanelMode === "last-run") nodePanelMode = "settings";
+  els.nodePanelTabs.hidden = !runRecord;
+  els.nodeSettingsTab.classList.toggle("active", nodePanelMode === "settings");
+  els.nodeLastRunTab.classList.toggle("active", nodePanelMode === "last-run");
+  els.nodeLastRunTab.disabled = !runRecord;
+  els.nodeRunStatusDot.className = `node-run-status-dot ${runRecord?.status ?? ""}`.trim();
+  els.configContent.hidden = nodePanelMode !== "settings";
+  els.nodeRunContent.hidden = nodePanelMode !== "last-run";
+
+  if (nodePanelMode === "last-run" && runRecord) {
+    els.configPanelKicker.textContent = "NODE TRACE";
+    els.configPanelTitle.textContent = t("inspector.lastRun");
+    els.configSubtitle.textContent = `${selected.name} · ${statusLabel(runRecord.status)}`;
+    els.nodeRunContent.append(renderNodeLastRun(selected, runRecord));
+    return;
+  }
+
+  els.configPanelKicker.textContent = "INSPECTOR";
+  els.configPanelTitle.textContent = t("inspector.config");
+  els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
+  els.configContent.append(renderNameField(selected));
+
+  if (selected.type !== "agent") {
+    els.configContent.append(renderReadOnlyJson(selected));
+    return;
+  }
+
+  els.configContent.append(renderProviderField(selected));
+  const fields = providerFields(selected.config.provider, selected.config.model_id);
+  if (fields.length === 0) {
+    els.configContent.append(hint(t("model.catalogLoading"), "warning"));
+  }
+  for (const field of fields) {
+    els.configContent.append(renderSchemaField(selected, field));
+  }
+  els.configContent.append(renderSkillBindings(selected));
+  els.configContent.append(renderMCPBindings(selected));
+  els.configContent.append(renderHITLToggle(selected));
+  els.configContent.append(renderReadOnlyJson(selected));
+}
+
+function renderNodeLastRun(node, record) {
+  const fragment = document.createDocumentFragment();
+
+  const summary = document.createElement("div");
+  summary.className = `node-run-summary ${record.status}`;
+  summary.innerHTML = `
+    <div class="run-summary-item">
+      <span>${t("run.status")}</span>
+      <strong class="run-status-value"><i></i></strong>
+    </div>
+    <div class="run-summary-item">
+      <span>${t("run.duration")}</span>
+      <strong></strong>
+    </div>
+    <div class="run-summary-item">
+      <span>${t("run.startedAt")}</span>
+      <strong></strong>
+    </div>
+  `;
+  const values = summary.querySelectorAll("strong");
+  values[0].append(document.createTextNode(statusLabel(record.status)));
+  values[1].textContent = formatDuration(record.durationMs);
+  values[2].textContent = formatRunTime(record.startedAt);
+  fragment.append(summary);
+
+  if (record.error) {
+    const error = document.createElement("div");
+    error.className = "node-run-error";
+    error.innerHTML = `<strong>${t("run.error")}</strong><p></p>`;
+    error.querySelector("p").textContent = record.error;
+    fragment.append(error);
+  }
+
+  const processSection = document.createElement("section");
+  processSection.className = "node-run-section";
+  processSection.innerHTML = `
+    <div class="node-run-section-title">
+      <span>${t("run.process")}</span>
+      <small></small>
+    </div>
+    <div class="invocation-list"></div>
+  `;
+  const invocations = Array.isArray(record.process) ? record.process : [];
+  const processItems = invocations.length ? invocations : record.events;
+  processSection.querySelector("small").textContent = invocations.length
+    ? t("run.invocations", { count: invocations.length })
+    : t("run.nodeEvents", { count: processItems.length });
+  const invocationList = processSection.querySelector(".invocation-list");
+  processItems.forEach((item, index) => {
+    invocationList.append(
+      invocations.length ? renderInvocationItem(item, index) : renderNodeEventStep(item, index, processItems.length),
+    );
+  });
+  fragment.append(processSection);
+
+  const ioSection = document.createElement("section");
+  ioSection.className = "node-run-section node-run-io";
+  ioSection.innerHTML = `<div class="node-run-section-title"><span>${t("run.inputOutput")}</span></div>`;
+  ioSection.append(renderRunDataBlock(t("run.input"), record.input), renderRunDataBlock(t("run.output"), record.output));
+  fragment.append(ioSection);
+
+  const metadata = document.createElement("section");
+  metadata.className = "node-run-section run-metadata";
+  metadata.innerHTML = `
+    <div class="node-run-section-title"><span>${t("run.metadata")}</span></div>
+    <dl>
+      <div><dt>Run ID</dt><dd></dd></div>
+      <div><dt>Node ID</dt><dd></dd></div>
+      <div><dt>${t("run.nodeType")}</dt><dd></dd></div>
+      <div><dt>${t("run.eventSource")}</dt><dd></dd></div>
+    </dl>
+  `;
+  const metadataValues = metadata.querySelectorAll("dd");
+  metadataValues[0].textContent = record.runId;
+  metadataValues[1].textContent = node.id;
+  metadataValues[2].textContent = NODE_DEFS[node.type].label;
+  metadataValues[3].textContent = record.source === "local-simulation" ? t("common.local") : t("common.backendSSE");
+  fragment.append(metadata);
+
+  return fragment;
+}
+
+function renderInvocationItem(invocation, index) {
+  const item = document.createElement("details");
+  item.className = `invocation-item ${normalizeStatus(invocation.status)}`;
+  if (index === 0) item.open = true;
+  const kind = invocation.kind === "llm" ? t("run.kindLLM") : invocation.kind === "mcp" ? t("run.kindMCP") : t("run.kindSkill");
+  item.innerHTML = `
+    <summary>
+      <span class="invocation-index"></span>
+      <span class="invocation-main"><strong></strong><small></small></span>
+      <span class="invocation-duration"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"></path></svg>
+    </summary>
+    <div class="invocation-body"></div>
+  `;
+  item.querySelector(".invocation-index").textContent = String(index + 1).padStart(2, "0");
+  item.querySelector(".invocation-main strong").textContent = invocation.name || kind;
+  item.querySelector(".invocation-main small").textContent = t("run.invocationMeta", {
+    kind,
+    round: invocation.round ?? 1,
+    status: statusLabel(normalizeStatus(invocation.status)),
+  });
+  item.querySelector(".invocation-duration").textContent = formatDuration(invocation.duration_ms ?? invocation.durationMs);
+  const body = item.querySelector(".invocation-body");
+  body.append(renderRunDataBlock(t("run.arguments"), invocation.input), renderRunDataBlock(t("run.result"), invocation.output));
+  if (invocation.error) {
+    const error = document.createElement("p");
+    error.className = "invocation-error";
+    error.textContent = invocation.error;
+    body.append(error);
+  }
+  return item;
+}
+
+function renderNodeEventStep(event, index, total) {
+  const item = document.createElement("div");
+  item.className = `node-event-step ${event.status}`;
+  const label = event.status === "running"
+    ? t("run.nodeStarted")
+    : event.status === "success"
+      ? t("run.nodeCompleted")
+      : statusLabel(event.status);
+  item.innerHTML = `
+    <span class="event-step-dot"></span>
+    <span class="event-step-copy"><strong></strong><small></small></span>
+    <span class="event-step-duration"></span>
+  `;
+  item.querySelector("strong").textContent = label;
+  item.querySelector("small").textContent = `${index + 1} / ${total} · ${formatRunTime(event.timestamp)}`;
+  item.querySelector(".event-step-duration").textContent = formatDuration(event.duration_ms);
+  return item;
+}
+
+function renderRunDataBlock(title, value) {
+  const block = document.createElement("div");
+  block.className = "run-data-block";
+  block.innerHTML = `<div class="run-data-title"><span></span><button type="button">${t("common.copy")}</button></div><pre></pre>`;
+  block.querySelector(".run-data-title span").textContent = title;
+  const text = formatRunValue(value);
+  block.querySelector("pre").textContent = text;
+  block.querySelector("button").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(t("common.copied", { name: title }));
+    } catch {
+      showToast(t("common.copyFailed"), "error");
+    }
+  });
+  return block;
+}
+
+function formatRunValue(value) {
+  if (value === undefined || value === null || value === "") return "—";
+  if (typeof value === "string") {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return value;
+    }
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+function formatDuration(value) {
+  const duration = Number(value ?? 0);
+  if (!Number.isFinite(duration)) return "—";
+  if (duration >= 1000) return `${(duration / 1000).toFixed(2)} s`;
+  return `${Math.max(0, Math.round(duration))} ms`;
+}
+
+function formatRunTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleTimeString(currentLocale(), { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function renderNameField(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label for="nodeName">${t("inspector.nodeName")}</label>`;
+  const input = document.createElement("input");
+  input.id = "nodeName";
+  input.value = node.name;
+  input.addEventListener("input", () => {
+    node.name = input.value || NODE_DEFS[node.type].defaultName;
+    markDirty();
+    renderNodes();
+    renderTimeline();
+  });
+  wrapper.append(input);
+  return wrapper;
+}
+
+function renderProviderField(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label for="providerField">${t("inspector.provider")}</label>`;
+  const select = document.createElement("select");
+  select.id = "providerField";
+  const providers = listModelProviders();
+  for (const provider of providers) {
+    const option = document.createElement("option");
+    option.value = provider.id;
+    option.textContent = provider.label;
+    select.append(option);
+  }
+  if (providers.length === 0 && node.config.provider) {
+    const option = document.createElement("option");
+    option.value = node.config.provider;
+    option.textContent = node.config.provider;
+    select.append(option);
+  }
+  select.disabled = providers.length === 0;
+  select.value = node.config.provider ?? defaultProviderID();
+  select.addEventListener("change", () => {
+    node.config.provider = select.value;
+    applyProviderDefaults(node);
+    markDirty();
+    render();
+  });
+  wrapper.append(select);
+  const providerStatus = modelProviderStatus[node.config.provider];
+  if (providerStatus) {
+    const providerLabel = providerStatus.label;
+    if (providerStatus?.model_source === "vendor_api") {
+      wrapper.append(hint(t("model.vendorDetected", { count: providerStatus.models?.length ?? 0, provider: providerLabel }), "success"));
+    } else if (providerStatus?.configured && providerStatus?.discovery_error) {
+      wrapper.append(hint(t("model.discoveryFailed", { provider: providerLabel }), "warning"));
+    } else {
+      wrapper.append(hint(t("model.referenceCatalog", { env: providerStatus.api_key_env }), "warning"));
+    }
+  } else {
+    wrapper.append(hint(t("model.providerUnavailable"), "warning"));
+  }
+  return wrapper;
+}
+
+function renderSchemaField(node, field) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  const id = `field-${field.key}`;
+  const fieldLabel = field.labelKey ? t(field.labelKey) : field.label ?? field.key;
+  wrapper.innerHTML = `<label for="${id}">${fieldLabel}</label>`;
+
+  if (field.type === "select") {
+    const select = document.createElement("select");
+    select.id = id;
+    for (const item of field.options) {
+      const option = document.createElement("option");
+      option.value = item;
+      option.textContent = item;
+      select.append(option);
+    }
+    select.value = node.config[field.key] ?? field.options[0];
+    select.addEventListener("change", () => {
+      updateAgentConfig(node, field.key, select.value);
+      if (field.key === "model_id") {
+        applyProviderDefaults(node);
+        renderInspector();
+      }
+    });
+    wrapper.append(select);
+    return wrapper;
+  }
+
+  if (field.type === "textarea") {
+    const textarea = document.createElement("textarea");
+    textarea.id = id;
+    textarea.placeholder = field.placeholderKey ? t(field.placeholderKey) : "";
+    textarea.value = node.config[field.key] ?? "";
+    textarea.addEventListener("input", () => updateAgentConfig(node, field.key, textarea.value));
+    wrapper.append(textarea);
+    return wrapper;
+  }
+
+  if (field.type === "number") {
+    const row = document.createElement("div");
+    row.className = "field-row";
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = field.min;
+    range.max = field.max;
+    range.step = field.step;
+    range.value = node.config[field.key] ?? field.min;
+    const number = document.createElement("input");
+    number.type = "number";
+    number.min = field.min;
+    number.max = field.max;
+    number.step = field.step;
+    number.value = range.value;
+    const sync = (value) => {
+      const next = clamp(Number(value), field.min, field.max);
+      range.value = String(next);
+      number.value = String(next);
+      updateAgentConfig(node, field.key, next);
+    };
+    range.addEventListener("input", () => sync(range.value));
+    number.addEventListener("input", () => sync(number.value));
+    row.append(range, number);
+    wrapper.append(row);
+    return wrapper;
+  }
+
+  return wrapper;
+}
+
+function renderReadOnlyJson(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  const pre = document.createElement("pre");
+  pre.className = "json-preview";
+  pre.textContent = JSON.stringify(toDslNode(node), null, 2);
+  wrapper.innerHTML = `<label>${t("inspector.dslPreview")}</label>`;
+  wrapper.append(pre);
+  return wrapper;
+}
+
+function renderSkillBindings(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label>${t("inspector.skills")}</label>`;
+  const list = document.createElement("div");
+  list.className = "checkbox-list";
+  const selected = new Set(node.config.skill_ids ?? []);
+
+  for (const skill of listSkills()) {
+    const row = document.createElement("label");
+    row.className = "checkbox-row";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = selected.has(skill.id);
+    input.addEventListener("change", () => {
+      if (input.checked) {
+        selected.add(skill.id);
+      } else {
+        selected.delete(skill.id);
+      }
+      node.config.skill_ids = [...selected];
+      markDirty();
+      renderInspector();
+    });
+
+    const text = document.createElement("span");
+    text.innerHTML = `<strong></strong><small></small>`;
+    text.querySelector("strong").textContent = skill.label;
+    text.querySelector("small").textContent = skill.detail;
+    row.append(input, text);
+    list.append(row);
+  }
+
+  if (!hasUICatalog()) list.append(hint(t("inspector.catalogUnavailable"), "warning"));
+
+  wrapper.append(list);
+  return wrapper;
+}
+
+function renderMCPBindings(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label>${t("inspector.mcpServers")}</label>`;
+  const list = document.createElement("div");
+  list.className = "checkbox-list";
+  const selected = new Set(node.config.mcp_server_ids ?? []);
+
+  for (const server of listMCPServers()) {
+    const row = document.createElement("label");
+    row.className = "checkbox-row";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = selected.has(server.id);
+    input.addEventListener("change", () => {
+      if (input.checked) {
+        selected.add(server.id);
+      } else {
+        selected.delete(server.id);
+      }
+      node.config.mcp_server_ids = [...selected];
+      markDirty();
+      renderInspector();
+    });
+    const text = document.createElement("span");
+    text.innerHTML = `<strong></strong><small></small>`;
+    text.querySelector("strong").textContent = server.label;
+    const toolSummary = server.tools.map((tool) => `${tool.label}: ${tool.detail}`).join(" · ");
+    text.querySelector("small").textContent = [server.detail, toolSummary].filter(Boolean).join(" · ");
+    row.append(input, text);
+    list.append(row);
+  }
+  if (!hasUICatalog()) list.append(hint(t("inspector.catalogUnavailable"), "warning"));
+  wrapper.append(list, hint(t("inspector.mcpHint")));
+  return wrapper;
+}
+
+function renderHITLToggle(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  wrapper.innerHTML = `<label>${t("inspector.hitl")}</label>`;
+  const row = document.createElement("label");
+  row.className = "checkbox-row";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = Boolean(node.config.hitl);
+  input.addEventListener("change", () => {
+    node.config.hitl = input.checked;
+    markDirty();
+    renderInspector();
+  });
+  const text = document.createElement("span");
+  text.innerHTML = `<strong>${t("inspector.enableHITL")}</strong><small>${t("inspector.hitlHint")}</small>`;
+  row.append(input, text);
+  wrapper.append(row);
+  return wrapper;
+}
+
+function renderTimeline() {
+  els.timeline.innerHTML = "";
+  if (!state.timeline.length) {
+    els.timeline.append(emptyState(t("run.timelineEmpty")));
+    return;
+  }
+  for (const event of state.timeline) {
+    const item = document.createElement("div");
+    item.className = `timeline-item ${event.status}`;
+    const node = state.nodes.find((candidate) => candidate.id === event.node_id);
+    item.innerHTML = `
+      <div class="timeline-main">
+        <button class="timeline-title" type="button"></button>
+        <div class="timeline-meta">${event.duration_ms ?? 0} ms</div>
+      </div>
+      <details>
+        <summary>JSON</summary>
+        <pre></pre>
+      </details>
+    `;
+    const title = item.querySelector(".timeline-title");
+    title.textContent = `${node?.name ?? event.node_id} · ${statusLabel(event.status)}`;
+    title.title = t("run.viewLastRun");
+    title.addEventListener("click", () => {
+      if (!node) return;
+      selectNode(node.id, true);
+      render();
+    });
+    item.querySelector("pre").textContent = JSON.stringify(event, null, 2);
+    els.timeline.append(item);
+  }
+}
+
+async function loadAgentIntoEditor(agentId) {
+  try {
+    const data = await api.getAgentDraft(agentId);
+    const dsl = data.definition;
+    if (!dsl || !Array.isArray(dsl.nodes)) throw new Error("empty definition");
+
+    applyDSLToEditor(dsl);
+  } catch (error) {
+    // Fall back to the built-in demo skeleton so the canvas is never empty.
+    const fallback = structuredClone(initialState);
+    state.nodes = fallback.nodes;
+    state.edges = fallback.edges;
+    state.timeline = [];
+    state.failureStrategy = fallback.failureStrategy;
+  }
+}
+
+function applyDSLToEditor(dsl) {
+  const edges = (dsl.edges ?? []).map((edge, index) => ({
+    id: `edge-${index}`,
+    source: edge.from,
+    target: edge.to,
+  }));
+  const positions = layeredLayout(dsl.nodes, edges);
+  state.nodes = dsl.nodes.map((node) => ({
+    id: node.id,
+    type: node.type,
+    name: node.id === node.type ? NODE_DEFS[node.type].defaultName : agentDisplayName(node.id),
+    x: positions[node.id]?.x ?? 100,
+    y: positions[node.id]?.y ?? 120,
+    status: "idle",
+    config: node.type === "agent" ? normalizeAgentConfig(node.config ?? {}) : {},
+  }));
+  state.edges = edges;
+  state.failureStrategy = dsl.execution?.failure_strategy ?? "fail_fast";
+  state.timeline = [];
+  nodeRunMap = {};
+  nodePanelMode = "settings";
+  pendingResume = null;
+  resetNodeStatuses();
+}
+
+async function saveDraft() {
+  const payload = draftPayload(state);
+  const hash = await contentHash(payload);
+  if (hash === lastSavedHash) {
+    setDraftState("draft.noChanges", "skipped");
+    return;
+  }
+
+  els.saveDraftButton.disabled = true;
+  setDraftState("draft.saving", "");
+  const record = {
+    hash,
+    saved_at: new Date().toISOString(),
+    source: "local",
+  };
+
+  try {
+    await api.saveAgentDraft(state.agentId, payload.dsl);
+    record.source = "backend";
+  } catch (error) {
+    record.source = "local";
+    record.backend_error = String(error.message ?? error);
+  }
+
+  lastSavedHash = hash;
+  state.saveHistory.push(record);
+  const storedState = { ...structuredClone(state), timeline: [] };
+  localStorage.setItem("ontoagent.demo.draft", JSON.stringify({ hash, payload: storedState, saveHistory: state.saveHistory }));
+  setDraftState(record.source === "backend" ? "draft.saved" : "draft.savedLocal", record.source === "backend" ? "saved" : "error");
+  showToast(t(record.source === "backend" ? "draft.synced" : "draft.backendUnavailable"), record.source === "backend" ? "" : "error");
+  els.saveDraftButton.disabled = false;
+  render();
+}
+
+async function publishAgent() {
+  els.publishButton.disabled = true;
+  try {
+    await api.publishAgent(state.agentId);
+    setDraftState("publish.published", "saved");
+    showToast(t("publish.success"));
+  } catch (error) {
+    setDraftState("publish.failed", "error");
+    showToast(t("publish.failedDetail", { error: error.message ?? error }), "error");
+  } finally {
+    els.publishButton.disabled = false;
+    els.publishButton.classList.remove("disabled");
+  }
+}
+
+async function runDebug() {
+  resetNodeStatuses();
+  state.timeline = [];
+  nodeRunMap = {};
+  nodePanelMode = "settings";
+  pendingResume = null;
+  setActiveTab("debug");
+  els.runSummary.textContent = t("run.connecting");
+  setRunBusy("workflow", true);
+  render();
+
+  try {
+    await saveDraft();
+    await streamBackendSse({ input: parseRunInput(state.debugInput) });
+    els.runSummary.textContent = pendingResume ? els.runSummary.textContent : t("run.backendCompleted");
+  } catch (error) {
+    els.runSummary.textContent = t("run.backendUnavailable");
+    await simulateSseRun();
+    els.runSummary.textContent = t("run.localCompleted");
+  } finally {
+    setRunBusy("workflow", false);
+    const hasFailure = state.timeline.some((event) => event.status === "failed");
+    const waiting = state.timeline.some((event) => event.status === "waiting_human") && pendingResume;
+    if (!hasFailure && !waiting && state.timeline.length > 0) {
+      els.publishButton.disabled = false;
+      els.publishButton.classList.remove("disabled");
+    }
+  }
+}
+
+async function runSingleNode(nodeId, input) {
+  const node = state.nodes.find((candidate) => candidate.id === nodeId);
+  if (!node || node.type === "end" || activeRunMode) return;
+
+  delete nodeRunMap[node.id];
+  node.status = "idle";
+  selectedNodeId = node.id;
+  pendingResume = null;
+  setActiveTab("config");
+  setRunBusy("node", true, node.id);
+  render();
+  showToast(t("run.nodeRunning", { name: node.name }));
+
+  try {
+    await saveDraft();
+    await streamBackendSse({ nodeId: node.id, input });
+    const result = nodeRunMap[node.id];
+    if (result?.status === "success") showToast(t("run.nodeCompletedToast", { name: node.name }));
+  } catch (error) {
+    showToast(t("run.nodeFallback"), "error");
+    await simulateSingleNodeRun(node, input);
+  } finally {
+    setRunBusy("node", false);
+    render();
+  }
+}
+
+function setRunBusy(mode, isBusy, nodeId = null) {
+  activeRunMode = isBusy ? mode : null;
+  activeNodeRunId = isBusy && mode === "node" ? nodeId : null;
+  els.runDebugButton.disabled = isBusy;
+  els.nodeRunButton.disabled = isBusy;
+  els.startWorkflowRun.disabled = isBusy;
+  els.startNodeRun.disabled = isBusy;
+  els.runDebugButton.classList.toggle("is-running", isBusy && mode === "workflow");
+  els.runDebugButton.setAttribute("aria-busy", String(isBusy && mode === "workflow"));
+  els.runDebugButtonLabel.textContent = isBusy && mode === "workflow" ? t("editor.running") : t("editor.debugRun");
+}
+
+async function streamBackendSse({ nodeId = "", input = state.debugInput } = {}) {
+  const response = await api.streamRun(state.agentId, nodeId, input, state.sessionId);
+  await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
+}
+
+async function simulateSseRun() {
+  const orderedNodes = orderedRunnableNodes();
+  const runId = `local-${Date.now().toString(36)}`;
+  for (const node of orderedNodes) {
+    const startedAt = performance.now();
+    applyRunEvent({
+      run_id: runId,
+      node_id: node.id,
+      type: "node_started",
+      status: "running",
+      duration_ms: 0,
+      input_json: sampleInput(node),
+      output_json: null,
+      timestamp: new Date().toISOString(),
+      source: "local-simulation",
+    });
+    await delay(360 + Math.random() * 420);
+    applyRunEvent({
+      run_id: runId,
+      node_id: node.id,
+      type: "node_completed",
+      status: "success",
+      duration_ms: Math.round(performance.now() - startedAt),
+      input_json: sampleInput(node),
+      output_json: sampleOutput(node),
+      timestamp: new Date().toISOString(),
+      source: "local-simulation",
+    });
+    await delay(120);
+  }
+}
+
+async function simulateSingleNodeRun(node, input) {
+  const runId = `local-node-${Date.now().toString(36)}`;
+  const startedAt = performance.now();
+  applyRunEvent({
+    run_id: runId,
+    node_id: node.id,
+    node_type: node.type,
+    type: "node_started",
+    status: "running",
+    duration_ms: 0,
+    input_json: input,
+    output_json: null,
+    timestamp: new Date().toISOString(),
+    source: "local-simulation",
+  });
+  await delay(420 + Math.random() * 360);
+  applyRunEvent({
+    run_id: runId,
+    node_id: node.id,
+    node_type: node.type,
+    type: "node_completed",
+    status: "success",
+    duration_ms: Math.round(performance.now() - startedAt),
+    input_json: input,
+    output_json: sampleOutput(node),
+    timestamp: new Date().toISOString(),
+    source: "local-simulation",
+  });
+}
+
+function applyRunEvent(event) {
+  const node = state.nodes.find((candidate) => candidate.id === event.node_id);
+  if (node) node.status = event.status;
+  if (activeRunMode !== "node") state.timeline.push(event);
+  updateNodeRunRecord(event);
+  if (activeRunMode === "node" && event.node_id === activeNodeRunId) {
+    nodePanelMode = "last-run";
+    setActiveTab("config");
+  }
+  if (event.status === "waiting_human") {
+    pendingResume = {
+      runId: event.run_id,
+      prompt: extractHumanPrompt(event),
+    };
+  }
+  render();
+  if (event.status === "waiting_human") {
+    renderResumePrompt();
+  }
+}
+
+function extractHumanPrompt(event) {
+  const output = event.output_json ?? event.raw?.output ?? event.output;
+  if (output && typeof output === "object" && output.human_prompt) {
+    return output.human_prompt;
+  }
+  return t("run.humanConfirmation");
+}
+
+function renderResumePrompt() {
+  if (!pendingResume) return;
+  els.runSummary.textContent = t("run.waitingHuman", { prompt: pendingResume.prompt });
+
+  const item = document.createElement("div");
+  item.className = "timeline-item waiting_human resume-box";
+  item.innerHTML = `
+    <div class="timeline-main">
+      <div class="timeline-title">${t("run.needsHuman")}</div>
+    </div>
+    <p class="resume-prompt"></p>
+  `;
+  item.querySelector(".resume-prompt").textContent = pendingResume.prompt;
+
+  const input = document.createElement("input");
+  input.className = "debug-input";
+  input.placeholder = t("run.humanInputPlaceholder");
+  input.value = "approved";
+
+  const button = document.createElement("button");
+  button.className = "button primary";
+  button.type = "button";
+  button.textContent = t("run.resume");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    await resumeRun(pendingResume.runId, input.value);
+    button.disabled = false;
+  });
+
+  item.append(input, button);
+  els.timeline.append(item);
+}
+
+async function resumeRun(runId, humanInput) {
+  els.runSummary.textContent = t("run.resuming");
+  pendingResume = null;
+  try {
+    const response = await api.resumeRun(runId, humanInput);
+    await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
+    els.runSummary.textContent = pendingResume ? els.runSummary.textContent : t("run.resumedCompleted");
+  } catch (error) {
+    els.runSummary.textContent = t("run.resumeFailed", { error: error.message ?? error });
+  }
+}
+
+function updateNodeRunRecord(event) {
+  if (!event.node_id || event.node_id === "workflow") return;
+  const previous = nodeRunMap[event.node_id];
+  const startsNewRecord = event.status === "running" || !previous || previous.runId !== event.run_id;
+  const record = startsNewRecord
+    ? {
+        runId: event.run_id,
+        nodeId: event.node_id,
+        nodeType: event.node_type,
+        status: event.status,
+        startedAt: event.timestamp,
+        finishedAt: null,
+        durationMs: 0,
+        input: event.input_json,
+        output: null,
+        error: "",
+        process: null,
+        source: event.source,
+        events: [],
+      }
+    : { ...previous, events: [...previous.events] };
+
+  record.status = event.status;
+  record.nodeType = event.node_type ?? record.nodeType;
+  record.durationMs = event.duration_ms ?? record.durationMs;
+  record.source = event.source ?? record.source;
+  if (event.input_json !== null && event.input_json !== undefined) record.input = event.input_json;
+  if (event.output_json !== null && event.output_json !== undefined) record.output = event.output_json;
+  if (event.process !== null && event.process !== undefined) record.process = event.process;
+  if (event.error) record.error = event.error;
+  if (event.status !== "running") record.finishedAt = event.timestamp;
+  record.events.push(event);
+  nodeRunMap[event.node_id] = record;
+}
+
+function loadStoredDraft() {
+  try {
+    const raw = localStorage.getItem("ontoagent.demo.draft");
+    if (!raw) return null;
+    const stored = JSON.parse(raw);
+    if (stored?.payload) {
+      initialState.saveHistory = stored.saveHistory ?? [];
+      if (stored.payload.dsl) {
+        const dsl = stored.payload.dsl;
+        const edges = (dsl.edges ?? []).map((edge, index) => ({
+          id: `edge-${index}`,
+          source: edge.from,
+          target: edge.to,
+        }));
+        const positions = layeredLayout(dsl.nodes ?? [], edges);
+        stored.payload = {
+          agentId: stored.payload.agent_id ?? dsl.id ?? "demo-agent",
+          agentName: stored.payload.agent_name ?? agentDisplayName(dsl.id ?? "demo-agent"),
+          sessionId: stored.payload.session_id ?? "session-a",
+          debugInput: "hello",
+          failureStrategy: dsl.execution?.failure_strategy ?? "fail_fast",
+          nodes: (dsl.nodes ?? []).map((node) => ({
+            id: node.id,
+            type: node.type,
+            name: node.id === node.type ? NODE_DEFS[node.type].defaultName : agentDisplayName(node.id),
+            x: node.position?.x ?? positions[node.id]?.x ?? 100,
+            y: node.position?.y ?? positions[node.id]?.y ?? 120,
+            status: "idle",
+            config: node.type === "agent" ? normalizeAgentConfig(node.config ?? {}) : {},
+          })),
+          edges,
+          saveHistory: stored.saveHistory ?? [],
+          timeline: [],
+        };
+      }
+      return stored;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function setActiveTab(name) {
+  const isConfig = name === "config";
+  els.configTab.classList.toggle("active", isConfig);
+  els.debugTab.classList.toggle("active", !isConfig);
+  els.configTab.setAttribute("aria-selected", String(isConfig));
+  els.debugTab.setAttribute("aria-selected", String(!isConfig));
+  els.configPanel.classList.toggle("active", isConfig);
+  els.debugPanel.classList.toggle("active", !isConfig);
+}
+
+function getSelectedNode() {
+  return state.nodes.find((node) => node.id === selectedNodeId) ?? null;
+}
+
+function selectNode(nodeId, preferLastRun) {
+  const changedNode = selectedNodeId !== nodeId;
+  selectedNodeId = nodeId;
+  if (preferLastRun) {
+    nodePanelMode = nodeRunMap[nodeId] ? "last-run" : "settings";
+    setActiveTab("config");
+    return;
+  }
+  if (changedNode && !nodeRunMap[nodeId]) nodePanelMode = "settings";
+}
+
+function updateAgentConfig(node, key, value) {
+  node.config[key] = value;
+  markDirty();
+  renderNodes();
+}
+
+function applyProviderDefaults(node) {
+  const models = modelIDs(node.config.provider);
+  if (!models.includes(node.config.model_id)) node.config.model_id = defaultModelID(node.config.provider);
+  for (const field of providerFields(node.config.provider, node.config.model_id)) {
+    if (field.type === "select" && !field.options.includes(node.config[field.key])) {
+      node.config[field.key] = field.options[0];
+    }
+    if (field.type === "number" && typeof node.config[field.key] !== "number") {
+      node.config[field.key] = field.default ?? field.min ?? 0;
+    }
+    if (field.type === "textarea" && typeof node.config[field.key] !== "string") {
+      node.config[field.key] = "";
+    }
+  }
+}
+
+function resetNodeStatuses() {
+  state.nodes.forEach((node) => {
+    node.status = "idle";
+  });
+}
+
+function orderedRunnableNodes() {
+  const byId = new Map(state.nodes.map((node) => [node.id, node]));
+  const ordered = [];
+  const firstTrigger = state.nodes.find((node) => node.type === "trigger");
+  if (!firstTrigger) return state.nodes;
+  let current = firstTrigger;
+  const seen = new Set();
+  while (current && !seen.has(current.id)) {
+    ordered.push(current);
+    seen.add(current.id);
+    const edge = state.edges.find((candidate) => candidate.source === current.id);
+    current = edge ? byId.get(edge.target) : null;
+  }
+  return ordered.length ? ordered : state.nodes;
+}
+
+function sampleInput(node) {
+  if (node.type === "trigger") return { input: state.debugInput || "debug" };
+  if (node.type === "agent") return { provider: node.config.provider, model_id: node.config.model_id };
+  return { previous_status: "success" };
+}
+
+function inferNodeRunInput(node) {
+  const incomingEdges = state.edges.filter((edge) => edge.target === node.id);
+  for (const edge of incomingEdges) {
+    const upstreamOutput = nodeRunMap[edge.source]?.output;
+    if (upstreamOutput !== undefined && upstreamOutput !== null) return upstreamOutput;
+  }
+  return state.debugInput || "debug";
+}
+
+function formatEditableRunInput(value) {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2);
+}
+
+function parseRunInput(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function sampleOutput(node) {
+  if (node.type === "trigger") return { accepted: true };
+  if (node.type === "agent") return { message: "Simulated model response", temperature: node.config.temperature };
+  return { completed: true };
+}
+
+function statusLabel(status) {
+  if (status === "running") return t("status.running");
+  if (status === "success") return t("status.success");
+  if (status === "failed") return t("status.failed");
+  if (status === "waiting_human") return t("status.waitingHuman");
+  return t("status.idle");
+}
+
+function nodeDetail(node) {
+  if (node.type === "agent") {
+    return `${node.config.provider ?? "anthropic"} · ${node.config.model_id || t("model.unconfigured")}`;
+  }
+  return NODE_DEFS[node.type].detail;
+}
+
+function markDirty() {
+  setDraftState("editor.unsaved", "");
+}
+
+function setDraftState(key, variant, values = {}) {
+  draftPresentation = { key, variant, values };
+  renderDraftState();
+}
+
+function renderDraftState() {
+  els.draftState.textContent = t(draftPresentation.key, draftPresentation.values);
+  els.draftState.className = `draft-state ${draftPresentation.variant ?? ""}`.trim();
+}
+
+function refreshRunSummaryLocale() {
+  if (pendingResume) {
+    els.runSummary.textContent = t("run.waitingHuman", { prompt: pendingResume.prompt });
+    return;
+  }
+  if (activeRunMode === "workflow") {
+    els.runSummary.textContent = t("run.connecting");
+    return;
+  }
+  if (!state.timeline.length) {
+    els.runSummary.textContent = t("inspector.notRun");
+    return;
+  }
+  const local = state.timeline.some((event) => event.source === "local-simulation");
+  els.runSummary.textContent = t(local ? "run.localCompleted" : "run.backendCompleted");
+}
+
+function refreshOpenDialogLocale() {
+  if (els.nodeRunDialog.hidden || !nodeRunDialogNodeId) return;
+  const node = state.nodes.find((candidate) => candidate.id === nodeRunDialogNodeId);
+  if (!node) return;
+  els.nodeRunScopeName.textContent = node.name;
+  els.nodeRunScopeType.textContent = NODE_DEFS[node.type].label;
+  els.nodeRunDialogSubtitle.textContent = t("nodeRun.namedSubtitle", { name: node.name });
+}
+
+function emptyState(text) {
+  const element = document.createElement("div");
+  element.className = "empty-state";
+  element.textContent = text;
+  return element;
+}
+
+function hint(text, variant = "") {
+  const element = document.createElement("div");
+  element.className = `field-hint ${variant}`.trim();
+  element.textContent = text;
+  return element;
+}
+
+function onPointerMove(event) {
+  if (!dragState) return;
+  const node = state.nodes.find((candidate) => candidate.id === dragState.nodeId);
+  if (!node) return;
+  const point = canvasPoint(event.clientX, event.clientY);
+  node.x = clamp(point.x - dragState.offsetX, 12, els.canvas.clientWidth - WORKFLOW_NODE_WIDTH - 12);
+  node.y = clamp(point.y - dragState.offsetY, 12, els.canvas.clientHeight - WORKFLOW_NODE_HEIGHT - 12);
+  markDirty();
+  renderNodes();
+  renderEdges();
+}
+
+function canvasPoint(clientX, clientY) {
+  const rect = els.canvas.getBoundingClientRect();
+  return {
+    x: clientX - rect.left,
+    y: clientY - rect.top,
+  };
+}
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function translateDefaultNodeNames(previousDefaults) {
+  for (const node of state.nodes) {
+    const previous = previousDefaults[node.type];
+    const match = previous && node.name.match(new RegExp(`^${escapeRegExp(previous)}(?: (\\d+))?$`));
+    if (match) node.name = `${NODE_DEFS[node.type].defaultName}${match[1] ? ` ${match[1]}` : ""}`;
+  }
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function delay(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
