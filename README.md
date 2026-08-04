@@ -145,6 +145,7 @@ Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.
 - M6: HITL suspend/resume. The built-in `human_handoff` skill suspends the tool loop, the run snapshot (messages + pending tool + graph progress) is persisted to disk, and `POST /runs/{run_id}/resume` continues from the snapshot under the same `run_id`. HITL on a node that can run in a parallel branch is rejected at DSL validation time.
 - M7: local draft/publish/archive/rollback store and HTTP APIs, with runtime reads from published DSL.
 - M8: node-level trace persistence and `GET /runs/{run_id}/trace`, backed by the same events streamed over SSE (including `waiting_human` and ordered Agent LLM/Skill/MCP invocation details).
+- M9: run-scoped structured variables and typed Code / If-Else / For nodes. Selectors are shared across node types, branch edges use deterministic `source_handle` routing, and For bodies aggregate isolated per-item outputs in input order.
 
 ### MCP tools (M5)
 

@@ -11,7 +11,7 @@
     {
       "id": "agent_a",
       "type": "agent",
-      "config": {
+      "agent_config": {
         "provider": "anthropic",
         "model_id": "claude-3-5-sonnet-latest",
         "system_prompt": "Summarize the input from angle A.",
@@ -22,7 +22,7 @@
     {
       "id": "agent_b",
       "type": "agent",
-      "config": {
+      "agent_config": {
         "provider": "anthropic",
         "model_id": "claude-3-5-sonnet-latest",
         "system_prompt": "Summarize the input from angle B.",
@@ -33,7 +33,7 @@
     {
       "id": "agent_c",
       "type": "agent",
-      "config": {
+      "agent_config": {
         "provider": "anthropic",
         "model_id": "claude-3-5-sonnet-latest",
         "system_prompt": "Summarize the input from angle C.",

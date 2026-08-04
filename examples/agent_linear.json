@@ -8,7 +8,7 @@
     {
       "id": "agent",
       "type": "agent",
-      "config": {
+      "agent_config": {
         "provider": "anthropic",
         "model_id": "claude-3-5-sonnet-latest",
         "system_prompt": "You are a concise assistant. Answer the user's request directly.",

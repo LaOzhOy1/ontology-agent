@@ -8,7 +8,7 @@
     {
       "id": "agent",
       "type": "agent",
-      "config": {
+      "agent_config": {
         "provider": "anthropic",
         "model_id": "claude-3-5-sonnet-latest",
         "system_prompt": "You perform actions but must ask a human to approve destructive steps using the human_handoff tool before continuing.",
