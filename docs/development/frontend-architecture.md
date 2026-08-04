@@ -67,6 +67,7 @@ make web
 涉及 Provider 的改动还必须验证：
 
 - 后端不可用时显示明确错误，不伪造模型目录；
+- Provider 目录尚未加载时必须保留草稿已有的 `provider/model_id`，不得用空目录覆盖用户配置；目录加载后，缺失选择优先采用第一个已配置的 Provider；
 - 切换模型后，参数字段按照该模型 Schema 更新；
 - 不支持 `temperature` 的模型不显示该字段，Adapter 也不发送该参数；
 - 已保存的旧 DSL 能经过 `workflow-state.js` 正常化后继续打开。
