@@ -1,0 +1,8 @@
+{
+  "name": "ontoagent-ux-design",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@open-pencil/core": "0.13.2"
+  }
+}

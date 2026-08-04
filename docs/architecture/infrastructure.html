@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OntoAgent 技术架构图(网络拓扑 / 技术选型 / 部署方案)</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'JetBrains Mono', monospace;
+      background: #020617;
+      min-height: 100vh;
+      padding: 2rem;
+      color: white;
+    }
+    .container { max-width: 1280px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot { width: 12px; height: 12px; background: #fbbf24; border-radius: 50%; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 1rem; border: 1px solid #1e293b;
+      padding: 1.5rem; overflow-x: auto;
+    }
+    svg { width: 100%; min-width: 1180px; display: block; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin-top: 2rem; }
+    .card { background: rgba(15, 23, 42, 0.5); border-radius: 0.75rem; border: 1px solid #1e293b; padding: 1.25rem; }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.rose { background: #fb7185; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; }
+    .card li { margin-bottom: 0.375rem; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; }
+    .toolbar { display: flex; gap: 0.5rem; margin-left: auto; flex-shrink: 0; align-items: center; }
+    .toolbar-toggle {
+      background: transparent; border: none; color: #475569; cursor: pointer;
+      font-size: 1.25rem; line-height: 1; padding: 0.25rem 0.5rem;
+      border-radius: 0.375rem; transition: color 0.2s, background 0.2s;
+    }
+    .toolbar-toggle:hover { color: #94a3b8; background: rgba(30, 41, 59, 0.5); }
+    .toolbar-actions { display: none; gap: 0.5rem; }
+    .toolbar.expanded .toolbar-actions { display: flex; }
+    .toolbar-actions button {
+      background: rgba(30, 41, 59, 0.8); border: 1px solid #334155; color: #94a3b8;
+      padding: 0.375rem 0.75rem; border-radius: 0.375rem; font-family: inherit;
+      font-size: 0.75rem; cursor: pointer; transition: all 0.2s; white-space: nowrap;
+    }
+    .toolbar-actions button:hover { background: rgba(51, 65, 85, 0.8); color: white; border-color: #475569; }
+    @media print { body { background: #020617; padding: 1rem; } .toolbar { display: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="container" id="report-container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>OntoAgent 技术架构图(网络拓扑 / 技术选型 / 部署方案)</h1>
+        <div class="toolbar">
+          <div class="toolbar-actions">
+            <button onclick="copyAsImage(this)">📋 Copy</button>
+            <button onclick="downloadPNG(this)">🖼️ PNG</button>
+            <button onclick="downloadPDF(this)">📄 PDF</button>
+          </div>
+          <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
+        </div>
+      </div>
+      <p class="subtitle">四层网络分区 · 编排引擎(Go原生)内置 Skill 抽象层 · Postgres 集中持久化 · K8s 分布式集群部署(不含业务场景与内部执行逻辑)</p>
+    </div>
+
+    <!-- Main Diagram -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 640">
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#020617" />
+
+        <!-- ============ Zone 1: 外网接入层 ============ -->
+        <rect x="30" y="55" width="180" height="450" rx="12" fill="rgba(30, 41, 59, 0.15)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="42" y="75" fill="#22d3ee" font-size="10" font-weight="600">外网接入层(Public Internet)</text>
+
+        <rect x="50" y="150" width="140" height="70" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="120" y="175" fill="white" font-size="10" font-weight="600" text-anchor="middle">用户浏览器/移动端</text>
+        <text x="120" y="191" fill="#94a3b8" font-size="8" text-anchor="middle">Web / Mobile Client</text>
+        <text x="120" y="205" fill="#94a3b8" font-size="8" text-anchor="middle">HTTPS 请求发起方</text>
+
+        <rect x="50" y="290" width="140" height="70" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="120" y="315" fill="white" font-size="10" font-weight="600" text-anchor="middle">前端静态资源</text>
+        <text x="120" y="331" fill="#94a3b8" font-size="8" text-anchor="middle">对象存储 + CDN 加速</text>
+        <text x="120" y="345" fill="#94a3b8" font-size="8" text-anchor="middle">独立托管,不经过网关</text>
+
+        <!-- 安全边界 1 -->
+        <line x1="215" y1="60" x2="215" y2="500" stroke="#fb7185" stroke-width="1" stroke-dasharray="4,4"/>
+        <text x="222" y="90" fill="#fb7185" font-size="8" transform="rotate(90 222 90)">安全边界: WAF / 防火墙</text>
+
+        <!-- ============ K8s 容器集群外框(业务内网 + 数据存储内网) ============ -->
+        <rect x="235" y="55" width="830" height="450" rx="12" fill="rgba(120, 53, 15, 0.06)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="10,5"/>
+        <text x="247" y="75" fill="#fbbf24" font-size="10" font-weight="600">Kubernetes 容器集群(整体分布式部署,跨命名空间统一编排)</text>
+
+        <!-- 业务内网层 namespace -->
+        <rect x="255" y="95" width="460" height="380" rx="10" fill="rgba(6, 78, 59, 0.08)" stroke="#34d399" stroke-width="1" stroke-dasharray="6,4"/>
+        <text x="267" y="113" fill="#34d399" font-size="9" font-weight="600">业务内网层 · Namespace: business(无状态服务 · 横向扩容)</text>
+
+        <rect x="275" y="140" width="190" height="55" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="370" y="160" fill="white" font-size="10" font-weight="600" text-anchor="middle">API 网关集群(Go)</text>
+        <text x="370" y="174" fill="#94a3b8" font-size="8" text-anchor="middle">Deployment ×3 Pod</text>
+        <text x="370" y="187" fill="#94a3b8" font-size="8" text-anchor="middle">HPA 横向自动扩容</text>
+
+        <!-- 编排引擎:纯 Go 原生,内置 Skill 抽象层(业务能力统一抽象为 function-calling 风格 Skill) -->
+        <rect x="275" y="215" width="190" height="120" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="370" y="234" fill="white" font-size="10" font-weight="600" text-anchor="middle">编排引擎集群(Go 原生)</text>
+        <text x="370" y="248" fill="#94a3b8" font-size="8" text-anchor="middle">Deployment ×N Pod · HPA 横向扩容</text>
+        <rect x="287" y="256" width="166" height="70" rx="4" fill="rgba(6, 78, 59, 0.5)" stroke="#34d399" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="370" y="270" fill="#34d399" font-size="8" font-weight="600" text-anchor="middle">Skill 抽象层</text>
+        <text x="370" y="282" fill="#94a3b8" font-size="7" text-anchor="middle">业务能力统一注册为 Skill</text>
+        <text x="370" y="293" fill="#94a3b8" font-size="7" text-anchor="middle">name+description+参数schema</text>
+        <text x="370" y="308" fill="#94a3b8" font-size="7" text-anchor="middle">无本地持久化,状态全部落 Postgres</text>
+        <text x="370" y="319" fill="#94a3b8" font-size="7" text-anchor="middle">任意实例可直接读写,无需路由</text>
+
+        <!-- alitasense:内部本体/映射查询服务(Go),非第三方 -->
+        <rect x="275" y="365" width="190" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="370" y="385" fill="white" font-size="10" font-weight="600" text-anchor="middle">alitasense(Go)</text>
+        <text x="370" y="399" fill="#94a3b8" font-size="8" text-anchor="middle">内部本体/映射查询服务</text>
+        <text x="370" y="412" fill="#94a3b8" font-size="8" text-anchor="middle">Deployment ×N Pod</text>
+
+        <rect x="495" y="215" width="200" height="120" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="595" y="237" fill="white" font-size="10" font-weight="600" text-anchor="middle">Redis 分布式缓存集群</text>
+        <text x="595" y="253" fill="#94a3b8" font-size="8" text-anchor="middle">Cluster:3 Master+3 Replica</text>
+        <text x="595" y="267" fill="#94a3b8" font-size="8" text-anchor="middle">主从复制 · 16384哈希槽分片</text>
+        <text x="595" y="281" fill="#94a3b8" font-size="8" text-anchor="middle">StatefulSet 部署</text>
+        <text x="595" y="297" fill="#a78bfa" font-size="7" text-anchor="middle">Skill 词汇缓存 + 可选的发布态DSL缓存</text>
+        <text x="595" y="309" fill="#a78bfa" font-size="7" text-anchor="middle">降延迟用,非正确性依赖,不用也能正常工作</text>
+
+        <!-- 数据存储内网层 namespace -->
+        <rect x="735" y="95" width="310" height="380" rx="10" fill="rgba(76, 29, 149, 0.06)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="6,4"/>
+        <text x="747" y="113" fill="#a78bfa" font-size="9" font-weight="600">数据存储内网层 · Namespace: data(有状态服务 · 分片部署)</text>
+
+        <rect x="755" y="140" width="270" height="80" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="890" y="162" fill="white" font-size="10" font-weight="600" text-anchor="middle">OpenSearch 向量集群</text>
+        <text x="890" y="178" fill="#94a3b8" font-size="8" text-anchor="middle">Master×3 / Data×N / Ingest×2</text>
+        <text x="890" y="192" fill="#94a3b8" font-size="8" text-anchor="middle">多分片(Shard)+ 多副本(Replica)</text>
+        <text x="890" y="206" fill="#94a3b8" font-size="8" text-anchor="middle">StatefulSet 部署</text>
+
+        <rect x="755" y="260" width="270" height="90" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="890" y="280" fill="white" font-size="10" font-weight="600" text-anchor="middle">Doris 数仓集群</text>
+        <text x="890" y="295" fill="#94a3b8" font-size="8" text-anchor="middle">FE×3(元数据/查询,高可用)</text>
+        <text x="890" y="308" fill="#94a3b8" font-size="8" text-anchor="middle">BE×N(存储/计算,横向扩容)</text>
+        <text x="890" y="321" fill="#94a3b8" font-size="8" text-anchor="middle">Tablet 数据分片 + 多副本冗余</text>
+        <text x="890" y="334" fill="#94a3b8" font-size="8" text-anchor="middle">StatefulSet 部署</text>
+
+        <!-- Postgres:引擎主存储,承接 Agent DSL/会话历史/执行记录 -->
+        <rect x="755" y="365" width="270" height="90" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="890" y="385" fill="white" font-size="10" font-weight="600" text-anchor="middle">Postgres 集群</text>
+        <text x="890" y="400" fill="#94a3b8" font-size="8" text-anchor="middle">引擎主存储:Agent DSL/会话历史/执行记录</text>
+        <text x="890" y="413" fill="#94a3b8" font-size="8" text-anchor="middle">一主多从,主从复制</text>
+        <text x="890" y="426" fill="#94a3b8" font-size="8" text-anchor="middle">任意实例直接读写,无需路由到固定节点</text>
+        <text x="890" y="439" fill="#94a3b8" font-size="8" text-anchor="middle">StatefulSet 部署</text>
+
+        <!-- 安全边界 2 -->
+        <line x1="1075" y1="60" x2="1075" y2="500" stroke="#fb7185" stroke-width="1" stroke-dasharray="4,4"/>
+
+        <!-- ============ Zone 4: 第三方外网接口层 ============ -->
+        <rect x="1090" y="55" width="170" height="450" rx="12" fill="rgba(30, 41, 59, 0.15)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="1102" y="75" fill="#94a3b8" font-size="9" font-weight="600">第三方外网接口层</text>
+
+        <rect x="1105" y="250" width="140" height="80" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="1175" y="272" fill="white" font-size="9" font-weight="600" text-anchor="middle">外部第三方 API</text>
+        <text x="1175" y="288" fill="#94a3b8" font-size="8" text-anchor="middle">如:公共数据核验接口</text>
+        <text x="1175" y="302" fill="#94a3b8" font-size="8" text-anchor="middle">出口网关/NAT 统一代理</text>
+        <text x="1175" y="316" fill="#94a3b8" font-size="8" text-anchor="middle">外部托管,不受内部部署约束</text>
+
+        <!-- ============ 连接线:客户端 -> 网关(跨外网边界,虚线) ============ -->
+        <path d="M 190 185 L 275 170" fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrowhead)"/>
+        <text x="232" y="167" fill="#94a3b8" font-size="8" text-anchor="middle">HTTPS:443</text>
+
+        <!-- 网关 -> 编排引擎(同业务内网,实线) -->
+        <line x1="370" y1="195" x2="370" y2="213" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="440" y="209" fill="#94a3b8" font-size="7" text-anchor="middle">gRPC · K8s Service 负载均衡转发</text>
+
+        <!-- 编排引擎(Skill 抽象层)-> alitasense(同业务内网,实线) -->
+        <line x1="370" y1="335" x2="370" y2="363" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="440" y="358" fill="#94a3b8" font-size="7" text-anchor="middle">Skill Handler 内部调用 REST</text>
+
+        <!-- 编排引擎 -> Postgres(跨网段,虚线) -->
+        <path d="M 465 260 C 700 300, 700 400, 753 405" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrowhead)"/>
+        <text x="620" y="330" fill="#94a3b8" font-size="7" text-anchor="middle">SQL 跨网段调用(DSL/会话/执行记录)</text>
+
+        <!-- 编排引擎 -> Redis(同业务内网,实线) -->
+        <line x1="465" y1="280" x2="493" y2="280" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="480" y="273" fill="#94a3b8" font-size="7" text-anchor="middle">RESP</text>
+
+        <!-- alitasense -> Redis(同业务内网,实线) -->
+        <line x1="465" y1="390" x2="495" y2="340" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="500" y="373" fill="#94a3b8" font-size="7" text-anchor="middle">RESP</text>
+
+        <!-- alitasense -> OpenSearch(跨网段,虚线) -->
+        <path d="M 465 400 C 610 340, 650 180, 753 178" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrowhead)"/>
+        <text x="600" y="230" fill="#94a3b8" font-size="7" text-anchor="middle">gRPC/HTTP 跨网段调用</text>
+
+        <!-- alitasense -> Doris(跨网段,虚线) -->
+        <path d="M 465 410 C 600 415, 650 310, 753 305" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrowhead)"/>
+        <text x="600" y="428" fill="#94a3b8" font-size="7" text-anchor="middle">JDBC/MySQL协议 跨网段调用</text>
+
+        <!-- 编排引擎 -> 第三方API(外网异步,虚线) -->
+        <path d="M 465 260 C 700 460, 950 470, 1103 288" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrowhead)"/>
+        <text x="800" y="463" fill="#94a3b8" font-size="7" text-anchor="middle">HTTPS · 经出口网关/NAT 外网异步调用</text>
+
+        <!-- ============ Legend ============ -->
+        <text x="40" y="558" fill="white" font-size="10" font-weight="600">Legend</text>
+
+        <rect x="40" y="570" width="16" height="10" rx="2" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="62" y="578" fill="#94a3b8" font-size="8">前端外网接入</text>
+
+        <rect x="200" y="570" width="16" height="10" rx="2" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="222" y="578" fill="#94a3b8" font-size="8">后端服务(K8s Deployment)</text>
+
+        <rect x="440" y="570" width="16" height="10" rx="2" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="462" y="578" fill="#94a3b8" font-size="8">中间件 / 存储(K8s StatefulSet)</text>
+
+        <rect x="720" y="570" width="16" height="10" rx="2" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1"/>
+        <text x="742" y="578" fill="#94a3b8" font-size="8">外部第三方系统</text>
+
+        <line x1="920" y1="575" x2="944" y2="575" stroke="#64748b" stroke-width="1.5"/>
+        <text x="950" y="578" fill="#94a3b8" font-size="8">实线:同内网直连调用</text>
+
+        <line x1="1120" y1="575" x2="1144" y2="575" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4,4"/>
+        <text x="1150" y="578" fill="#94a3b8" font-size="8">虚线:跨网段/外网异步</text>
+      </svg>
+    </div>
+
+    <!-- Info Cards -->
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>网络拓扑架构</h3>
+        </div>
+        <ul>
+          <li>· 四层网络分区:外网接入层 / 业务内网层 / 数据存储内网层 / 第三方外网接口层</li>
+          <li>· 双重安全边界:WAF/防火墙(南北向入口)+ 出口网关/NAT(东西向出口)</li>
+          <li>· 全链路协议标注:客户端-网关 HTTPS:443,内部服务间 gRPC/REST,存储访问 RESP/SQL/gRPC/HTTP/JDBC</li>
+          <li>· 网关统一接入后经 K8s Service 负载均衡转发至编排引擎集群</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>技术栈选型</h3>
+        </div>
+        <ul>
+          <li>· 接入网关 + 编排引擎 + alitasense:纯 Go 原生,统一语言栈</li>
+          <li>· 业务能力统一抽象为 Skill(name+description+参数schema),内置于编排引擎,不再有独立 Python 能力服务</li>
+          <li>· 中间件:Redis 分布式缓存(Cluster 模式,主从复制+哈希槽分片),仅作可选降延迟缓存</li>
+          <li>· 存储:OpenSearch 向量检索集群 + Doris 数仓集群 + Postgres(引擎主存储,Agent DSL/会话/执行记录)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>整体部署方案</h3>
+        </div>
+        <ul>
+          <li>· 统一采用 Kubernetes 容器集群部署,按 Namespace 划分业务内网/数据存储内网</li>
+          <li>· 无状态服务(网关/编排引擎/alitasense):Deployment + HPA 横向自动扩容,无本地持久化</li>
+          <li>· 有状态服务(Redis/OpenSearch/Doris/Postgres):StatefulSet,主从架构 + 数据分片部署</li>
+          <li>· 编排引擎实例可任意扩缩容/重建,状态全部落 Postgres,不依赖固定实例路由</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      OntoAgent 技术架构(网络拓扑 / 技术选型 / 部署方案) · 2026-08-03
+    </p>
+  </div>
+
+  <script>
+    async function copyAsImage(btn) {
+      const orig = btn.textContent;
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        btn.textContent = '✓ Copied!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPNG(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const link = document.createElement('a');
+        link.download = 'ontoagent-infra-architecture.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPDF(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], hotfixes: ['px_scaling'] });
+        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+        pdf.save('ontoagent-infra-architecture.pdf');
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+  </script>
+</body>
+</html>

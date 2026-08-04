@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OntoAgent 产品技术架构图</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'JetBrains Mono', monospace;
+      background: #020617;
+      min-height: 100vh;
+      padding: 2rem;
+      color: white;
+    }
+    .container { max-width: 1240px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot { width: 12px; height: 12px; background: #2dd4bf; border-radius: 50%; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 1rem; border: 1px solid #1e293b;
+      padding: 1.5rem; overflow-x: auto;
+    }
+    svg { width: 100%; min-width: 1080px; display: block; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 2rem; }
+    .card { background: rgba(15, 23, 42, 0.5); border-radius: 0.75rem; border: 1px solid #1e293b; padding: 1.25rem; }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.teal { background: #2dd4bf; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; }
+    .card li { margin-bottom: 0.375rem; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; }
+    .toolbar { display: flex; gap: 0.5rem; margin-left: auto; flex-shrink: 0; align-items: center; }
+    .toolbar-toggle {
+      background: transparent; border: none; color: #475569; cursor: pointer;
+      font-size: 1.25rem; line-height: 1; padding: 0.25rem 0.5rem;
+      border-radius: 0.375rem; transition: color 0.2s, background 0.2s;
+    }
+    .toolbar-toggle:hover { color: #94a3b8; background: rgba(30, 41, 59, 0.5); }
+    .toolbar-actions { display: none; gap: 0.5rem; }
+    .toolbar.expanded .toolbar-actions { display: flex; }
+    .toolbar-actions button {
+      background: rgba(30, 41, 59, 0.8); border: 1px solid #334155; color: #94a3b8;
+      padding: 0.375rem 0.75rem; border-radius: 0.375rem; font-family: inherit;
+      font-size: 0.75rem; cursor: pointer; transition: all 0.2s; white-space: nowrap;
+    }
+    .toolbar-actions button:hover { background: rgba(51, 65, 85, 0.8); color: white; border-color: #475569; }
+    @media print { body { background: #020617; padding: 1rem; } .toolbar { display: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="container" id="report-container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>OntoAgent 产品技术架构图</h1>
+        <div class="toolbar">
+          <div class="toolbar-actions">
+            <button onclick="copyAsImage(this)">📋 Copy</button>
+            <button onclick="downloadPNG(this)">🖼️ PNG</button>
+            <button onclick="downloadPDF(this)">📄 PDF</button>
+          </div>
+          <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
+        </div>
+      </div>
+      <p class="subtitle">Go 原生编排引擎 + OntoBiz gRPC 能力服务 · 关系映射节点:本体(T-Box)↔R2RML 映射绑定,全局 Redis 缓存(非轮内缓存)</p>
+    </div>
+
+    <!-- Main Diagram -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 700">
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+          </pattern>
+        </defs>
+
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <!-- ============ 用户入口 / API 层 ============ -->
+        <rect x="30" y="90" width="140" height="60" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+        <text x="100" y="112" fill="white" font-size="11" font-weight="600" text-anchor="middle">OntoAgent前端画布</text>
+        <text x="100" y="128" fill="#94a3b8" font-size="9" text-anchor="middle">工作流画布 · 调试</text>
+
+        <rect x="210" y="90" width="140" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="280" y="112" fill="white" font-size="11" font-weight="600" text-anchor="middle">OntoAgent主API网关</text>
+        <text x="280" y="128" fill="#94a3b8" font-size="9" text-anchor="middle">HTTPS 路由</text>
+
+        <!-- ============ 核心服务集群边界 ============ -->
+        <rect x="390" y="50" width="810" height="260" rx="12" fill="rgba(251, 191, 36, 0.05)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+        <text x="402" y="68" fill="#fbbf24" font-size="10" font-weight="600">OntoAgent 图执行引擎集群(Go 原生编排)</text>
+
+        <!-- row1 -->
+        <rect x="415" y="90" width="140" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="485" y="112" fill="white" font-size="11" font-weight="600" text-anchor="middle">OntoAgent图执行引擎</text>
+        <text x="485" y="128" fill="#94a3b8" font-size="9" text-anchor="middle">Go workflow engine</text>
+
+        <!-- 关系映射节点(自定义 cache-teal 配色,呼应缓存/绑定语义) -->
+        <rect x="595" y="90" width="200" height="60" rx="6" fill="rgba(19, 78, 74, 0.45)" stroke="#2dd4bf" stroke-width="1.5"/>
+        <text x="695" y="110" fill="white" font-size="11" font-weight="600" text-anchor="middle">关系映射节点</text>
+        <text x="695" y="125" fill="#94a3b8" font-size="8" text-anchor="middle">本体(T-Box)+R2RML · 下拉绑定选择</text>
+        <text x="695" y="137" fill="#2dd4bf" font-size="7" text-anchor="middle">agent ↔ 映射文件绑定</text>
+
+        <rect x="835" y="90" width="150" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="910" y="112" fill="white" font-size="11" font-weight="600" text-anchor="middle">Classifier / IfElse</text>
+        <text x="910" y="128" fill="#94a3b8" font-size="9" text-anchor="middle">安全 + 场景分流</text>
+
+        <rect x="1025" y="90" width="140" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="1095" y="112" fill="white" font-size="11" font-weight="600" text-anchor="middle">Agent 节点</text>
+        <text x="1095" y="128" fill="#94a3b8" font-size="9" text-anchor="middle">function-calling 循环</text>
+
+        <!-- row2 -->
+        <rect x="595" y="210" width="200" height="55" rx="6" fill="rgba(19, 78, 74, 0.35)" stroke="#2dd4bf" stroke-width="1.5" stroke-dasharray="5,3"/>
+        <text x="695" y="230" fill="white" font-size="11" font-weight="600" text-anchor="middle">Redis(全局共享缓存)</text>
+        <text x="695" y="245" fill="#94a3b8" font-size="8" text-anchor="middle">跨 Agent/跨会话命中 · TTL 3600s</text>
+        <text x="695" y="257" fill="#2dd4bf" font-size="7" text-anchor="middle">非轮内缓存,全局单份</text>
+
+        <rect x="835" y="210" width="150" height="55" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="910" y="232" fill="white" font-size="11" font-weight="600" text-anchor="middle">本体检索器</text>
+        <text x="910" y="248" fill="#94a3b8" font-size="9" text-anchor="middle">向量检索路由</text>
+
+        <rect x="1025" y="210" width="140" height="55" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
+        <text x="1095" y="232" fill="white" font-size="11" font-weight="600" text-anchor="middle">OntoBiz 能力服务</text>
+        <text x="1095" y="248" fill="#94a3b8" font-size="9" text-anchor="middle">gRPC · Python 服务</text>
+
+        <!-- ============ 数据存储 ============ -->
+        <rect x="835" y="380" width="150" height="60" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="910" y="402" fill="white" font-size="11" font-weight="600" text-anchor="middle">OpenSearch</text>
+        <text x="910" y="418" fill="#94a3b8" font-size="9" text-anchor="middle">向量索引</text>
+
+        <rect x="1025" y="380" width="140" height="60" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+        <text x="1095" y="402" fill="white" font-size="11" font-weight="600" text-anchor="middle">Doris 工商库</text>
+        <text x="1095" y="418" fill="#94a3b8" font-size="9" text-anchor="middle">SPARQL 查询</text>
+
+        <!-- ============ 外部系统 ============ -->
+        <rect x="1025" y="480" width="140" height="60" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="1095" y="502" fill="white" font-size="11" font-weight="600" text-anchor="middle">五维公共数据 API</text>
+        <text x="1095" y="518" fill="#94a3b8" font-size="9" text-anchor="middle">企业核验取数(外部)</text>
+
+        <!-- ============ 连接线 ============ -->
+        <line x1="170" y1="120" x2="208" y2="120" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="189" y="114" fill="#94a3b8" font-size="8" text-anchor="middle">HTTPS</text>
+
+        <line x1="350" y1="120" x2="413" y2="120" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="382" y="106" fill="#94a3b8" font-size="8" text-anchor="middle">路由至工作流</text>
+
+        <line x1="555" y1="120" x2="593" y2="120" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <line x1="795" y1="120" x2="833" y2="120" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <line x1="985" y1="120" x2="1023" y2="120" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="1004" y="106" fill="#94a3b8" font-size="8" text-anchor="middle">进入执行分支</text>
+
+        <line x1="695" y1="150" x2="695" y2="208" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="712" y="180" fill="#94a3b8" font-size="8">读/写缓存</text>
+
+        <line x1="795" y1="237" x2="833" y2="237" stroke="#2dd4bf" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="814" y="230" fill="#94a3b8" font-size="7" text-anchor="middle">共享词汇</text>
+
+        <line x1="1095" y1="150" x2="1095" y2="208" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="1112" y="180" fill="#94a3b8" font-size="8">gRPC工具调用</text>
+
+        <line x1="1025" y1="150" x2="985" y2="210" stroke="#34d399" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="1030" y="185" fill="#94a3b8" font-size="7" text-anchor="middle">知识检索</text>
+
+        <line x1="910" y1="265" x2="910" y2="378" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="927" y="325" fill="#94a3b8" font-size="8">向量检索</text>
+
+        <line x1="1095" y1="265" x2="1095" y2="378" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        <text x="1112" y="325" fill="#94a3b8" font-size="8">SPARQL查询</text>
+
+        <path d="M 1165 235 C 1220 235, 1220 500, 1163 505" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#arrowhead)"/>
+        <text x="1200" y="370" fill="#94a3b8" font-size="8">五维API:核验取数</text>
+
+        <!-- ============ Legend ============ -->
+        <text x="40" y="600" fill="white" font-size="10" font-weight="600">Legend</text>
+
+        <rect x="40" y="612" width="16" height="10" rx="2" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1"/>
+        <text x="62" y="620" fill="#94a3b8" font-size="8">前端</text>
+
+        <rect x="130" y="612" width="16" height="10" rx="2" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1"/>
+        <text x="152" y="620" fill="#94a3b8" font-size="8">Go 后端 / 编排</text>
+
+        <rect x="280" y="612" width="16" height="10" rx="2" fill="rgba(19, 78, 74, 0.45)" stroke="#2dd4bf" stroke-width="1"/>
+        <text x="302" y="620" fill="#94a3b8" font-size="8">关系映射 / 全局缓存</text>
+
+        <rect x="460" y="612" width="16" height="10" rx="2" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1"/>
+        <text x="482" y="620" fill="#94a3b8" font-size="8">数据存储</text>
+
+        <rect x="580" y="612" width="16" height="10" rx="2" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1"/>
+        <text x="602" y="620" fill="#94a3b8" font-size="8">外部系统</text>
+
+        <line x1="700" y1="617" x2="716" y2="617" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="722" y="620" fill="#94a3b8" font-size="8">跨边界 / 异步调用</text>
+      </svg>
+    </div>
+
+    <!-- Info Cards -->
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot teal"></div>
+          <h3>关系映射节点(本次进化点)</h3>
+        </div>
+        <ul>
+          <li>· 缓存范围从"轮内"改为全局 Redis,跨 Agent/跨会话共享词汇缓存</li>
+          <li>· 本体(T-Box) 与 R2RML 映射文件强绑定,选定本体后映射文件自动联动,不可独立乱选</li>
+          <li>· 节点配置面板支持下拉选择本体来源,映射文件字段只读展示绑定结果</li>
+          <li>· TTL 到期或本体/映射文件更新后需手动失效,避免脏读</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>Go 原生编排引擎</h3>
+        </div>
+        <ul>
+          <li>· 彻底废弃 LangGraph StateGraph 编排壳与 FastAPI 路由层</li>
+          <li>· Classifier/If-Else 节点做安全与场景分流</li>
+          <li>· Agent 节点原生 function-calling 多轮循环</li>
+          <li>· 原生 HITL/replay 机制替换自建 clarify-and-end</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>OntoBiz 能力服务(暂留 Python)</h3>
+        </div>
+        <ul>
+          <li>· SPARQL 生成+校验护栏、KYB 核验授权硬门原样保留</li>
+          <li>· 包装成 gRPC 服务,被 Go 侧 Agent 节点当作工具调用</li>
+          <li>· 本体资产(合并new4.ttl + kk_fixed.ttl)不改动</li>
+          <li>· 五维公共数据 API 仅在核验场景异步取数</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      OntoAgent · Go 原生编排引擎 + OntoBiz gRPC 能力服务 · 2026-08-03
+    </p>
+  </div>
+
+  <script>
+    async function copyAsImage(btn) {
+      const orig = btn.textContent;
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        btn.textContent = '✓ Copied!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPNG(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const link = document.createElement('a');
+        link.download = 'ontoagent-architecture.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+
+    async function downloadPDF(btn) {
+      const orig = btn.textContent;
+      btn.textContent = '⏳ ...';
+      try {
+        const el = document.getElementById('report-container');
+        const r = el.getBoundingClientRect();
+        const pad = 32;
+        const canvas = await html2canvas(document.body, { backgroundColor: '#020617', scale: 2, useCORS: true, ignoreElements: (e) => e.classList && e.classList.contains('toolbar'), x: r.left + window.scrollX - pad, y: r.top + window.scrollY - pad, width: r.width + pad * 2, height: r.height + pad * 2 });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const orientation = canvas.width > canvas.height ? 'landscape' : 'portrait';
+        const pdf = new jsPDF({ orientation, unit: 'px', format: [canvas.width, canvas.height], hotfixes: ['px_scaling'] });
+        pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+        pdf.save('ontoagent-architecture.pdf');
+        btn.textContent = '✓ Done!';
+      } catch (e) {
+        btn.textContent = '✗ Failed';
+      }
+      setTimeout(() => btn.textContent = orig, 2000);
+    }
+  </script>
+</body>
+</html>
