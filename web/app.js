@@ -28,6 +28,16 @@ import {
   toDslNode,
 } from "./workflow-state.js";
 import { formatSelector, parseSelector, variableSuggestions } from "./variable-selectors.js";
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  ZOOM_STEPS,
+  fitViewport,
+  nextZoomStep,
+  normalizeViewport,
+  screenToFlow,
+  zoomAtPoint,
+} from "./canvas-viewport.js";
 
 const NODE_DEFS = Object.fromEntries(
   ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
@@ -65,6 +75,7 @@ const initialState = {
   sessionId: "session-a",
   debugInput: "hello",
   failureStrategy: "fail_fast",
+  viewport: { x: 0, y: 0, zoom: 1 },
   nodes: [
     {
       id: "trigger",
@@ -135,8 +146,13 @@ const els = {
   sessionIdInput: document.querySelector("#sessionIdInput"),
   debugInput: document.querySelector("#debugInput"),
   canvas: document.querySelector("#canvas"),
+  canvasViewport: document.querySelector("#canvasViewport"),
   nodeLayer: document.querySelector("#nodeLayer"),
   edgeLayer: document.querySelector("#edgeLayer"),
+  zoomOutButton: document.querySelector("#zoomOutButton"),
+  zoomInButton: document.querySelector("#zoomInButton"),
+  zoomSelect: document.querySelector("#zoomSelect"),
+  fitViewButton: document.querySelector("#fitViewButton"),
   configContent: document.querySelector("#configContent"),
   nodeRunContent: document.querySelector("#nodeRunContent"),
   nodePanelTabs: document.querySelector("#nodePanelTabs"),
@@ -185,6 +201,8 @@ normalizeState(state);
 let selectedNodeId = state.nodes[1]?.id ?? null;
 let lastSavedHash = storedDraft?.hash ?? null;
 let dragState = null;
+let spacePressed = false;
+let suppressNodeClickUntil = 0;
 let pendingResume = null;
 let nodeRunMap = {};
 let nodePanelMode = "settings";
@@ -679,19 +697,21 @@ function bindEvents() {
     addNode(type, point.x - WORKFLOW_NODE_WIDTH / 2, point.y - WORKFLOW_NODE_HEIGHT / 2);
   });
 
-  els.canvas.addEventListener("pointerdown", (event) => {
-    if (event.target === els.canvas || event.target === els.nodeLayer) {
-      selectedNodeId = null;
-      nodePanelMode = "settings";
-      render();
-    }
-  });
+  els.canvas.addEventListener("pointerdown", onCanvasPointerDown);
+  els.canvas.addEventListener("wheel", onCanvasWheel, { passive: false });
+  els.canvas.querySelector("[data-canvas-control]")?.addEventListener("wheel", (event) => event.stopPropagation());
+  els.zoomOutButton.addEventListener("click", () => zoomCanvasByStep(-1));
+  els.zoomInButton.addEventListener("click", () => zoomCanvasByStep(1));
+  els.zoomSelect.addEventListener("change", () => setCanvasZoom(Number(els.zoomSelect.value)));
+  els.fitViewButton.addEventListener("click", fitCanvasView);
 
   window.addEventListener("pointermove", onPointerMove);
-  window.addEventListener("pointerup", () => {
-    dragState = null;
-  });
+  window.addEventListener("pointerup", onPointerEnd);
+  window.addEventListener("pointercancel", onPointerEnd);
   window.addEventListener("resize", renderEdges);
+  window.addEventListener("keydown", onCanvasKeyDown);
+  window.addEventListener("keyup", onCanvasKeyUp);
+  window.addEventListener("blur", resetCanvasKeyboardState);
 
   els.agentName.addEventListener("input", () => {
     state.agentName = els.agentName.value.trim() || t("draft.unnamed");
@@ -729,14 +749,16 @@ function bindEvents() {
 function addNode(type, x, y) {
   const count = state.nodes.filter((node) => node.type === type).length + 1;
   const id = `${type}-${Date.now().toString(36)}-${count}`;
-  const fallbackX = 100 + ((state.nodes.length * 42) % 420);
-  const fallbackY = 330 + ((state.nodes.length * 36) % 190);
+  const rect = els.canvas.getBoundingClientRect();
+  const visibleCenter = canvasPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const fallbackX = visibleCenter.x - WORKFLOW_NODE_WIDTH / 2 + ((state.nodes.length * 18) % 90);
+  const fallbackY = visibleCenter.y - WORKFLOW_NODE_HEIGHT / 2 + ((state.nodes.length * 16) % 80);
   const node = {
     id,
     type,
     name: `${NODE_DEFS[type].defaultName} ${count}`,
-    x: Number.isFinite(x) ? clamp(x, 20, 900) : fallbackX,
-    y: Number.isFinite(y) ? clamp(y, 20, 520) : fallbackY,
+    x: clamp(Number.isFinite(x) ? x : fallbackX, -100000, 100000),
+    y: clamp(Number.isFinite(y) ? y : fallbackY, -100000, 100000),
     status: "idle",
     config: defaultNodeConfig(type, id),
   };
@@ -819,12 +841,53 @@ function render() {
   els.agentIdInput.value = state.agentId;
   els.sessionIdInput.value = state.sessionId;
   els.debugInput.value = state.debugInput;
+  renderViewport();
   renderNodes();
   renderEdges();
   renderInspector();
   renderTimeline();
   els.nodeCount.textContent = t("canvas.nodeCount", { count: state.nodes.length });
   els.saveCount.textContent = t("canvas.saveCount", { count: state.saveHistory.length });
+  const selected = getSelectedNode();
+  els.selectedHint.textContent = selected
+    ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
+    : t("canvas.selectHint");
+}
+
+function renderViewport() {
+  state.viewport = normalizeViewport(state.viewport);
+  const { x, y, zoom } = state.viewport;
+  els.canvasViewport.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+  els.canvas.style.backgroundPosition = `${x - zoom}px ${y - zoom}px`;
+  els.canvas.style.backgroundSize = `${22 * zoom}px ${22 * zoom}px`;
+  syncZoomControls();
+}
+
+function syncZoomControls() {
+  const zoom = state.viewport.zoom;
+  const exactStep = ZOOM_STEPS.find((step) => Math.abs(step - zoom) < 0.001);
+  let customOption = els.zoomSelect.querySelector("[data-custom-zoom]");
+  if (exactStep) {
+    customOption?.remove();
+    els.zoomSelect.value = String(exactStep);
+  } else {
+    if (!customOption) {
+      customOption = document.createElement("option");
+      customOption.dataset.customZoom = "true";
+      els.zoomSelect.prepend(customOption);
+    }
+    customOption.value = String(zoom);
+    customOption.textContent = `${Math.round(zoom * 100)}%`;
+    els.zoomSelect.value = customOption.value;
+  }
+  els.zoomOutButton.disabled = zoom <= MIN_ZOOM + 0.001;
+  els.zoomInButton.disabled = zoom >= MAX_ZOOM - 0.001;
+}
+
+function syncNodeSelection() {
+  for (const element of els.nodeLayer.querySelectorAll(".workflow-node")) {
+    element.classList.toggle("selected", element.dataset.nodeId === selectedNodeId);
+  }
   const selected = getSelectedNode();
   els.selectedHint.textContent = selected
     ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
@@ -860,21 +923,32 @@ function renderNodes() {
     element.querySelector(".node-detail").textContent = nodeDetail(node);
     element.addEventListener("click", (event) => {
       event.stopPropagation();
+      if (performance.now() < suppressNodeClickUntil) return;
       selectNode(node.id, true);
       render();
     });
     element.addEventListener("pointerdown", (event) => {
+      if (![0, 1].includes(event.button)) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.button === 1 || spacePressed) {
+        startCanvasPan(event);
+        return;
+      }
       selectNode(node.id, true);
       const point = canvasPoint(event.clientX, event.clientY);
       dragState = {
+        kind: "node",
+        pointerId: event.pointerId,
         nodeId: node.id,
         offsetX: point.x - node.x,
         offsetY: point.y - node.y,
+        startX: node.x,
+        startY: node.y,
+        moved: false,
       };
-      element.setPointerCapture?.(event.pointerId);
-      render();
+      renderInspector();
+      syncNodeSelection();
     });
     els.nodeLayer.appendChild(element);
   }
@@ -1801,6 +1875,7 @@ async function loadAgentIntoEditor(agentId) {
     state.edges = fallback.edges;
     state.timeline = [];
     state.failureStrategy = fallback.failureStrategy;
+    state.viewport = fallback.viewport;
   }
 }
 
@@ -1816,13 +1891,14 @@ function applyDSLToEditor(dsl) {
     id: node.id,
     type: node.type,
     name: node.id === node.type ? NODE_DEFS[node.type].defaultName : agentDisplayName(node.id),
-    x: positions[node.id]?.x ?? 100,
-    y: positions[node.id]?.y ?? 120,
+    x: node.position?.x ?? positions[node.id]?.x ?? 100,
+    y: node.position?.y ?? positions[node.id]?.y ?? 120,
     status: "idle",
     config: normalizeNodeConfig(node),
   }));
   state.edges = edges;
   state.failureStrategy = dsl.execution?.failure_strategy ?? "fail_fast";
+  state.viewport = normalizeViewport(dsl.viewport);
   state.timeline = [];
   nodeRunMap = {};
   nodePanelMode = "settings";
@@ -2353,23 +2429,143 @@ function hint(text, variant = "") {
 }
 
 function onPointerMove(event) {
-  if (!dragState) return;
+  if (!dragState || event.pointerId !== dragState.pointerId) return;
+  if (dragState.kind === "pan") {
+    const deltaX = event.clientX - dragState.startClientX;
+    const deltaY = event.clientY - dragState.startClientY;
+    dragState.moved ||= Math.abs(deltaX) + Math.abs(deltaY) > 2;
+    state.viewport = normalizeViewport({
+      x: dragState.startViewportX + deltaX,
+      y: dragState.startViewportY + deltaY,
+      zoom: dragState.zoom,
+    });
+    renderViewport();
+    return;
+  }
+
   const node = state.nodes.find((candidate) => candidate.id === dragState.nodeId);
   if (!node) return;
   const point = canvasPoint(event.clientX, event.clientY);
-  node.x = clamp(point.x - dragState.offsetX, 12, els.canvas.clientWidth - WORKFLOW_NODE_WIDTH - 12);
-  node.y = clamp(point.y - dragState.offsetY, 12, els.canvas.clientHeight - WORKFLOW_NODE_HEIGHT - 12);
-  markDirty();
-  renderNodes();
+  node.x = clamp(point.x - dragState.offsetX, -100000, 100000);
+  node.y = clamp(point.y - dragState.offsetY, -100000, 100000);
+  dragState.moved ||= Math.abs(node.x - dragState.startX) + Math.abs(node.y - dragState.startY) > 0.5;
+  const element = els.nodeLayer.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`);
+  if (element) element.style.transform = `translate(${node.x}px, ${node.y}px)`;
   renderEdges();
 }
 
 function canvasPoint(clientX, clientY) {
-  const rect = els.canvas.getBoundingClientRect();
-  return {
-    x: clientX - rect.left,
-    y: clientY - rect.top,
+  return screenToFlow({ x: clientX, y: clientY }, els.canvas.getBoundingClientRect(), state.viewport);
+}
+
+function onCanvasPointerDown(event) {
+  if (![0, 1].includes(event.button) || event.target.closest("[data-canvas-control]")) return;
+  if (event.target.closest(".workflow-node") && event.button === 0 && !spacePressed) return;
+  event.preventDefault();
+  if (!event.target.closest(".workflow-node")) {
+    selectedNodeId = null;
+    nodePanelMode = "settings";
+    renderInspector();
+    syncNodeSelection();
+  }
+  startCanvasPan(event);
+}
+
+function startCanvasPan(event) {
+  dragState = {
+    kind: "pan",
+    pointerId: event.pointerId,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    startViewportX: state.viewport.x,
+    startViewportY: state.viewport.y,
+    zoom: state.viewport.zoom,
+    moved: false,
   };
+  els.canvas.classList.add("is-panning");
+}
+
+function onPointerEnd(event) {
+  if (!dragState || event.pointerId !== dragState.pointerId) return;
+  const didMove = dragState.moved;
+  const kind = dragState.kind;
+  dragState = null;
+  els.canvas.classList.remove("is-panning");
+  if (didMove) markDirty();
+  if (didMove && kind === "pan") suppressNodeClickUntil = performance.now() + 250;
+  if (kind === "node") renderNodes();
+}
+
+function onCanvasWheel(event) {
+  if (event.target.closest("[data-canvas-control]")) return;
+  event.preventDefault();
+  const rect = els.canvas.getBoundingClientRect();
+  const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+  const nextZoom = state.viewport.zoom * Math.exp(-delta * 0.0015);
+  state.viewport = zoomAtPoint(state.viewport, nextZoom, {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+  });
+  renderViewport();
+  markDirty();
+}
+
+function zoomCanvasByStep(direction) {
+  setCanvasZoom(nextZoomStep(state.viewport.zoom, direction));
+}
+
+function setCanvasZoom(nextZoom) {
+  if (!Number.isFinite(nextZoom)) return;
+  state.viewport = zoomAtPoint(state.viewport, nextZoom, {
+    x: els.canvas.clientWidth / 2,
+    y: els.canvas.clientHeight / 2,
+  });
+  renderViewport();
+  markDirty();
+}
+
+function fitCanvasView() {
+  state.viewport = fitViewport(
+    state.nodes,
+    { width: els.canvas.clientWidth, height: els.canvas.clientHeight },
+    { width: WORKFLOW_NODE_WIDTH, height: WORKFLOW_NODE_HEIGHT },
+  );
+  renderViewport();
+  markDirty();
+}
+
+function onCanvasKeyDown(event) {
+  if (!els.editorView.classList.contains("active") || isEditableTarget(event.target)) return;
+  if (event.code === "Space") {
+    event.preventDefault();
+    spacePressed = true;
+    els.canvas.classList.add("space-pan-ready");
+    return;
+  }
+  if (!(event.metaKey || event.ctrlKey)) return;
+  if (["+", "="].includes(event.key)) {
+    event.preventDefault();
+    zoomCanvasByStep(1);
+  } else if (event.key === "-") {
+    event.preventDefault();
+    zoomCanvasByStep(-1);
+  } else if (event.key === "0") {
+    event.preventDefault();
+    fitCanvasView();
+  }
+}
+
+function onCanvasKeyUp(event) {
+  if (event.code === "Space") resetCanvasKeyboardState();
+}
+
+function resetCanvasKeyboardState() {
+  spacePressed = false;
+  els.canvas.classList.remove("space-pan-ready");
+}
+
+function isEditableTarget(target) {
+  return target instanceof Element && Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
 }
 
 function clamp(value, min, max) {

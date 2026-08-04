@@ -21,13 +21,14 @@ Runtime modules:
 - `model-providers.js`: manifest-backed model form fields;
 - `run-events.js`: trace event normalization;
 - `workflow-state.js`: DSL, layout, compatibility normalization, and content hashing.
+- `canvas-viewport.js`: workflow/screen coordinates, zoom anchoring, and fit-view geometry.
 
 See [`docs/development/frontend-architecture.md`](../docs/development/frontend-architecture.md) for module rules.
 
 Two views, no left sidebar (minimal dark B2B tool theme with a restrained blue brand accent):
 
 1. **Space view** (landing): a filterable three-column application grid with status filtering, sorting, loading skeletons, and a contextual create dialog. The dialog starts from a template, a minimal blank workflow, or an imported JSON DSL file. Each card shows the agent name and id, structure/status pills, node counts, and publish time. Cards are loaded from `GET /agents`. Clicking a card opens it in the editor.
-2. **Editor view** (workflow canvas): a compact top bar, a dedicated run-context strip, the node palette, a dotted DOM canvas with SVG edges, and the right inspector (Config / Debug). Opening an agent loads its DSL via `GET /agents/{id}/draft` and auto-lays-out nodes by graph depth (positions are not persisted server-side).
+2. **Editor view** (workflow canvas): a compact top bar, a dedicated run-context strip, the node palette, a dotted DOM canvas with SVG edges, and the right inspector (Config / Debug). The canvas supports cursor-anchored wheel zoom, blank-area/Space/middle-button panning, node dragging, discrete zoom controls, and fit view. Opening an agent loads its DSL via `GET /agents/{id}/draft`; node positions and the viewport are persisted in the DSL, while legacy definitions without positions use graph-depth layout.
 
 ## Scope
 

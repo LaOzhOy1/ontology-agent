@@ -187,9 +187,33 @@
             </button>
           </div>
           <div id="canvas" class="canvas" tabindex="0">
-            <svg id="edgeLayer" class="edge-layer" aria-hidden="true"></svg>
-            <div id="nodeLayer" class="node-layer"></div>
-            <div class="canvas-shortcuts" aria-hidden="true"><kbd data-i18n="canvas.drag">拖拽</kbd> <span data-i18n="canvas.moveNode">移动节点</span> · <kbd data-i18n="canvas.click">点击</kbd> <span data-i18n="canvas.editConfig">编辑配置</span></div>
+            <div id="canvasViewport" class="canvas-viewport">
+              <svg id="edgeLayer" class="edge-layer" aria-hidden="true"></svg>
+              <div id="nodeLayer" class="node-layer"></div>
+            </div>
+            <div class="canvas-interaction-toolbar" data-canvas-control>
+              <button id="zoomOutButton" class="canvas-control-button" type="button" aria-label="缩小" title="缩小" data-i18n-aria-label="canvas.zoomOut" data-i18n-title="canvas.zoomOut">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10" /></svg>
+              </button>
+              <select id="zoomSelect" class="canvas-zoom-select" aria-label="画布缩放比例" data-i18n-aria-label="canvas.zoomPercent">
+                <option value="0.25">25%</option>
+                <option value="0.5">50%</option>
+                <option value="0.75">75%</option>
+                <option value="1">100%</option>
+                <option value="1.25">125%</option>
+                <option value="1.5">150%</option>
+                <option value="1.75">175%</option>
+                <option value="2">200%</option>
+              </select>
+              <button id="zoomInButton" class="canvas-control-button" type="button" aria-label="放大" title="放大" data-i18n-aria-label="canvas.zoomIn" data-i18n-title="canvas.zoomIn">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5v10M5 10h10" /></svg>
+              </button>
+              <span class="canvas-control-divider" aria-hidden="true"></span>
+              <button id="fitViewButton" class="canvas-control-button fit-view-button" type="button" aria-label="适配视图" title="适配视图" data-i18n-aria-label="canvas.fitView" data-i18n-title="canvas.fitView">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4H4v3M13 4h3v3M7 16H4v-3M13 16h3v-3" /></svg>
+              </button>
+            </div>
+            <div class="canvas-shortcuts" aria-hidden="true"><kbd>Space</kbd> <span data-i18n="canvas.panHint">拖动画布</span> · <kbd data-i18n="canvas.wheel">滚轮</kbd> <span data-i18n="canvas.zoomHint">缩放</span></div>
           </div>
         </section>
 
