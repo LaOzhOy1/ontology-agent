@@ -23,6 +23,16 @@ export function createAPI(baseURL, apiKey) {
         apiKey,
       );
     },
+    streamDraftRun(agentID, nodeID, input, sessionID) {
+      const path = nodeID
+        ? `/agents/${encodeURIComponent(agentID)}/draft/nodes/${encodeURIComponent(nodeID)}/run`
+        : `/agents/${encodeURIComponent(agentID)}/draft/run`;
+      return requestEventStream(
+        `${baseURL}${path}`,
+        { input: input === "" ? "debug" : input, session_id: sessionID || undefined },
+        apiKey,
+      );
+    },
     resumeRun: (runID, humanInput) =>
       requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput }, apiKey),
   };
@@ -60,7 +70,11 @@ async function requestEventStream(url, payload, apiKey) {
     headers: { Accept: "text/event-stream", "Content-Type": "application/json", "X-API-Key": apiKey },
     body: JSON.stringify(payload),
   });
-  if (!response.ok || !response.body) throw new Error(`SSE request failed: ${response.status}`);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.error ?? `SSE request failed: HTTP ${response.status}`);
+  }
+  if (!response.body) throw new Error("SSE request failed: empty response body");
   return response;
 }
 

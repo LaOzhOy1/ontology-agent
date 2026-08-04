@@ -9,6 +9,7 @@ import {
   setModelProviders,
 } from "./model-providers.js";
 import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
+import { demoModeEnabled, successfulBackendRun } from "./run-policy.js";
 import { currentLocale, setLocale, supportedLocales, t, translatePage } from "./i18n.js";
 import {
   applicationType,
@@ -67,6 +68,7 @@ const WORKFLOW_NODE_HEIGHT = 92;
 
 const API_BASE = localStorage.getItem("ontoagent.api.base") || "http://127.0.0.1:8080";
 const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
+const DEMO_MODE = demoModeEnabled(localStorage);
 const api = createAPI(API_BASE, API_KEY);
 
 let modelProviderStatus = {};
@@ -213,7 +215,8 @@ let selectedEdgeId = null;
 let validationResult = validateWorkflow(state, { modelProviders: listModelProviders() });
 let validationPanelOpen = false;
 let hasSuccessfulWorkflowRun = false;
-let lastSavedHash = storedDraft?.hash ?? null;
+let lastSyncedHash = storedDraft?.syncedHash
+  ?? (storedDraft?.saveHistory?.at(-1)?.source === "backend" ? storedDraft.hash : null);
 let dragState = null;
 let spacePressed = false;
 let suppressNodeClickUntil = 0;
@@ -622,7 +625,7 @@ async function importDSLFile() {
     state.debugInput = "hello";
     state.saveHistory = [];
     applyDSLToEditor(dsl);
-    lastSavedHash = null;
+    lastSyncedHash = null;
     selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
     closeCreateDialog();
     showEditor();
@@ -646,7 +649,7 @@ function replaceEditorState(next) {
   for (const key of Object.keys(state)) delete state[key];
   Object.assign(state, structuredClone(next));
   normalizeState(state);
-  lastSavedHash = null;
+  lastSyncedHash = null;
   pendingResume = null;
   nodeRunMap = {};
   nodePanelMode = "settings";
@@ -679,7 +682,7 @@ async function openAgent(agentId) {
   els.agentIdInput.value = agentId;
   els.agentName.value = state.agentName;
   await loadAgentIntoEditor(agentId);
-  lastSavedHash = null;
+  lastSyncedHash = null;
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
@@ -1467,7 +1470,11 @@ function renderNodeLastRun(node, record) {
   metadataValues[0].textContent = record.runId;
   metadataValues[1].textContent = node.id;
   metadataValues[2].textContent = NODE_DEFS[node.type].label;
-  metadataValues[3].textContent = record.source === "local-simulation" ? t("common.local") : t("common.backendSSE");
+  metadataValues[3].textContent = record.source === "local-simulation"
+    ? t("common.local")
+    : record.source === "client-error"
+      ? t("common.notExecuted")
+      : t("common.backendSSE");
   fragment.append(metadata);
 
   return fragment;
@@ -2212,9 +2219,9 @@ function applyDSLToEditor(dsl) {
 async function saveDraft() {
   const payload = draftPayload(state);
   const hash = await contentHash(payload);
-  if (hash === lastSavedHash) {
+  if (hash === lastSyncedHash) {
     setDraftState("draft.noChanges", "skipped");
-    return;
+    return { synced: true, hash, error: null };
   }
 
   els.saveDraftButton.disabled = true;
@@ -2225,22 +2232,30 @@ async function saveDraft() {
     source: "local",
   };
 
+  let backendError = null;
   try {
     await api.saveAgentDraft(state.agentId, payload.dsl);
     record.source = "backend";
   } catch (error) {
     record.source = "local";
     record.backend_error = String(error.message ?? error);
+    backendError = error instanceof Error ? error : new Error(record.backend_error);
   }
 
-  lastSavedHash = hash;
+  if (record.source === "backend") lastSyncedHash = hash;
   state.saveHistory.push(record);
   const storedState = { ...structuredClone(state), timeline: [] };
-  localStorage.setItem("ontoagent.demo.draft", JSON.stringify({ hash, payload: storedState, saveHistory: state.saveHistory }));
+  localStorage.setItem("ontoagent.demo.draft", JSON.stringify({
+    hash,
+    syncedHash: lastSyncedHash,
+    payload: storedState,
+    saveHistory: state.saveHistory,
+  }));
   setDraftState(record.source === "backend" ? "draft.saved" : "draft.savedLocal", record.source === "backend" ? "saved" : "error");
   showToast(t(record.source === "backend" ? "draft.synced" : "draft.backendUnavailable"), record.source === "backend" ? "" : "error");
   els.saveDraftButton.disabled = false;
   render();
+  return { synced: record.source === "backend", hash, error: backendError };
 }
 
 async function publishAgent() {
@@ -2274,19 +2289,37 @@ async function runDebug() {
   setRunBusy("workflow", true);
   render();
 
+  let backendCompleted = false;
   try {
-    await saveDraft();
+    const draftSave = await saveDraft();
+    if (!draftSave.synced) {
+      throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
+    }
     await streamBackendSse({ input: parseRunInput(state.debugInput) });
-    els.runSummary.textContent = pendingResume ? els.runSummary.textContent : t("run.backendCompleted");
+    backendCompleted = true;
+    const failedEvent = state.timeline.find((event) => event.status === "failed");
+    if (failedEvent) {
+      const message = failedEvent.error || t("run.backendReportedFailure");
+      els.runSummary.textContent = t("run.backendFailed", { error: message });
+      showToast(t("run.backendFailed", { error: message }), "error");
+    } else if (!pendingResume) {
+      els.runSummary.textContent = t("run.backendCompleted");
+    }
   } catch (error) {
-    els.runSummary.textContent = t("run.backendUnavailable");
-    await simulateSseRun();
-    els.runSummary.textContent = t("run.localCompleted");
+    const message = error.message ?? String(error);
+    if (DEMO_MODE) {
+      els.runSummary.textContent = t("run.backendUnavailable");
+      await simulateSseRun();
+      els.runSummary.textContent = t("run.localCompletedNoPublish");
+    } else {
+      applyClientRunFailure("workflow", parseRunInput(state.debugInput), message);
+      els.runSummary.textContent = t("run.backendFailed", { error: message });
+      showToast(t("run.backendFailed", { error: message }), "error");
+    }
   } finally {
     setRunBusy("workflow", false);
-    const hasFailure = state.timeline.some((event) => event.status === "failed");
     const waiting = state.timeline.some((event) => event.status === "waiting_human") && pendingResume;
-    hasSuccessfulWorkflowRun = !hasFailure && !waiting && state.timeline.length > 0;
+    hasSuccessfulWorkflowRun = successfulBackendRun(state.timeline, backendCompleted, Boolean(waiting));
     syncActionAvailability();
   }
 }
@@ -2305,13 +2338,23 @@ async function runSingleNode(nodeId, input) {
   showToast(t("run.nodeRunning", { name: node.name }));
 
   try {
-    await saveDraft();
+    const draftSave = await saveDraft();
+    if (!draftSave.synced) {
+      throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
+    }
     await streamBackendSse({ nodeId: node.id, input });
     const result = nodeRunMap[node.id];
     if (result?.status === "success") showToast(t("run.nodeCompletedToast", { name: node.name }));
+    if (result?.status === "failed") showToast(t("run.nodeFailed", { error: result.error || t("run.backendReportedFailure") }), "error");
   } catch (error) {
-    showToast(t("run.nodeFallback"), "error");
-    await simulateSingleNodeRun(node, input);
+    const message = error.message ?? String(error);
+    if (DEMO_MODE) {
+      showToast(t("run.nodeFallback"), "error");
+      await simulateSingleNodeRun(node, input);
+    } else {
+      applyClientRunFailure(node.id, input, message, node.type);
+      showToast(t("run.nodeFailed", { error: message }), "error");
+    }
   } finally {
     setRunBusy("node", false);
     render();
@@ -2328,8 +2371,24 @@ function setRunBusy(mode, isBusy, nodeId = null) {
 }
 
 async function streamBackendSse({ nodeId = "", input = state.debugInput } = {}) {
-  const response = await api.streamRun(state.agentId, nodeId, input, state.sessionId);
+  const response = await api.streamDraftRun(state.agentId, nodeId, input, state.sessionId);
   await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
+}
+
+function applyClientRunFailure(nodeId, input, error, nodeType = "workflow") {
+  applyRunEvent({
+    run_id: `client-error-${Date.now().toString(36)}`,
+    node_id: nodeId,
+    node_type: nodeType,
+    type: "node_failed",
+    status: "failed",
+    duration_ms: 0,
+    input_json: input,
+    output_json: null,
+    error,
+    timestamp: new Date().toISOString(),
+    source: "client-error",
+  });
 }
 
 async function simulateSseRun() {
@@ -2459,12 +2518,17 @@ function renderResumePrompt() {
 async function resumeRun(runId, humanInput) {
   els.runSummary.textContent = t("run.resuming");
   pendingResume = null;
+  let backendCompleted = false;
   try {
     const response = await api.resumeRun(runId, humanInput);
     await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
+    backendCompleted = true;
     els.runSummary.textContent = pendingResume ? els.runSummary.textContent : t("run.resumedCompleted");
   } catch (error) {
     els.runSummary.textContent = t("run.resumeFailed", { error: error.message ?? error });
+  } finally {
+    hasSuccessfulWorkflowRun = successfulBackendRun(state.timeline, backendCompleted, Boolean(pendingResume));
+    syncActionAvailability();
   }
 }
 
@@ -2721,8 +2785,13 @@ function refreshRunSummaryLocale() {
     els.runSummary.textContent = t("inspector.notRun");
     return;
   }
+  const failed = state.timeline.find((event) => event.status === "failed");
+  if (failed) {
+    els.runSummary.textContent = t("run.backendFailed", { error: failed.error || t("run.backendReportedFailure") });
+    return;
+  }
   const local = state.timeline.some((event) => event.source === "local-simulation");
-  els.runSummary.textContent = t(local ? "run.localCompleted" : "run.backendCompleted");
+  els.runSummary.textContent = t(local ? "run.localCompletedNoPublish" : "run.backendCompleted");
 }
 
 function refreshOpenDialogLocale() {
