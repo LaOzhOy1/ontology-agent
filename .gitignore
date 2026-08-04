@@ -1,0 +1,10 @@
+.env
+.idea/
+.claude/
+.DS_Store
+node_modules/
+design/**/node_modules/
+*.log
+coverage/
+dist/
+bin/
