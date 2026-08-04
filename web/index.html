@@ -47,6 +47,14 @@
             <p class="space-subtitle" data-i18n="space.subtitle">创建、编排并管理你的 AI 应用工作流。</p>
           </div>
           <div class="space-actions">
+            <button class="button secondary workspace-tool-button" id="openRunLogsButton" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12M6 10h12M6 15h8M6 20h5" /></svg>
+              <span data-i18n="space.runLogs">日志查询</span>
+            </button>
+            <button class="button secondary workspace-tool-button" id="openTraceSearchButton" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2" /><circle cx="18" cy="12" r="2" /><circle cx="8" cy="18" r="2" /><path d="M8 7.2 16 11M16.2 13.2 9.8 16.8" /></svg>
+              <span data-i18n="space.traceSearch">调用链路</span>
+            </button>
             <button class="button secondary snippets-button" id="snippetsButton" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M8 5 4 12l4 7M16 5l4 7-4 7M13.5 4l-3 16" />
@@ -95,6 +103,160 @@
           <span><i class="status-dot"></i><span data-i18n="space.engineConnected">OntoAgent Engine 已连接</span></span>
           <span data-i18n="space.footerHint">拖拽节点，构建可运行的 AI 应用</span>
         </footer>
+      </main>
+    </section>
+
+    <section id="logsView" class="view">
+      <header class="app-header logs-header">
+        <div class="logs-header-title">
+          <button class="icon-button back-button" id="logsBackButton" type="button" aria-label="返回工作室" data-i18n-aria-label="logs.back">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <span class="brand-mark logs-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M6 5h12M6 10h12M6 15h8M6 20h5" /></svg>
+          </span>
+          <div>
+            <span class="editor-breadcrumb" data-i18n="logs.breadcrumb">工作室 / 可观测性</span>
+            <strong data-i18n="logs.headerTitle">运行日志</strong>
+          </div>
+        </div>
+        <div class="app-header-actions">
+          <span class="runtime-status"><i></i><span data-i18n="logs.realData">后端真实运行数据</span></span>
+          <button class="button secondary" id="refreshRunLogsButton" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M7.5 7.5A7 7 0 0 1 19 10M5 14a7 7 0 0 0 11.5 2.5" /></svg>
+            <span data-i18n="logs.refresh">刷新</span>
+          </button>
+          <label class="language-control">
+            <span class="sr-only" data-i18n="header.language">界面语言</span>
+            <select class="language-switcher" aria-label="界面语言" data-i18n-aria-label="header.language">
+              <option value="zh-CN">简体中文</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+        </div>
+      </header>
+
+      <main class="logs-body">
+        <div class="logs-heading">
+          <div>
+            <p class="eyebrow">OBSERVABILITY</p>
+            <h1 data-i18n="logs.title">日志与调用链</h1>
+            <p data-i18n="logs.subtitle">查询应用运行记录，并查看每个节点的输入、输出、耗时和模型 / 工具调用过程。</p>
+          </div>
+          <div class="logs-mode-switch" role="tablist" aria-label="查询方式" data-i18n-aria-label="logs.modeLabel">
+            <button class="logs-mode-button active" type="button" data-log-mode="logs" role="tab" aria-selected="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12M6 10h12M6 15h8M6 20h5" /></svg>
+              <span data-i18n="logs.modeLogs">运行日志</span>
+            </button>
+            <button class="logs-mode-button" type="button" data-log-mode="trace" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2" /><circle cx="18" cy="12" r="2" /><circle cx="8" cy="18" r="2" /><path d="M8 7.2 16 11M16.2 13.2 9.8 16.8" /></svg>
+              <span data-i18n="logs.modeTrace">调用链路</span>
+            </button>
+          </div>
+        </div>
+
+        <form id="runLogFilters" class="logs-filter-bar">
+          <label class="logs-filter-field">
+            <span data-i18n="logs.application">应用</span>
+            <select id="runLogAgentFilter"><option value="" data-i18n="logs.allApplications">全部应用</option></select>
+          </label>
+          <label class="logs-filter-field">
+            <span data-i18n="logs.status">状态</span>
+            <select id="runLogStatusFilter">
+              <option value="all" data-i18n="logs.statusAll">全部状态</option>
+              <option value="completed" data-i18n="logs.statusCompleted">成功</option>
+              <option value="failed" data-i18n="logs.statusFailed">失败</option>
+              <option value="running" data-i18n="logs.statusRunning">运行中</option>
+              <option value="waiting_human" data-i18n="logs.statusWaiting">等待人工输入</option>
+            </select>
+          </label>
+          <label class="logs-filter-field">
+            <span data-i18n="logs.timeRange">时间范围</span>
+            <select id="runLogTimeFilter">
+              <option value="today" data-i18n="logs.timeToday">今天</option>
+              <option value="7d" selected="selected" data-i18n="logs.timeWeek">过去一周</option>
+              <option value="30d" data-i18n="logs.timeMonth">过去一个月</option>
+              <option value="90d" data-i18n="logs.timeQuarter">过去三个月</option>
+              <option value="180d" data-i18n="logs.timeHalfYear">过去半年</option>
+              <option value="365d" data-i18n="logs.timeYear">过去一年</option>
+              <option value="all" data-i18n="logs.timeAll">全部时间</option>
+            </select>
+          </label>
+          <label class="logs-filter-field run-id-field">
+            <span data-i18n="logs.runID">Run ID</span>
+            <div class="logs-input-with-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8" /><path d="m15.2 15.2 4 4" /></svg>
+              <input id="runLogIDFilter" type="search" placeholder="输入 Workflow Run ID" data-i18n-placeholder="logs.runIDPlaceholder" />
+            </div>
+          </label>
+          <label class="logs-filter-field node-id-field">
+            <span data-i18n="logs.nodeID">节点 ID</span>
+            <input id="runLogNodeFilter" type="search" placeholder="可选" data-i18n-placeholder="logs.optional" />
+          </label>
+          <button class="button primary logs-search-button" type="submit">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8" /><path d="m15.2 15.2 4 4" /></svg>
+            <span data-i18n="logs.search">查询</span>
+          </button>
+          <button class="button secondary logs-reset-button" id="resetRunLogFilters" type="button" data-i18n="logs.reset">重置</button>
+        </form>
+
+        <div class="logs-workbench">
+          <section class="run-list-panel">
+            <div class="logs-panel-header">
+              <div>
+                <h2 data-i18n="logs.records">运行记录</h2>
+                <p id="runLogCount">—</p>
+              </div>
+              <span class="logs-live-indicator"><i></i><span data-i18n="logs.persisted">已持久化事件</span></span>
+            </div>
+            <div class="run-table-wrap">
+              <table class="run-log-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="logs.runID">Run ID</th>
+                    <th data-i18n="logs.application">应用</th>
+                    <th data-i18n="logs.startedAt">开始时间</th>
+                    <th data-i18n="logs.status">状态</th>
+                    <th data-i18n="logs.duration">耗时</th>
+                    <th data-i18n="logs.nodes">节点</th>
+                    <th aria-label="打开详情" data-i18n-aria-label="logs.openDetail"></th>
+                  </tr>
+                </thead>
+                <tbody id="runLogTableBody"></tbody>
+              </table>
+              <div id="runLogTableState" class="logs-table-state" hidden="hidden"></div>
+            </div>
+            <div class="logs-pagination">
+              <button id="previousRunLogPage" class="icon-button compact" type="button" aria-label="上一页" data-i18n-aria-label="logs.previousPage"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg></button>
+              <span id="runLogPageLabel">1 / 1</span>
+              <button id="nextRunLogPage" class="icon-button compact" type="button" aria-label="下一页" data-i18n-aria-label="logs.nextPage"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg></button>
+            </div>
+          </section>
+
+          <aside class="run-detail-panel">
+            <div id="runDetailEmpty" class="run-detail-empty">
+              <span class="run-detail-empty-icon"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2" /><circle cx="18" cy="12" r="2" /><circle cx="8" cy="18" r="2" /><path d="M8 7.2 16 11M16.2 13.2 9.8 16.8" /></svg></span>
+              <h3 data-i18n="logs.selectRunTitle">选择一条运行记录</h3>
+              <p data-i18n="logs.selectRunDescription">点击左侧记录，查看结果、运行信息和完整节点调用链。</p>
+            </div>
+            <div id="runDetailView" class="run-detail-view" hidden="hidden">
+              <div class="run-detail-header">
+                <div>
+                  <span class="panel-kicker" data-i18n="logs.runDetail">RUN DETAIL</span>
+                  <h2 id="runDetailID">—</h2>
+                  <p id="runDetailMeta">—</p>
+                </div>
+                <button id="closeRunDetail" class="icon-button compact" type="button" aria-label="关闭" data-i18n-aria-label="common.close"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg></button>
+              </div>
+              <div class="run-detail-tabs" role="tablist">
+                <button type="button" data-run-detail-tab="result" role="tab" data-i18n="logs.tabResult">结果</button>
+                <button type="button" data-run-detail-tab="detail" role="tab" data-i18n="logs.tabDetail">详情</button>
+                <button class="active" type="button" data-run-detail-tab="trace" role="tab" data-i18n="logs.tabTrace">调用链</button>
+              </div>
+              <div id="runDetailContent" class="run-detail-content"></div>
+            </div>
+          </aside>
+        </div>
       </main>
     </section>
 

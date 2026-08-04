@@ -4,6 +4,11 @@ export function createAPI(baseURL, apiKey) {
     listAgents: () => requestJSON(`${baseURL}/agents`, { headers: jsonHeaders }),
     listModelProviders: () => requestJSON(`${baseURL}/model-providers`, { headers: jsonHeaders }),
     getUICatalog: () => requestJSON(`${baseURL}/ui-catalog`, { headers: jsonHeaders }),
+    listRuns: (query = new URLSearchParams()) => {
+      const search = query.toString();
+      return requestJSON(`${baseURL}/logs/runs${search ? `?${search}` : ""}`, { headers: jsonHeaders });
+    },
+    getRun: (runID) => requestJSON(`${baseURL}/logs/runs/${encodeURIComponent(runID)}`, { headers: jsonHeaders }),
     getAgentDraft: (agentID) => requestJSON(`${baseURL}/agents/${encodeURIComponent(agentID)}/draft`, { headers: jsonHeaders }),
     saveAgentDraft: (agentID, definition) =>
       requestJSON(`${baseURL}/agents/${encodeURIComponent(agentID)}/draft`, {

@@ -41,6 +41,7 @@ import {
 } from "./canvas-viewport.js";
 import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
 import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
+import { createRunLogsView } from "./run-logs-view.js";
 
 const NODE_DEFS = Object.fromEntries(
   ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
@@ -127,12 +128,15 @@ const initialState = {
 
 const els = {
   spaceView: document.querySelector("#spaceView"),
+  logsView: document.querySelector("#logsView"),
   editorView: document.querySelector("#editorView"),
   agentList: document.querySelector("#agentList"),
   agentCountLabel: document.querySelector("#agentCountLabel"),
   agentSearch: document.querySelector("#agentSearch"),
   newAgentButton: document.querySelector("#newAgentButton"),
   snippetsButton: document.querySelector("#snippetsButton"),
+  openRunLogsButton: document.querySelector("#openRunLogsButton"),
+  openTraceSearchButton: document.querySelector("#openTraceSearchButton"),
   statusFilter: document.querySelector("#statusFilter"),
   sortFilter: document.querySelector("#sortFilter"),
   createDialog: document.querySelector("#createDialog"),
@@ -228,6 +232,7 @@ let activeNodeRunId = null;
 let nodeRunDialogNodeId = null;
 
 let agentSummaries = [];
+const runLogsView = createRunLogsView({ api, onBack: showSpace });
 let toastTimer = null;
 let draftPresentation = { key: "editor.unsaved", variant: "", values: {} };
 
@@ -269,6 +274,7 @@ function changeLocale(nextLocale) {
   renderDraftState();
   refreshRunSummaryLocale();
   refreshOpenDialogLocale();
+  runLogsView.localeChanged();
   els.runDebugButtonLabel.textContent = activeRunMode === "workflow" ? t("editor.running") : t("editor.debugRun");
   if (els.spaceView.classList.contains("active")) renderAgentList(els.agentSearch.value);
 }
@@ -303,6 +309,8 @@ function bindSpaceEvents() {
   els.backButton.addEventListener("click", showSpace);
   els.newAgentButton.addEventListener("click", openCreateDialog);
   els.snippetsButton.addEventListener("click", openCreateDialog);
+  els.openRunLogsButton.addEventListener("click", () => showRunLogs("logs"));
+  els.openTraceSearchButton.addEventListener("click", () => showRunLogs("trace"));
   els.closeCreateDialog.addEventListener("click", closeCreateDialog);
   els.createDialog.addEventListener("click", (event) => {
     if (event.target === els.createDialog) closeCreateDialog();
@@ -359,6 +367,7 @@ function showSpace() {
   closeWorkflowRunDialog();
   closeNodeRunDialog();
   els.spaceView.classList.add("active");
+  els.logsView.classList.remove("active");
   els.editorView.classList.remove("active");
   fetchAgents();
 }
@@ -366,7 +375,19 @@ function showSpace() {
 function showEditor() {
   els.editorView.classList.add("active");
   els.spaceView.classList.remove("active");
+  els.logsView.classList.remove("active");
   render();
+}
+
+function showRunLogs(mode) {
+  closeCreateDialog();
+  closeWorkflowRunDialog();
+  closeNodeRunDialog();
+  els.logsView.classList.add("active");
+  els.spaceView.classList.remove("active");
+  els.editorView.classList.remove("active");
+  runLogsView.setAgents(agentSummaries);
+  runLogsView.activate(mode);
 }
 
 async function fetchAgents() {
@@ -381,6 +402,7 @@ async function fetchAgents() {
       { agent_id: "demo-agent", state: "published", node_count: 3, agent_node_count: 1, has_published: true },
     ];
   }
+  runLogsView.setAgents(agentSummaries);
   renderAgentList(els.agentSearch.value);
 }
 
