@@ -157,6 +157,11 @@
             <div class="canvas-meta">
               <span id="nodeCount">0 个节点</span>
               <span id="saveCount">0 次保存</span>
+              <button id="validationButton" class="canvas-validation-button" type="button" aria-expanded="false">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5 17 16H3L10 3.5Z" /><path d="M10 7.5v4M10 14h.01" /></svg>
+                <span id="validationButtonLabel">图检查</span>
+                <strong id="validationCount">0</strong>
+              </button>
             </div>
           </div>
           <div class="node-palette-strip" aria-label="添加节点" data-i18n-aria-label="canvas.addNode">
@@ -191,6 +196,19 @@
               <svg id="edgeLayer" class="edge-layer" aria-hidden="true"></svg>
               <div id="nodeLayer" class="node-layer"></div>
             </div>
+            <aside id="validationPanel" class="validation-panel" data-canvas-control hidden="hidden">
+              <div class="validation-panel-header">
+                <div>
+                  <strong data-i18n="validation.title">图检查</strong>
+                  <span id="validationPanelCount">0</span>
+                </div>
+                <button id="closeValidationPanel" class="icon-button compact" type="button" aria-label="关闭" data-i18n-aria-label="common.close">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+                </button>
+              </div>
+              <p id="validationPanelSummary"></p>
+              <div id="validationIssueList" class="validation-issue-list"></div>
+            </aside>
             <div class="canvas-interaction-toolbar" data-canvas-control>
               <button id="zoomOutButton" class="canvas-control-button" type="button" aria-label="缩小" title="缩小" data-i18n-aria-label="canvas.zoomOut" data-i18n-title="canvas.zoomOut">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10" /></svg>

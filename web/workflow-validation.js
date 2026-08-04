@@ -1,0 +1,356 @@
+const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "for", "end"]);
+const VALUE_TYPES = new Set(["any", "null", "boolean", "number", "string", "list", "map"]);
+const ERROR_MODES = new Set(["terminated", "continue-on-error", "remove-abnormal-output"]);
+
+export function validateWorkflow(state, options = {}) {
+  const issues = [];
+  if (!["fail_fast", "best_effort"].includes(state.failureStrategy ?? "fail_fast")) {
+    addIssue(issues, "execution.failureStrategy");
+  }
+  validateGraph(state.nodes ?? [], state.edges ?? [], issues, {
+    nested: false,
+    ownerNodeId: "",
+    modelProviders: options.modelProviders ?? [],
+  });
+  validateHITLPlacement(state.nodes ?? [], state.edges ?? [], issues);
+  return buildResult(issues);
+}
+
+export function nodeConfigurationIssues(node, options = {}) {
+  const issues = [];
+  validateNode(node, issues, { nested: false, ownerNodeId: "", modelProviders: options.modelProviders ?? [] });
+  return issues;
+}
+
+function validateGraph(nodes, edges, issues, context) {
+  if (nodes.length < 2) addIssue(issues, "graph.minimumNodes", context.ownerNodeId);
+  if (edges.length === 0) addIssue(issues, "graph.noEdges", context.ownerNodeId);
+
+  const nodeByID = new Map();
+  const typeCounts = new Map();
+  for (const node of nodes) {
+    const displayID = context.ownerNodeId || node.id || "";
+    if (!String(node.id ?? "").trim()) {
+      addIssue(issues, "node.idRequired", displayID);
+      continue;
+    }
+    if (nodeByID.has(node.id)) addIssue(issues, "node.duplicateId", displayID, { id: node.id });
+    nodeByID.set(node.id, node);
+    typeCounts.set(node.type, (typeCounts.get(node.type) ?? 0) + 1);
+    validateNode(node, issues, context);
+  }
+
+  if ((typeCounts.get("trigger") ?? 0) !== 1) {
+    addIssue(issues, "graph.triggerCount", context.ownerNodeId, { count: typeCounts.get("trigger") ?? 0 });
+  }
+  if ((typeCounts.get("end") ?? 0) !== 1) {
+    addIssue(issues, "graph.endCount", context.ownerNodeId, { count: typeCounts.get("end") ?? 0 });
+  }
+
+  const normalizedEdges = [];
+  const seenEdges = new Set();
+  const branchHandles = new Map();
+  for (const [index, rawEdge] of edges.entries()) {
+    const edge = {
+      id: rawEdge.id ?? `edge-${index}`,
+      source: rawEdge.source ?? rawEdge.from,
+      target: rawEdge.target ?? rawEdge.to,
+      sourceHandle: rawEdge.sourceHandle ?? rawEdge.source_handle ?? "",
+    };
+    const source = nodeByID.get(edge.source);
+    const target = nodeByID.get(edge.target);
+    const displayID = context.ownerNodeId || source?.id || target?.id || "";
+    if (!source) addIssue(issues, "graph.missingSource", displayID, { node: edge.source ?? "—" }, edge.id);
+    if (!target) addIssue(issues, "graph.missingTarget", displayID, { node: edge.target ?? "—" }, edge.id);
+    if (!source || !target) continue;
+    normalizedEdges.push(edge);
+
+    if (source.type === "end") addIssue(issues, "graph.endOutgoing", displayID, {}, edge.id);
+    if (target.type === "trigger") addIssue(issues, "graph.triggerIncoming", context.ownerNodeId || target.id, {}, edge.id);
+    if (source.type === "if_else" && !String(edge.sourceHandle).trim()) {
+      addIssue(issues, "graph.ifElseHandleRequired", displayID, {}, edge.id);
+    }
+    if (source.type !== "if_else" && edge.sourceHandle) {
+      addIssue(issues, "graph.unexpectedHandle", displayID, {}, edge.id);
+    }
+
+    const edgeKey = `${edge.source}\u0000${edge.target}\u0000${edge.sourceHandle}`;
+    if (seenEdges.has(edgeKey)) addIssue(issues, "graph.duplicateEdge", displayID, {}, edge.id);
+    seenEdges.add(edgeKey);
+    if (edge.sourceHandle) {
+      if (!branchHandles.has(edge.source)) branchHandles.set(edge.source, new Set());
+      branchHandles.get(edge.source).add(String(edge.sourceHandle));
+    }
+  }
+
+  for (const node of nodes) {
+    if (node.type !== "if_else") continue;
+    const config = configOf(node);
+    const validHandles = new Set([
+      ...(config?.cases ?? []).map((conditionCase) => String(conditionCase.id ?? "")),
+      String(config?.else_case_id ?? "else"),
+    ]);
+    for (const handle of branchHandles.get(node.id) ?? []) {
+      if (!validHandles.has(handle)) {
+        addIssue(issues, "graph.invalidBranchHandle", context.ownerNodeId || node.id, { handle });
+      }
+    }
+    for (const handle of validHandles) {
+      if (handle && !(branchHandles.get(node.id)?.has(handle))) {
+        addIssue(issues, "graph.branchUnconnected", context.ownerNodeId || node.id, { handle });
+      }
+    }
+  }
+
+  const cycleNodes = findCycleNodes(nodeByID, normalizedEdges);
+  for (const nodeID of cycleNodes) addIssue(issues, "graph.cycle", context.ownerNodeId || nodeID);
+
+  const triggers = nodes.filter((node) => node.type === "trigger");
+  const ends = nodes.filter((node) => node.type === "end");
+  if (triggers.length === 1 && ends.length === 1) {
+    const successors = adjacency(normalizedEdges, "source", "target");
+    const predecessors = adjacency(normalizedEdges, "target", "source");
+    const reachable = traverse(triggers[0].id, successors);
+    const reachesEnd = traverse(ends[0].id, predecessors);
+    for (const node of nodes) {
+      const displayID = context.ownerNodeId || node.id;
+      if (!reachable.has(node.id)) addIssue(issues, "graph.unreachable", displayID, { node: node.id });
+      if (!reachesEnd.has(node.id)) addIssue(issues, "graph.cannotReachEnd", displayID, { node: node.id });
+    }
+  }
+}
+
+function validateNode(node, issues, context) {
+  const nodeID = context.ownerNodeId || node.id || "";
+  if (!NODE_TYPES.has(node.type)) {
+    addIssue(issues, "node.unsupportedType", nodeID, { type: node.type ?? "—" });
+    return;
+  }
+  const config = configOf(node);
+  if (node.type === "agent") validateAgent(nodeID, config, issues, context);
+  if (node.type === "code") validateCode(nodeID, config, issues);
+  if (node.type === "if_else") validateIfElse(nodeID, config, issues);
+  if (node.type === "for") validateFor(nodeID, config, issues, context);
+}
+
+function validateAgent(nodeID, config, issues, context) {
+  if (!config) {
+    addIssue(issues, "config.agent.required", nodeID);
+    return;
+  }
+  if (!String(config.provider ?? "").trim()) addIssue(issues, "config.agent.provider", nodeID);
+  if (!String(config.model_id ?? config.model ?? "").trim()) addIssue(issues, "config.agent.model", nodeID);
+  if (!Number.isFinite(Number(config.temperature)) || Number(config.temperature) < 0) {
+    addIssue(issues, "config.agent.temperature", nodeID);
+  }
+  if (context.nested && config.hitl) addIssue(issues, "config.agent.nestedHitl", nodeID);
+  const providers = context.modelProviders ?? [];
+  if (!providers.length) return;
+  const provider = providers.find((candidate) => candidate.id === config.provider);
+  if (!provider) {
+    addIssue(issues, "config.agent.unknownProvider", nodeID, { provider: config.provider ?? "—" });
+    return;
+  }
+  if (provider.configured === false) addIssue(issues, "config.agent.credentials", nodeID, { provider: provider.label ?? provider.id });
+  const modelID = config.model_id ?? config.model;
+  const model = (provider.models ?? []).find((candidate) => candidate.id === modelID);
+  if (modelID && !model) addIssue(issues, "config.agent.unknownModel", nodeID, { model: modelID });
+  const temperature = model?.parameters?.temperature;
+  if (temperature?.supported && Number.isFinite(Number(config.temperature))) {
+    const value = Number(config.temperature);
+    if (value < Number(temperature.min ?? 0) || value > Number(temperature.max ?? 2)) {
+      addIssue(issues, "config.agent.temperatureRange", nodeID, {
+        min: temperature.min ?? 0,
+        max: temperature.max ?? 2,
+      });
+    }
+  }
+}
+
+function validateCode(nodeID, config, issues) {
+  if (!config) {
+    addIssue(issues, "config.code.required", nodeID);
+    return;
+  }
+  if (!["javascript", "nodejs"].includes(config.language ?? "javascript")) {
+    addIssue(issues, "config.code.language", nodeID);
+  }
+  if (!String(config.code ?? "").trim()) {
+    addIssue(issues, "config.code.empty", nodeID);
+  } else {
+    try {
+      new Function(String(config.code));
+    } catch {
+      addIssue(issues, "config.code.syntax", nodeID);
+    }
+  }
+  const timeout = Number(config.timeout_ms ?? 5000);
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 30000) addIssue(issues, "config.code.timeout", nodeID);
+  const inputNames = new Set();
+  for (const input of config.inputs ?? []) {
+    const name = String(input.name ?? "").trim();
+    if (!name || !Array.isArray(input.selector) || input.selector.length === 0) {
+      addIssue(issues, "config.code.input", nodeID);
+    }
+    if (name && inputNames.has(name)) addIssue(issues, "config.code.duplicateInput", nodeID, { name });
+    if (name) inputNames.add(name);
+  }
+  for (const [name, schema] of Object.entries(config.outputs ?? {})) {
+    if (!name.trim()) addIssue(issues, "config.code.outputName", nodeID);
+    validateValueSchema(schema, issues, nodeID, name, 0);
+  }
+}
+
+function validateValueSchema(schema, issues, nodeID, name, depth) {
+  if (depth > 32) {
+    addIssue(issues, "config.code.schemaDepth", nodeID, { name });
+    return;
+  }
+  if (!schema || !VALUE_TYPES.has(schema.type)) {
+    addIssue(issues, "config.code.outputType", nodeID, { name });
+    return;
+  }
+  if (schema.type === "list" && schema.items) validateValueSchema(schema.items, issues, nodeID, name, depth + 1);
+  for (const child of Object.values(schema.properties ?? {})) validateValueSchema(child, issues, nodeID, name, depth + 1);
+}
+
+function validateIfElse(nodeID, config, issues) {
+  if (!config || !Array.isArray(config.cases) || config.cases.length === 0) {
+    addIssue(issues, "config.ifElse.cases", nodeID);
+    return;
+  }
+  const elseID = String(config.else_case_id ?? "else").trim();
+  if (!elseID) addIssue(issues, "config.ifElse.elseId", nodeID);
+  const ids = new Set(elseID ? [elseID] : []);
+  for (const conditionCase of config.cases) {
+    const caseID = String(conditionCase.id ?? "").trim();
+    if (!caseID || ids.has(caseID)) addIssue(issues, "config.ifElse.caseId", nodeID);
+    if (caseID) ids.add(caseID);
+    if (!["and", "or"].includes(conditionCase.logical_operator ?? "and")) {
+      addIssue(issues, "config.ifElse.logical", nodeID, { case: caseID || "—" });
+    }
+    if (!Array.isArray(conditionCase.conditions) || conditionCase.conditions.length === 0) {
+      addIssue(issues, "config.ifElse.condition", nodeID, { case: caseID || "—" });
+      continue;
+    }
+    for (const condition of conditionCase.conditions) {
+      if (!Array.isArray(condition.selector) || condition.selector.length === 0 || !String(condition.operator ?? "").trim()) {
+        addIssue(issues, "config.ifElse.condition", nodeID, { case: caseID || "—" });
+      }
+    }
+  }
+}
+
+function validateFor(nodeID, config, issues, context) {
+  if (!config) {
+    addIssue(issues, "config.for.required", nodeID);
+    return;
+  }
+  if (!Array.isArray(config.iterator_selector) || config.iterator_selector.length === 0 ||
+      !Array.isArray(config.output_selector) || config.output_selector.length === 0) {
+    addIssue(issues, "config.for.selectors", nodeID);
+  }
+  const parallelism = Number(config.parallelism ?? 1);
+  if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 32) {
+    addIssue(issues, "config.for.parallelism", nodeID);
+  }
+  const maxIterations = Number(config.max_iterations ?? 1000);
+  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 10000) {
+    addIssue(issues, "config.for.maxIterations", nodeID);
+  }
+  if (!ERROR_MODES.has(config.error_mode ?? "terminated")) addIssue(issues, "config.for.errorMode", nodeID);
+  if (!config.body || !Array.isArray(config.body.nodes) || !Array.isArray(config.body.edges)) {
+    addIssue(issues, "config.for.body", nodeID);
+    return;
+  }
+  validateGraph(config.body.nodes, config.body.edges, issues, {
+    nested: true,
+    ownerNodeId: nodeID,
+    modelProviders: context.modelProviders ?? [],
+  });
+}
+
+function validateHITLPlacement(nodes, edges, issues) {
+  const hitlNodes = nodes.filter((node) => node.type === "agent" && Boolean(configOf(node)?.hitl));
+  if (!hitlNodes.length) return;
+  const normalizedEdges = edges.map((edge) => ({ source: edge.source ?? edge.from, target: edge.target ?? edge.to }));
+  const successors = adjacency(normalizedEdges, "source", "target");
+  const closures = new Map(nodes.map((node) => [node.id, traverse(node.id, successors)]));
+  for (const node of hitlNodes) {
+    const conflict = nodes.find(
+      (other) => other.id !== node.id && !closures.get(node.id)?.has(other.id) && !closures.get(other.id)?.has(node.id),
+    );
+    if (conflict) addIssue(issues, "graph.hitlParallel", node.id, { node: conflict.id });
+  }
+}
+
+function configOf(node) {
+  if (node.config) return node.config;
+  if (node.type === "agent") return node.agent_config ?? node.config;
+  if (node.type === "code") return node.code_config;
+  if (node.type === "if_else") return node.if_else_config;
+  if (node.type === "for") return node.for_config;
+  return {};
+}
+
+function findCycleNodes(nodeByID, edges) {
+  const successors = adjacency(edges, "source", "target");
+  const colors = new Map();
+  const stack = [];
+  const cycleNodes = new Set();
+  const visit = (nodeID) => {
+    colors.set(nodeID, 1);
+    stack.push(nodeID);
+    for (const next of successors.get(nodeID) ?? []) {
+      if (!nodeByID.has(next)) continue;
+      if (!colors.has(next)) visit(next);
+      else if (colors.get(next) === 1) {
+        const start = stack.lastIndexOf(next);
+        for (const id of stack.slice(start)) cycleNodes.add(id);
+      }
+    }
+    stack.pop();
+    colors.set(nodeID, 2);
+  };
+  for (const nodeID of nodeByID.keys()) if (!colors.has(nodeID)) visit(nodeID);
+  return cycleNodes;
+}
+
+function adjacency(edges, fromKey, toKey) {
+  const result = new Map();
+  for (const edge of edges) {
+    if (!edge[fromKey] || !edge[toKey]) continue;
+    if (!result.has(edge[fromKey])) result.set(edge[fromKey], []);
+    result.get(edge[fromKey]).push(edge[toKey]);
+  }
+  return result;
+}
+
+function traverse(start, graph) {
+  const visited = new Set();
+  if (!start) return visited;
+  const pending = [start];
+  while (pending.length) {
+    const current = pending.pop();
+    if (visited.has(current)) continue;
+    visited.add(current);
+    pending.push(...(graph.get(current) ?? []));
+  }
+  return visited;
+}
+
+function addIssue(issues, code, nodeId = "", values = {}, edgeId = "") {
+  const key = `${code}\u0000${nodeId}\u0000${edgeId}\u0000${JSON.stringify(values)}`;
+  if (issues.some((issue) => issue.key === key)) return;
+  issues.push({ key, code, nodeId, edgeId, values });
+}
+
+function buildResult(issues) {
+  const byNode = new Map();
+  for (const issue of issues) {
+    if (!issue.nodeId) continue;
+    if (!byNode.has(issue.nodeId)) byNode.set(issue.nodeId, []);
+    byNode.get(issue.nodeId).push(issue);
+  }
+  return { valid: issues.length === 0, issues, byNode };
+}

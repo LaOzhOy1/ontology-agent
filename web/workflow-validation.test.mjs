@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { hasMessage } from "./i18n.js";
+import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
+
+function validState() {
+  return {
+    failureStrategy: "fail_fast",
+    nodes: [
+      { id: "start", type: "trigger", config: {} },
+      {
+        id: "agent",
+        type: "agent",
+        config: { provider: "anthropic", model_id: "claude", temperature: 0.3, hitl: false },
+      },
+      { id: "end", type: "end", config: {} },
+    ],
+    edges: [
+      { id: "one", source: "start", target: "agent" },
+      { id: "two", source: "agent", target: "end" },
+    ],
+  };
+}
+
+test("a complete linear workflow passes frontend preflight", () => {
+  assert.deepEqual(validateWorkflow(validState()).issues, []);
+});
+
+test("cycles and disconnected paths are attributed to canvas nodes", () => {
+  const state = validState();
+  state.edges = [
+    { source: "start", target: "agent" },
+    { source: "agent", target: "end" },
+    { source: "end", target: "agent" },
+  ];
+  const result = validateWorkflow(state);
+  assert.ok(result.issues.some((issue) => issue.code === "graph.endOutgoing" && issue.nodeId === "end"));
+  assert.ok(result.issues.some((issue) => issue.code === "graph.cycle" && issue.nodeId === "agent"));
+  assert.ok(result.issues.some((issue) => issue.code === "graph.cycle" && issue.nodeId === "end"));
+});
+
+test("unreachable nodes and nodes without an End path are rejected", () => {
+  const state = validState();
+  state.nodes.push({ id: "orphan", type: "code", config: { language: "javascript", code: "function main() {}" } });
+  const codes = validateWorkflow(state).issues.filter((issue) => issue.nodeId === "orphan").map((issue) => issue.code);
+  assert.ok(codes.includes("graph.unreachable"));
+  assert.ok(codes.includes("graph.cannotReachEnd"));
+});
+
+test("If/Else requires valid conditions and one outgoing edge for every branch", () => {
+  const state = validState();
+  state.nodes[1] = {
+    id: "route",
+    type: "if_else",
+    config: {
+      cases: [{ id: "yes", logical_operator: "and", conditions: [] }],
+      else_case_id: "else",
+    },
+  };
+  state.edges = [
+    { source: "start", target: "route" },
+    { source: "route", target: "end", sourceHandle: "yes" },
+  ];
+  const codes = validateWorkflow(state).issues.map((issue) => issue.code);
+  assert.ok(codes.includes("config.ifElse.condition"));
+  assert.ok(codes.includes("graph.branchUnconnected"));
+});
+
+test("Code validation catches syntax, binding, and timeout errors", () => {
+  const issues = nodeConfigurationIssues({
+    id: "code",
+    type: "code",
+    config: {
+      language: "javascript",
+      code: "function main( {",
+      timeout_ms: 40000,
+      inputs: [{ name: "payload", selector: [] }, { name: "payload", selector: ["start", "input"] }],
+      outputs: { result: { type: "unsupported" } },
+    },
+  });
+  const codes = issues.map((issue) => issue.code);
+  assert.ok(codes.includes("config.code.syntax"));
+  assert.ok(codes.includes("config.code.timeout"));
+  assert.ok(codes.includes("config.code.input"));
+  assert.ok(codes.includes("config.code.duplicateInput"));
+  assert.ok(codes.includes("config.code.outputType"));
+});
+
+test("For validates its selectors and nested graph", () => {
+  const issues = nodeConfigurationIssues({
+    id: "loop",
+    type: "for",
+    config: {
+      iterator_selector: [],
+      output_selector: [],
+      parallelism: 0,
+      max_iterations: 10001,
+      error_mode: "unknown",
+      body: { nodes: [{ id: "only", type: "trigger" }], edges: [] },
+    },
+  });
+  const codes = issues.map((issue) => issue.code);
+  assert.ok(codes.includes("config.for.selectors"));
+  assert.ok(codes.includes("config.for.parallelism"));
+  assert.ok(codes.includes("config.for.maxIterations"));
+  assert.ok(codes.includes("config.for.errorMode"));
+  assert.ok(codes.includes("graph.endCount"));
+});
+
+test("HITL is rejected when another node can run concurrently", () => {
+  const state = validState();
+  state.nodes[1].config.hitl = true;
+  state.nodes.splice(2, 0, {
+    id: "parallel",
+    type: "agent",
+    config: { provider: "anthropic", model_id: "claude", temperature: 0.3 },
+  });
+  state.edges = [
+    { source: "start", target: "agent" },
+    { source: "start", target: "parallel" },
+    { source: "agent", target: "end" },
+    { source: "parallel", target: "end" },
+  ];
+  assert.ok(validateWorkflow(state).issues.some((issue) => issue.code === "graph.hitlParallel"));
+});
+
+test("Agent selection is checked against the configured provider catalog", () => {
+  const state = validState();
+  const modelProviders = [{
+    id: "anthropic",
+    label: "Claude",
+    configured: false,
+    models: [{ id: "claude", parameters: { temperature: { supported: true, min: 0, max: 1 } } }],
+  }];
+  state.nodes[1].config.temperature = 1.5;
+  const codes = validateWorkflow(state, { modelProviders }).issues.map((issue) => issue.code);
+  assert.ok(codes.includes("config.agent.credentials"));
+  assert.ok(codes.includes("config.agent.temperatureRange"));
+});
+
+test("every dynamically generated validation issue has Chinese and English copy", () => {
+  const source = readFileSync(new URL("./workflow-validation.js", import.meta.url), "utf8");
+  const codes = [...source.matchAll(/addIssue\(issues, "([^"]+)"/g)].map((match) => match[1]);
+  for (const code of new Set(codes)) {
+    assert.equal(hasMessage("zh-CN", `validation.${code}`), true, `missing zh-CN validation.${code}`);
+    assert.equal(hasMessage("en-US", `validation.${code}`), true, `missing en-US validation.${code}`);
+  }
+});

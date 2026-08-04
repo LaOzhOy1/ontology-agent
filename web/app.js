@@ -39,6 +39,7 @@ import {
   zoomAtPoint,
 } from "./canvas-viewport.js";
 import { bezierPath, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
+import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
 
 const NODE_DEFS = Object.fromEntries(
   ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
@@ -154,6 +155,14 @@ const els = {
   zoomInButton: document.querySelector("#zoomInButton"),
   zoomSelect: document.querySelector("#zoomSelect"),
   fitViewButton: document.querySelector("#fitViewButton"),
+  validationButton: document.querySelector("#validationButton"),
+  validationButtonLabel: document.querySelector("#validationButtonLabel"),
+  validationCount: document.querySelector("#validationCount"),
+  validationPanel: document.querySelector("#validationPanel"),
+  validationPanelCount: document.querySelector("#validationPanelCount"),
+  validationPanelSummary: document.querySelector("#validationPanelSummary"),
+  validationIssueList: document.querySelector("#validationIssueList"),
+  closeValidationPanel: document.querySelector("#closeValidationPanel"),
   configContent: document.querySelector("#configContent"),
   nodeRunContent: document.querySelector("#nodeRunContent"),
   nodePanelTabs: document.querySelector("#nodePanelTabs"),
@@ -201,6 +210,9 @@ normalizeState(state);
 
 let selectedNodeId = state.nodes[1]?.id ?? null;
 let selectedEdgeId = null;
+let validationResult = validateWorkflow(state, { modelProviders: listModelProviders() });
+let validationPanelOpen = false;
+let hasSuccessfulWorkflowRun = false;
 let lastSavedHash = storedDraft?.hash ?? null;
 let dragState = null;
 let spacePressed = false;
@@ -526,7 +538,7 @@ function closeCreateDialog() {
 }
 
 function openWorkflowRunDialog() {
-  if (activeRunMode) return;
+  if (activeRunMode || !ensureWorkflowValid("run")) return;
   closeCreateDialog();
   closeNodeRunDialog();
   els.debugInput.value = state.debugInput;
@@ -544,7 +556,7 @@ function closeWorkflowRunDialog() {
 
 function openNodeRunDialog() {
   const node = getSelectedNode();
-  if (!node || node.type === "end" || activeRunMode) return;
+  if (!node || node.type === "end" || activeRunMode || !ensureNodeValid(node)) return;
   closeCreateDialog();
   closeWorkflowRunDialog();
   nodeRunDialogNodeId = node.id;
@@ -639,6 +651,7 @@ function replaceEditorState(next) {
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
+  hasSuccessfulWorkflowRun = false;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
 }
 
@@ -670,6 +683,7 @@ async function openAgent(agentId) {
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
+  hasSuccessfulWorkflowRun = false;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
   showEditor();
 }
@@ -708,6 +722,14 @@ function bindEvents() {
   els.zoomInButton.addEventListener("click", () => zoomCanvasByStep(1));
   els.zoomSelect.addEventListener("change", () => setCanvasZoom(Number(els.zoomSelect.value)));
   els.fitViewButton.addEventListener("click", fitCanvasView);
+  els.validationButton.addEventListener("click", () => {
+    validationPanelOpen = !validationPanelOpen;
+    renderValidationUI();
+  });
+  els.closeValidationPanel.addEventListener("click", () => {
+    validationPanelOpen = false;
+    renderValidationUI();
+  });
 
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerEnd);
@@ -719,15 +741,15 @@ function bindEvents() {
 
   els.agentName.addEventListener("input", () => {
     state.agentName = els.agentName.value.trim() || t("draft.unnamed");
-    markDirty();
+    markDirty({ affectsExecution: false });
   });
   els.agentIdInput.addEventListener("input", () => {
     state.agentId = els.agentIdInput.value.trim() || "demo-agent";
-    markDirty();
+    markDirty({ affectsExecution: false });
   });
   els.sessionIdInput.addEventListener("input", () => {
     state.sessionId = els.sessionIdInput.value.trim();
-    markDirty();
+    markDirty({ affectsExecution: false });
   });
   els.debugInput.addEventListener("input", () => {
     state.debugInput = els.debugInput.value;
@@ -841,6 +863,7 @@ function defaultNodeConfig(type, nodeId) {
 }
 
 function render() {
+  validationResult = validateCurrentWorkflow();
   els.agentName.value = state.agentName;
   els.agentIdInput.value = state.agentId;
   els.sessionIdInput.value = state.sessionId;
@@ -852,6 +875,8 @@ function render() {
   renderTimeline();
   els.nodeCount.textContent = t("canvas.nodeCount", { count: state.nodes.length });
   els.saveCount.textContent = t("canvas.saveCount", { count: state.saveHistory.length });
+  renderValidationUI();
+  syncActionAvailability();
   const selected = getSelectedNode();
   els.selectedHint.textContent = selectedEdgeId
     ? t("canvas.selectedConnectionHint")
@@ -902,11 +927,116 @@ function syncNodeSelection() {
       : t("canvas.selectHint");
 }
 
+function renderValidationUI() {
+  const count = validationResult.issues.length;
+  els.validationButton.classList.toggle("invalid", count > 0);
+  els.validationButton.classList.toggle("valid", count === 0);
+  els.validationButton.setAttribute("aria-expanded", String(validationPanelOpen));
+  els.validationButtonLabel.textContent = t(count ? "validation.issueCount" : "validation.passed", { count });
+  els.validationCount.textContent = String(count);
+  els.validationCount.hidden = count === 0;
+  els.validationPanel.hidden = !validationPanelOpen;
+  els.validationPanelCount.textContent = String(count);
+  els.validationPanelCount.hidden = count === 0;
+  els.validationPanelSummary.textContent = t(count ? "validation.summaryInvalid" : "validation.summaryValid", { count });
+  els.validationIssueList.innerHTML = "";
+
+  if (!count) {
+    els.validationIssueList.append(emptyState(t("validation.noIssues")));
+    return;
+  }
+  for (const issue of validationResult.issues) {
+    const node = state.nodes.find((candidate) => candidate.id === issue.nodeId);
+    const item = document.createElement("button");
+    item.className = "validation-issue-item";
+    item.type = "button";
+    item.disabled = Boolean(issue.nodeId && !node);
+    item.innerHTML = `
+      <span class="validation-issue-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5 17 16H3L10 3.5Z"></path><path d="M10 7.5v4M10 14h.01"></path></svg></span>
+      <span class="validation-issue-copy"><strong></strong><small></small></span>
+      ${node ? '<svg class="validation-issue-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"></path></svg>' : ""}
+    `;
+    item.querySelector("strong").textContent = node?.name ?? t("validation.graphIssue");
+    item.querySelector("small").textContent = validationIssueMessage(issue);
+    if (node) item.addEventListener("click", () => focusValidationIssue(issue));
+    els.validationIssueList.append(item);
+  }
+}
+
+function validationIssueMessage(issue) {
+  return t(`validation.${issue.code}`, issue.values);
+}
+
+function validateCurrentWorkflow() {
+  return validateWorkflow(state, { modelProviders: listModelProviders() });
+}
+
+function validateCurrentNode(node) {
+  return nodeConfigurationIssues(node, { modelProviders: listModelProviders() });
+}
+
+function focusValidationIssue(issue) {
+  const node = state.nodes.find((candidate) => candidate.id === issue.nodeId);
+  if (!node) return;
+  selectedEdgeId = null;
+  selectedNodeId = node.id;
+  nodePanelMode = "settings";
+  const zoom = 1.25;
+  state.viewport = {
+    x: els.canvas.clientWidth / 2 - (node.x + WORKFLOW_NODE_WIDTH / 2) * zoom,
+    y: els.canvas.clientHeight / 2 - (node.y + WORKFLOW_NODE_HEIGHT / 2) * zoom,
+    zoom,
+  };
+  markDirty({ affectsExecution: false });
+  render();
+}
+
+function ensureWorkflowValid(action) {
+  validationResult = validateCurrentWorkflow();
+  if (validationResult.valid) return true;
+  validationPanelOpen = true;
+  const firstIssue = validationResult.issues.find((issue) => state.nodes.some((node) => node.id === issue.nodeId));
+  if (firstIssue) focusValidationIssue(firstIssue);
+  else render();
+  showToast(t(action === "publish" ? "validation.blockedPublish" : "validation.blockedRun", {
+    count: validationResult.issues.length,
+  }), "error");
+  return false;
+}
+
+function ensureNodeValid(node) {
+  const issues = validateCurrentNode(node);
+  if (!issues.length) return true;
+  validationResult = validateCurrentWorkflow();
+  validationPanelOpen = true;
+  selectedEdgeId = null;
+  selectedNodeId = node.id;
+  nodePanelMode = "settings";
+  render();
+  showToast(t("validation.blockedNodeRun", {
+    name: node.name,
+    error: validationIssueMessage(issues[0]),
+  }), "error");
+  return false;
+}
+
+function syncActionAvailability() {
+  const running = Boolean(activeRunMode);
+  els.runDebugButton.disabled = running;
+  els.nodeRunButton.disabled = running;
+  els.startWorkflowRun.disabled = running;
+  els.startNodeRun.disabled = running;
+  const publishDisabled = running || !hasSuccessfulWorkflowRun || !validationResult.valid;
+  els.publishButton.disabled = publishDisabled;
+  els.publishButton.classList.toggle("disabled", publishDisabled);
+}
+
 function renderNodes() {
   els.nodeLayer.innerHTML = "";
   for (const node of state.nodes) {
+    const validationIssues = validationResult.byNode.get(node.id) ?? [];
     const element = document.createElement("div");
-    element.className = `workflow-node ${node.type} ${node.status || "idle"}${node.id === selectedNodeId ? " selected" : ""}`;
+    element.className = `workflow-node ${node.type} ${node.status || "idle"}${node.id === selectedNodeId ? " selected" : ""}${validationIssues.length ? " invalid" : ""}`;
     element.setAttribute("role", "button");
     element.tabIndex = 0;
     element.style.transform = `translate(${node.x}px, ${node.y}px)`;
@@ -929,6 +1059,7 @@ function renderNodes() {
       <div class="node-status"><span class="status-pill"></span><span>${statusLabel(node.status)}</span></div>
     `;
     appendNodePorts(element, node);
+    if (validationIssues.length) element.appendChild(createNodeValidationBadge(node, validationIssues));
     element.querySelector(".node-name").textContent = node.name;
     element.querySelector(".node-detail").textContent = nodeDetail(node);
     element.addEventListener("click", (event) => {
@@ -967,6 +1098,34 @@ function renderNodes() {
       syncNodeSelection();
     });
     els.nodeLayer.appendChild(element);
+  }
+}
+
+function createNodeValidationBadge(node, issues) {
+  const badge = document.createElement("button");
+  badge.className = "node-validation-badge";
+  badge.type = "button";
+  badge.setAttribute("aria-label", t("validation.nodeIssueCount", { name: node.name, count: issues.length }));
+  badge.title = issues.map(validationIssueMessage).join("\n");
+  badge.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5 17 16H3L10 3.5Z"></path><path d="M10 7.5v4M10 14h.01"></path></svg><span>${issues.length}</span>`;
+  badge.addEventListener("pointerdown", (event) => event.stopPropagation());
+  badge.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    validationPanelOpen = true;
+    renderValidationUI();
+  });
+  return badge;
+}
+
+function syncNodeValidationState() {
+  for (const element of els.nodeLayer.querySelectorAll(".workflow-node")) {
+    const node = state.nodes.find((candidate) => candidate.id === element.dataset.nodeId);
+    if (!node) continue;
+    const issues = validationResult.byNode.get(node.id) ?? [];
+    element.classList.toggle("invalid", issues.length > 0);
+    element.querySelector(":scope > .node-validation-badge")?.remove();
+    if (issues.length) element.appendChild(createNodeValidationBadge(node, issues));
   }
 }
 
@@ -2044,6 +2203,7 @@ function applyDSLToEditor(dsl) {
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
+  hasSuccessfulWorkflowRun = false;
   pendingResume = null;
   resetNodeStatuses();
 }
@@ -2083,6 +2243,11 @@ async function saveDraft() {
 }
 
 async function publishAgent() {
+  if (!ensureWorkflowValid("publish")) return;
+  if (!hasSuccessfulWorkflowRun) {
+    showToast(t("validation.runBeforePublish"), "error");
+    return;
+  }
   els.publishButton.disabled = true;
   try {
     await api.publishAgent(state.agentId);
@@ -2092,12 +2257,12 @@ async function publishAgent() {
     setDraftState("publish.failed", "error");
     showToast(t("publish.failedDetail", { error: error.message ?? error }), "error");
   } finally {
-    els.publishButton.disabled = false;
-    els.publishButton.classList.remove("disabled");
+    syncActionAvailability();
   }
 }
 
 async function runDebug() {
+  if (!ensureWorkflowValid("run")) return;
   resetNodeStatuses();
   state.timeline = [];
   nodeRunMap = {};
@@ -2120,16 +2285,14 @@ async function runDebug() {
     setRunBusy("workflow", false);
     const hasFailure = state.timeline.some((event) => event.status === "failed");
     const waiting = state.timeline.some((event) => event.status === "waiting_human") && pendingResume;
-    if (!hasFailure && !waiting && state.timeline.length > 0) {
-      els.publishButton.disabled = false;
-      els.publishButton.classList.remove("disabled");
-    }
+    hasSuccessfulWorkflowRun = !hasFailure && !waiting && state.timeline.length > 0;
+    syncActionAvailability();
   }
 }
 
 async function runSingleNode(nodeId, input) {
   const node = state.nodes.find((candidate) => candidate.id === nodeId);
-  if (!node || node.type === "end" || activeRunMode) return;
+  if (!node || node.type === "end" || activeRunMode || !ensureNodeValid(node)) return;
 
   delete nodeRunMap[node.id];
   node.status = "idle";
@@ -2157,13 +2320,10 @@ async function runSingleNode(nodeId, input) {
 function setRunBusy(mode, isBusy, nodeId = null) {
   activeRunMode = isBusy ? mode : null;
   activeNodeRunId = isBusy && mode === "node" ? nodeId : null;
-  els.runDebugButton.disabled = isBusy;
-  els.nodeRunButton.disabled = isBusy;
-  els.startWorkflowRun.disabled = isBusy;
-  els.startNodeRun.disabled = isBusy;
   els.runDebugButton.classList.toggle("is-running", isBusy && mode === "workflow");
   els.runDebugButton.setAttribute("aria-busy", String(isBusy && mode === "workflow"));
   els.runDebugButtonLabel.textContent = isBusy && mode === "workflow" ? t("editor.running") : t("editor.debugRun");
+  syncActionAvailability();
 }
 
 async function streamBackendSse({ nodeId = "", input = state.debugInput } = {}) {
@@ -2528,8 +2688,13 @@ function nodeDetail(node) {
   return NODE_DEFS[node.type].detail;
 }
 
-function markDirty() {
+function markDirty({ affectsExecution = true } = {}) {
+  if (affectsExecution) hasSuccessfulWorkflowRun = false;
+  validationResult = validateCurrentWorkflow();
   setDraftState("editor.unsaved", "");
+  syncNodeValidationState();
+  renderValidationUI();
+  syncActionAvailability();
 }
 
 function setDraftState(key, variant, values = {}) {
@@ -2681,7 +2846,7 @@ function onPointerEnd(event) {
   const kind = dragState.kind;
   dragState = null;
   els.canvas.classList.remove("is-panning");
-  if (didMove) markDirty();
+  if (didMove) markDirty({ affectsExecution: false });
   if (didMove && kind === "pan") suppressNodeClickUntil = performance.now() + 250;
   if (kind === "node") renderNodes();
 }
@@ -2774,7 +2939,7 @@ function onCanvasWheel(event) {
     y: event.clientY - rect.top,
   });
   renderViewport();
-  markDirty();
+  markDirty({ affectsExecution: false });
 }
 
 function zoomCanvasByStep(direction) {
@@ -2788,7 +2953,7 @@ function setCanvasZoom(nextZoom) {
     y: els.canvas.clientHeight / 2,
   });
   renderViewport();
-  markDirty();
+  markDirty({ affectsExecution: false });
 }
 
 function fitCanvasView() {
@@ -2798,7 +2963,7 @@ function fitCanvasView() {
     { width: WORKFLOW_NODE_WIDTH, height: WORKFLOW_NODE_HEIGHT },
   );
   renderViewport();
-  markDirty();
+  markDirty({ affectsExecution: false });
 }
 
 function onCanvasKeyDown(event) {
