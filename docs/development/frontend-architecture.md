@@ -14,6 +14,7 @@ web/
   run-events.js        后端运行事件标准化
   workflow-state.js    DSL 转换、布局、状态兼容和内容哈希
   canvas-viewport.js   画布视口、坐标换算、锚点缩放和适配视图
+  workflow-connections.js  端口定义、连线几何和连接合法性校验
   styles.css           设计 Token 和组件样式
 ```
 
