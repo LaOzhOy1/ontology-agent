@@ -15,6 +15,7 @@ web/
   workflow-state.js    DSL 转换、布局、状态兼容和内容哈希
   canvas-viewport.js   画布视口、坐标换算、锚点缩放和适配视图
   workflow-connections.js  端口定义、连线几何和连接合法性校验
+  workflow-validation.js   工作流配置、拓扑和运行前约束校验
   styles.css           设计 Token 和组件样式
 ```
 
@@ -26,10 +27,25 @@ web/
 - 固定界面文案必须通过 `i18n.js` 的 key 使用，不在业务逻辑中编写中英文条件分支；
 - Provider 表单只消费 `model-providers.js` 输出的通用字段；
 - 纯数据转换不得读写 DOM，应放入独立模块并可由 Node 直接测试；
+- 工作流运行前约束统一由 `workflow-validation.js` 返回结构化 issue，视图层只负责本地化、定位节点和展示问题，不得复制校验规则；
 - 画布交互必须遵守 [工作流画布交互规范](canvas-interactions.md)，节点、连线和拖入操作共享工作流坐标；
 - SSE 原始字段兼容只放在 `run-events.js`；
 - 模块不得通过 `window` 暴露可变全局状态；
 - 单个新增模块原则上控制在 500 行以内；`app.js` 的后续功能应优先下沉，不再继续增长。
+
+## 工作流前置校验
+
+草稿允许在配置不完整时保存，便于用户逐步搭建；整图调试和发布必须在浏览器发起请求前通过完整校验，单节点调试必须通过该节点的配置校验。后端仍需保留同等或更严格的校验，前端拦截只负责即时反馈，不能作为安全边界。
+
+前端完整校验至少覆盖：
+
+- Trigger、End 的数量和入出边方向，以及边引用、重复边和断链；
+- 从 Trigger 不可达、无法到达 End 的节点和有向环；
+- If/Else 分支、Code 输入输出 Schema、For 子图和循环参数；
+- Agent Provider、凭据、模型目录及模型参数范围；
+- HITL 与潜在并行执行路径的冲突。
+
+issue 必须包含稳定的 `code`，并在可以归因时带上 `nodeId` 或 `edgeId`。固定文案由 `i18n.js` 提供中英文翻译。问题面板点击节点问题后应选中并居中目标节点；存在错误时，运行和发布入口必须保持拦截状态。拓扑或执行配置变化会清除“已成功调试”状态，单纯平移、缩放和移动节点不会清除。
 
 ## 校验
 
@@ -46,3 +62,9 @@ make web
 - 已保存的旧 DSL 能经过 `workflow-state.js` 正常化后继续打开。
 
 涉及文案和能力目录的改动还必须遵守并验证 [中英文与 UI Catalog 规范](internationalization.md)。
+
+涉及工作流校验的改动还必须运行：
+
+```sh
+node --test web/workflow-validation.test.mjs web/i18n.test.mjs
+```
