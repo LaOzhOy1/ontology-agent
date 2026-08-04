@@ -64,6 +64,19 @@ func TestGetRunReturnsOrderedDetailAndNotFound(t *testing.T) {
 	}
 }
 
+func TestSummarizeRunUsesLatestNodeStatusAfterRetry(t *testing.T) {
+	base := time.Date(2026, 8, 5, 8, 0, 0, 0, time.UTC)
+	summary := summarizeRun([]model.Event{
+		{RunID: "run-retry", NodeID: "agent", Status: model.EventStatusStarted, Timestamp: base},
+		{RunID: "run-retry", NodeID: "agent", Status: model.EventStatusFailed, Timestamp: base.Add(time.Second)},
+		{RunID: "run-retry", NodeID: "agent", Status: model.EventStatusStarted, Timestamp: base.Add(2 * time.Second)},
+		{RunID: "run-retry", NodeID: "agent", Status: model.EventStatusCompleted, Timestamp: base.Add(3 * time.Second)},
+	})
+	if summary.Status != "completed" || summary.FailedNodeID != "" {
+		t.Fatalf("summary = %#v, want completed retry without failed_node_id", summary)
+	}
+}
+
 type memoryTraceRepository struct {
 	events []model.Event
 }

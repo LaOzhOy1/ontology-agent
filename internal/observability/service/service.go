@@ -172,12 +172,18 @@ func summarizeRun(events []model.Event) dto.RunSummary {
 		if event.Output != nil {
 			summary.Output = event.Output
 		}
-		if event.Status == model.EventStatusFailed {
-			summary.FailedNodeID = event.NodeID
-		}
 	}
 	summary.NodeCount = len(nodes)
 	summary.Status = aggregateRunStatus(nodeStatuses)
+	if summary.Status == "failed" {
+		for index := len(ordered) - 1; index >= 0; index-- {
+			event := ordered[index]
+			if event.Status == model.EventStatusFailed && nodeStatuses[event.NodeID] == model.EventStatusFailed {
+				summary.FailedNodeID = event.NodeID
+				break
+			}
+		}
+	}
 	if summary.Status == "completed" || summary.Status == "failed" {
 		finishedAt := summary.UpdatedAt
 		summary.FinishedAt = &finishedAt
