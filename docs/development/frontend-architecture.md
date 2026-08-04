@@ -13,6 +13,7 @@ web/
   model-providers.js   后端 Provider Schema 到通用表单字段的转换
   run-events.js        后端运行事件标准化
   workflow-state.js    DSL 转换、布局、状态兼容和内容哈希
+  canvas-viewport.js   画布视口、坐标换算、锚点缩放和适配视图
   styles.css           设计 Token 和组件样式
 ```
 
@@ -24,6 +25,7 @@ web/
 - 固定界面文案必须通过 `i18n.js` 的 key 使用，不在业务逻辑中编写中英文条件分支；
 - Provider 表单只消费 `model-providers.js` 输出的通用字段；
 - 纯数据转换不得读写 DOM，应放入独立模块并可由 Node 直接测试；
+- 画布交互必须遵守 [工作流画布交互规范](canvas-interactions.md)，节点、连线和拖入操作共享工作流坐标；
 - SSE 原始字段兼容只放在 `run-events.js`；
 - 模块不得通过 `window` 暴露可变全局状态；
 - 单个新增模块原则上控制在 500 行以内；`app.js` 的后续功能应优先下沉，不再继续增长。
