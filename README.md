@@ -215,7 +215,7 @@ Serve the ES-module frontend:
 make web
 ```
 
-Then open `http://127.0.0.1:5173`. It calls `http://127.0.0.1:8080` by default. The editor supports simplified Chinese and English and stores the selected locale in the browser. The model configuration panel and localized capability descriptions require their backend catalogs. Debug runs require a backend-synced draft and expose backend errors instead of silently simulating success.
+Then open `http://127.0.0.1:5173`. It calls `http://127.0.0.1:8080` by default. The editor supports simplified Chinese and English and stores the selected locale in the browser. Draft edits auto-save after an 800ms debounce with hash deduplication and serialized writes; debugging and publishing wait for backend synchronization. The model configuration panel and localized capability descriptions require their backend catalogs. Debug runs expose backend errors instead of silently simulating success. See [`docs/development/draft-lifecycle.md`](docs/development/draft-lifecycle.md) for the complete lifecycle contract.
 
 For an explicit UI-only demo fallback, set `localStorage.setItem("ontoagent.demo.mode", "true")`. Simulated runs are labeled as local, never count as a successful debug run, and cannot unlock publishing. Remove the key or set it to `"false"` for normal development.
 
