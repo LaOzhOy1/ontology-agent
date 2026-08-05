@@ -1,5 +1,7 @@
 import {
   conditionOperatorNeedsValue,
+  canonicalizeConditionOperator,
+  comparisonValueType,
   defaultLiteralForVariableType,
   defaultOperatorForVariableType,
   formatConditionLiteral,
@@ -137,6 +139,7 @@ function renderCase(editor, conditionCase, caseIndex) {
 
 function renderCondition(editor, conditionCase, condition, conditionIndex) {
   const { node, t } = editor;
+  condition.operator = canonicalizeConditionOperator(condition.operator);
   const row = document.createElement("div");
   row.className = "if-else-condition-row";
   const selectorType = variableType(editor, condition.selector);
@@ -235,7 +238,7 @@ function renderConditionValue(editor, condition, selectorType) {
     return wrapper;
   }
 
-  const literalType = condition.operator === "all of" ? "list" : normalizeVariableType(selectorType);
+  const literalType = comparisonValueType(selectorType, condition.operator);
   if (literalType === "null") {
     const nullValue = document.createElement("span");
     nullValue.className = "if-else-null-value";

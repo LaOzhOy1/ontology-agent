@@ -1,5 +1,6 @@
 import { defaultModelID, defaultProviderID, reconcileAgentModelConfig } from "./model-providers.js";
 import { normalizeViewport } from "./canvas-viewport.js";
+import { canonicalizeConditionOperator } from "./if-else-config.js";
 
 export function normalizeAgentConfig(config) {
   const normalized = {
@@ -36,8 +37,10 @@ export function normalizeIfElseConfig(config = {}) {
           conditions: Array.isArray(conditionCase.conditions)
             ? conditionCase.conditions.map((condition) => ({
                 selector: normalizeSelector(condition.selector ?? condition.variable_selector),
-                operator: String(condition.operator ?? condition.comparison_operator ?? "is"),
-                ...(condition.value_selector ? { value_selector: normalizeSelector(condition.value_selector) } : { value: condition.value }),
+                operator: canonicalizeConditionOperator(condition.operator ?? condition.comparison_operator ?? "is"),
+                ...(Array.isArray(condition.value_selector) && condition.value_selector.length > 0
+                  ? { value_selector: normalizeSelector(condition.value_selector) }
+                  : (condition.value !== undefined ? { value: condition.value } : {})),
               }))
             : [],
         }))

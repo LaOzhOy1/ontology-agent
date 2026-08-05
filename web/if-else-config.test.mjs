@@ -2,12 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canonicalizeConditionOperator,
+  comparisonValueType,
   conditionOperatorNeedsValue,
   defaultOperatorForVariableType,
   nextConditionCaseID,
   operatorsForVariableType,
   parseConditionLiteral,
 } from "./if-else-config.js";
+
+test("legacy comparison aliases normalize to the canonical editor operators", () => {
+  assert.equal(canonicalizeConditionOperator("greater_than"), ">");
+  assert.equal(canonicalizeConditionOperator("not_exists"), "not exists");
+  assert.equal(comparisonValueType("map", "contains"), "string");
+});
 
 test("If Else operators follow the selected variable type", () => {
   const stringOperators = operatorsForVariableType("string").map((item) => item.value);

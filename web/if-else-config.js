@@ -16,6 +16,24 @@ const OPERATOR_DEFINITIONS = [
   { value: "not exists", key: "notExists", types: ["any", "string", "number", "boolean", "list", "map", "null"], unary: true },
 ];
 
+const OPERATOR_ALIASES = {
+  "=": "is",
+  "==": "is",
+  equals: "is",
+  "!=": "is not",
+  not_equals: "is not",
+  all_of: "all of",
+  starts_with: "start with",
+  ends_with: "end with",
+  greater_than: ">",
+  greater_or_equal: ">=",
+  less_than: "<",
+  less_or_equal: "<=",
+  is_empty: "empty",
+  is_not_empty: "not empty",
+  not_exists: "not exists",
+};
+
 const SUPPORTED_OPERATORS = new Set(OPERATOR_DEFINITIONS.map((item) => item.value));
 const UNARY_OPERATORS = new Set(OPERATOR_DEFINITIONS.filter((item) => item.unary).map((item) => item.value));
 
@@ -34,12 +52,25 @@ export function operatorsForVariableType(type) {
   return OPERATOR_DEFINITIONS.filter((item) => item.types.includes(normalized));
 }
 
+export function canonicalizeConditionOperator(operator) {
+  const normalized = String(operator ?? "").trim().toLowerCase();
+  return OPERATOR_ALIASES[normalized] ?? normalized;
+}
+
 export function isSupportedConditionOperator(operator) {
-  return SUPPORTED_OPERATORS.has(String(operator ?? "").trim().toLowerCase());
+  return SUPPORTED_OPERATORS.has(canonicalizeConditionOperator(operator));
 }
 
 export function conditionOperatorNeedsValue(operator) {
-  return !UNARY_OPERATORS.has(String(operator ?? "").trim().toLowerCase());
+  return !UNARY_OPERATORS.has(canonicalizeConditionOperator(operator));
+}
+
+export function comparisonValueType(variableType, operator = "is") {
+  const normalizedOperator = canonicalizeConditionOperator(operator);
+  const normalizedType = normalizeVariableType(variableType);
+  if (["contains", "not contains"].includes(normalizedOperator) && normalizedType === "map") return "string";
+  if (normalizedOperator === "all of") return "list";
+  return normalizedType;
 }
 
 export function defaultOperatorForVariableType(type) {
@@ -48,7 +79,7 @@ export function defaultOperatorForVariableType(type) {
 }
 
 export function defaultLiteralForVariableType(type, operator = "is") {
-  const normalized = operator === "all of" ? "list" : normalizeVariableType(type);
+  const normalized = comparisonValueType(type, operator);
   if (normalized === "number") return 0;
   if (normalized === "boolean") return true;
   if (normalized === "list") return [];
@@ -58,7 +89,7 @@ export function defaultLiteralForVariableType(type, operator = "is") {
 }
 
 export function formatConditionLiteral(value, type, operator = "is") {
-  const normalized = operator === "all of" ? "list" : normalizeVariableType(type);
+  const normalized = comparisonValueType(type, operator);
   if (["list", "map"].includes(normalized)) return JSON.stringify(value ?? defaultLiteralForVariableType(normalized));
   if (normalized === "boolean") return String(Boolean(value));
   if (value === null || value === undefined) return "";
@@ -66,7 +97,7 @@ export function formatConditionLiteral(value, type, operator = "is") {
 }
 
 export function parseConditionLiteral(rawValue, type, operator = "is") {
-  const normalized = operator === "all of" ? "list" : normalizeVariableType(type);
+  const normalized = comparisonValueType(type, operator);
   if (normalized === "number") {
     const value = Number(rawValue);
     return { valid: String(rawValue).trim() !== "" && Number.isFinite(value), value };

@@ -1,4 +1,5 @@
-import { conditionOperatorNeedsValue, isSupportedConditionOperator } from "./if-else-config.js";
+import { conditionOperatorNeedsValue, isSupportedConditionOperator, canonicalizeConditionOperator } from "./if-else-config.js";
+import { upstreamNodeIDs } from "./variable-selectors.js";
 
 const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "for", "end"]);
 const VALUE_TYPES = new Set(["any", "null", "boolean", "number", "string", "list", "map"]);
@@ -39,7 +40,7 @@ function validateGraph(nodes, edges, issues, context) {
     if (nodeByID.has(node.id)) addIssue(issues, "node.duplicateId", displayID, { id: node.id });
     nodeByID.set(node.id, node);
     typeCounts.set(node.type, (typeCounts.get(node.type) ?? 0) + 1);
-    validateNode(node, issues, context);
+    validateNode(node, issues, { ...context, nodes, edges });
   }
 
   if ((typeCounts.get("trigger") ?? 0) !== 1) {
@@ -131,7 +132,7 @@ function validateNode(node, issues, context) {
   const config = configOf(node);
   if (node.type === "agent") validateAgent(nodeID, config, issues, context);
   if (node.type === "code") validateCode(nodeID, config, issues);
-  if (node.type === "if_else") validateIfElse(nodeID, config, issues);
+  if (node.type === "if_else") validateIfElse(nodeID, config, issues, context);
   if (node.type === "for") validateFor(nodeID, config, issues, context);
 }
 
@@ -216,7 +217,7 @@ function validateValueSchema(schema, issues, nodeID, name, depth) {
   for (const child of Object.values(schema.properties ?? {})) validateValueSchema(child, issues, nodeID, name, depth + 1);
 }
 
-function validateIfElse(nodeID, config, issues) {
+function validateIfElse(nodeID, config, issues, context = {}) {
   if (!config || !Array.isArray(config.cases) || config.cases.length === 0) {
     addIssue(issues, "config.ifElse.cases", nodeID);
     return;
@@ -236,11 +237,17 @@ function validateIfElse(nodeID, config, issues) {
       continue;
     }
     for (const condition of conditionCase.conditions) {
-      const operator = String(condition.operator ?? "").trim().toLowerCase();
+      const operator = canonicalizeConditionOperator(condition.operator);
       const hasValueSelector = Array.isArray(condition.value_selector) && condition.value_selector.length > 0;
-      const hasLiteral = Object.prototype.hasOwnProperty.call(condition, "value");
+      const hasLiteral = Object.prototype.hasOwnProperty.call(condition, "value") && condition.value !== undefined;
+      const selectorRoot = condition.selector?.[0];
+      const upstream = Array.isArray(context.edges) ? upstreamNodeIDs(context.edges, nodeID) : null;
+      const selectorVisible = selectorRoot === "sys" || !upstream || upstream.has(selectorRoot);
+      const valueRoot = condition.value_selector?.[0];
+      const valueVisible = !valueRoot || valueRoot === "sys" || !upstream || upstream.has(valueRoot);
       if (!Array.isArray(condition.selector) || condition.selector.length === 0 ||
           !isSupportedConditionOperator(operator) ||
+          !selectorVisible || !valueVisible ||
           (conditionOperatorNeedsValue(operator) && !hasValueSelector && !hasLiteral)) {
         addIssue(issues, "config.ifElse.condition", nodeID, { case: caseID || "—" });
       }
