@@ -64,6 +64,24 @@ func TestRunAgentReadsHistoryAndPersistsTurn(t *testing.T) {
 	}
 }
 
+func TestRunAgentForwardsProviderTextDeltas(t *testing.T) {
+	adapter := &recordingAdapter{responseText: "hello", deltas: []string{"hel", "lo"}}
+	service := New(adapter, nil)
+	received := []string{}
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID: "run-a", NodeID: "agent", Input: "hi",
+		Config:      dto.AgentConfig{Provider: "anthropic", ModelID: "test-model"},
+		OnTextDelta: func(delta string) { received = append(received, delta) },
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "hello" || len(received) != 2 || received[0] != "hel" || received[1] != "lo" {
+		t.Fatalf("response = %#v, deltas = %#v", response, received)
+	}
+}
+
 func TestRunAgentDispatchesToolCalls(t *testing.T) {
 	adapter := &toolLoopAdapter{}
 	skills := &recordingSkillDispatcher{}
@@ -111,6 +129,31 @@ func TestRunAgentDispatchesToolCalls(t *testing.T) {
 	}
 }
 
+func TestRunAgentResetsStreamedTextBetweenToolRounds(t *testing.T) {
+	adapter := &toolLoopAdapter{streamText: true}
+	service := New(adapter, nil, &recordingSkillDispatcher{})
+	visible := ""
+	resets := 0
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID: "run-a", NodeID: "agent", Input: "what time is it?",
+		Config: dto.AgentConfig{
+			Provider: "anthropic", ModelID: "test-model", SkillIDs: []string{"current_time"},
+		},
+		OnTextDelta: func(delta string) { visible += delta },
+		OnTextReset: func() {
+			visible = ""
+			resets++
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "final answer" || visible != "final answer" || resets != 1 {
+		t.Fatalf("response = %#v, visible = %q, resets = %d", response, visible, resets)
+	}
+}
+
 func TestRunAgentRoutesDeepSeekProvider(t *testing.T) {
 	deepSeek := &recordingAdapter{responseText: "deepseek answer"}
 	service := NewWithProvider("deepseek", deepSeek, nil)
@@ -150,22 +193,32 @@ func TestRunAgentRoutesOpenAIProvider(t *testing.T) {
 type recordingAdapter struct {
 	responseText string
 	lastRequest  dto.InvokeRequest
+	deltas       []string
 }
 
 func (a *recordingAdapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {
 	_ = ctx
 	a.lastRequest = request
+	for _, delta := range a.deltas {
+		if request.OnTextDelta != nil {
+			request.OnTextDelta(delta)
+		}
+	}
 	return &dto.RunAgentResponse{Text: a.responseText}, nil
 }
 
 type toolLoopAdapter struct {
-	requests []dto.InvokeRequest
+	requests   []dto.InvokeRequest
+	streamText bool
 }
 
 func (a *toolLoopAdapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {
 	_ = ctx
 	a.requests = append(a.requests, request)
 	if len(a.requests) == 1 {
+		if a.streamText && request.OnTextDelta != nil {
+			request.OnTextDelta("checking tool")
+		}
 		return &dto.RunAgentResponse{
 			ToolCalls: []dto.ToolCall{
 				{
@@ -174,6 +227,9 @@ func (a *toolLoopAdapter) Invoke(ctx context.Context, request dto.InvokeRequest)
 				},
 			},
 		}, nil
+	}
+	if a.streamText && request.OnTextDelta != nil {
+		request.OnTextDelta("final answer")
 	}
 	return &dto.RunAgentResponse{Text: "final answer"}, nil
 }

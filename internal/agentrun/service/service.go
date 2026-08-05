@@ -104,7 +104,10 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 	if err != nil {
 		return nil, err
 	}
-	response, err := s.runToolLoop(ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes)
+	response, err := s.runToolLoop(
+		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
+		request.OnTextDelta, request.OnTextReset,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +140,10 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 		ToolName:   request.PendingTool.Name,
 	})
 
-	response, err := s.runToolLoop(ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes)
+	response, err := s.runToolLoop(
+		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
+		request.OnTextDelta, request.OnTextReset,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -207,16 +213,19 @@ func (s *Service) runToolLoop(
 	messages []dto.Message,
 	tools []dto.ToolDefinition,
 	routes map[string]toolRoute,
+	onTextDelta dto.TextDeltaHandler,
+	onTextReset dto.TextResetHandler,
 ) (*dto.RunAgentResponse, error) {
 	invocations := []dto.Invocation{}
 	for round := 0; round < maxToolRounds; round++ {
 		modelStartedAt := time.Now().UTC()
 		response, err := adapter.Invoke(ctx, dto.InvokeRequest{
-			RunID:    runID,
-			NodeID:   nodeID,
-			Config:   config,
-			Messages: messages,
-			Tools:    tools,
+			RunID:       runID,
+			NodeID:      nodeID,
+			Config:      config,
+			Messages:    messages,
+			Tools:       tools,
+			OnTextDelta: onTextDelta,
 		})
 		if err != nil {
 			return nil, err
@@ -242,6 +251,9 @@ func (s *Service) runToolLoop(
 		if len(response.ToolCalls) == 0 {
 			response.Invocations = append([]dto.Invocation(nil), invocations...)
 			return response, nil
+		}
+		if onTextReset != nil {
+			onTextReset()
 		}
 
 		for _, toolCall := range response.ToolCalls {

@@ -53,6 +53,14 @@ type ToolCall struct {
 	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
+// TextDeltaHandler receives provider text fragments as they arrive. It is an
+// in-process callback and is never serialized into a provider request.
+type TextDeltaHandler func(delta string)
+
+// TextResetHandler discards fragments from a model round that selected tools
+// before the next model round starts.
+type TextResetHandler func()
+
 // Suspension carries the runtime state captured when an agent node pauses for human input.
 type Suspension struct {
 	Messages    []Message
@@ -62,11 +70,13 @@ type Suspension struct {
 
 // RunAgentRequest asks the runtime service to execute one agent node.
 type RunAgentRequest struct {
-	RunID     string
-	NodeID    string
-	SessionID string
-	Input     string
-	Config    AgentConfig
+	RunID       string
+	NodeID      string
+	SessionID   string
+	Input       string
+	Config      AgentConfig
+	OnTextDelta TextDeltaHandler
+	OnTextReset TextResetHandler
 }
 
 // RunAgentResponse contains the adapter text output.
@@ -89,14 +99,17 @@ type ResumeAgentRequest struct {
 	Config      AgentConfig
 	Messages    []Message
 	PendingTool ToolCall
+	OnTextDelta TextDeltaHandler
+	OnTextReset TextResetHandler
 }
 
 // InvokeRequest is the fully assembled model adapter request.
 type InvokeRequest struct {
-	RunID    string
-	NodeID   string
-	Input    string
-	Config   AgentConfig
-	Messages []Message
-	Tools    []ToolDefinition
+	RunID       string
+	NodeID      string
+	Input       string
+	Config      AgentConfig
+	Messages    []Message
+	Tools       []ToolDefinition
+	OnTextDelta TextDeltaHandler
 }
