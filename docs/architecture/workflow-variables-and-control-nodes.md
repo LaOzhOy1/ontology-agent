@@ -46,6 +46,8 @@ code_1.profile.name
 
 数组索引也使用字符串路径段，例如 `["code_1", "tags", "0"]`。运行时解析由 `internal/workflow/variables` 统一负责，Code、If/Else、For 以及未来的 HTTP、Condition、End 输出映射都必须复用同一实现。
 
+编辑器中的变量选择器遵循运行时可见性：始终提供 `sys.input`，并只列出通过输入边传递闭包可到达当前节点的上游节点输出。下游节点、当前节点自身及其他未建立依赖关系的节点不能出现在建议列表中；用户仍可在已知结构时继续输入更深的 Map/List 路径。
+
 ### 并发规则
 
 同一调度波次中的并行节点读取波次开始时的只读快照。节点结束后，调度器按 Node ID 命名空间合并输出；不允许节点直接修改共享平面 Map，也不采用 last-write-wins。
@@ -95,6 +97,14 @@ function main(inputs) {
 
 条件组按配置顺序求值，第一组命中后停止；全部未命中时选择 `else_case_id`。
 
+前端使用 Dify 风格的可视化条件行，不以 JSON 文本作为主要入口。每行由“变量选择器 / 类型化运算符 / 比较值”组成：
+
+- 变量类型决定可用运算符，例如 Number 支持大小比较，String 支持包含与前后缀，List/Map 支持包含与空值判断；
+- 比较值可以是类型化固定值，也可以通过 `value_selector` 引用另一个上游变量；
+- `empty`、`not empty`、`exists`、`not exists` 为一元运算符，不保存比较值；
+- 同一分支内支持 `and` / `or`，分支保持从上到下的短路匹配顺序；
+- 修改 case id 或 `else_case_id` 时，前端必须同步当前节点已有出边的 `source_handle`；删除分支时必须清空对应 handle，由图校验阻止带断路由的运行或发布。
+
 ```json
 {
   "id": "route",
@@ -106,7 +116,8 @@ function main(inputs) {
         "logical_operator": "and",
         "conditions": [
           { "selector": ["score", "value"], "operator": ">=", "value": 80 },
-          { "selector": ["score", "tags"], "operator": "contains", "value": "vip" }
+          { "selector": ["score", "tags"], "operator": "contains", "value": "vip" },
+          { "selector": ["score", "value"], "operator": ">=", "value_selector": ["threshold", "value"] }
         ]
       }
     ],
