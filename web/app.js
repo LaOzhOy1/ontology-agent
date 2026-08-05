@@ -10,6 +10,7 @@ import {
   setModelProviders,
 } from "./model-providers.js";
 import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
+import { countCompletedWorkflowNodes, findWorkflowEndOutput } from "./workflow-debug-chat.js";
 import { demoModeEnabled, successfulBackendRun } from "./run-policy.js";
 import { currentLocale, setLocale, supportedLocales, t, translatePage } from "./i18n.js";
 import {
@@ -194,9 +195,13 @@ const els = {
   workflowRunForm: document.querySelector("#workflowRunForm"),
   closeWorkflowRunDialog: document.querySelector("#closeWorkflowRunDialog"),
   cancelWorkflowRun: document.querySelector("#cancelWorkflowRun"),
+  maximizeWorkflowRunDialog: document.querySelector("#maximizeWorkflowRunDialog"),
   startWorkflowRun: document.querySelector("#startWorkflowRun"),
+  workflowRunSendLabel: document.querySelector("#workflowRunSendLabel"),
   workflowRunAgentMeta: document.querySelector("#workflowRunAgentMeta"),
   workflowRunSessionMeta: document.querySelector("#workflowRunSessionMeta"),
+  workflowChatEmpty: document.querySelector("#workflowChatEmpty"),
+  workflowChatMessages: document.querySelector("#workflowChatMessages"),
   nodeRunDialog: document.querySelector("#nodeRunDialog"),
   nodeRunForm: document.querySelector("#nodeRunForm"),
   closeNodeRunDialog: document.querySelector("#closeNodeRunDialog"),
@@ -231,6 +236,10 @@ let nodePanelMode = "settings";
 let activeRunMode = null;
 let activeNodeRunId = null;
 let nodeRunDialogNodeId = null;
+let workflowChatMessages = [];
+let workflowChatMessageSequence = 0;
+let workflowChatMaximized = false;
+let workflowChatPendingReplyId = null;
 
 let agentSummaries = [];
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
@@ -284,6 +293,7 @@ function changeLocale(nextLocale) {
   renderNodePalette();
   render();
   renderDraftState();
+  renderWorkflowDebugChat();
   refreshRunSummaryLocale();
   refreshOpenDialogLocale();
   runLogsView.localeChanged();
@@ -326,15 +336,17 @@ function bindSpaceEvents() {
     if (event.target === els.createDialog) closeCreateDialog();
   });
   els.closeWorkflowRunDialog.addEventListener("click", closeWorkflowRunDialog);
-  els.cancelWorkflowRun.addEventListener("click", closeWorkflowRunDialog);
-  els.workflowRunDialog.addEventListener("click", (event) => {
-    if (event.target === els.workflowRunDialog) closeWorkflowRunDialog();
-  });
+  els.cancelWorkflowRun.addEventListener("click", clearWorkflowDebugChat);
+  els.maximizeWorkflowRunDialog.addEventListener("click", toggleWorkflowDebugMaximize);
   els.workflowRunForm.addEventListener("submit", (event) => {
     event.preventDefault();
     state.debugInput = els.debugInput.value;
-    closeWorkflowRunDialog();
     void runDebug();
+  });
+  els.debugInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    els.workflowRunForm.requestSubmit();
   });
   els.closeNodeRunDialog.addEventListener("click", closeNodeRunDialog);
   els.cancelNodeRun.addEventListener("click", closeNodeRunDialog);
@@ -614,20 +626,53 @@ function closeCreateDialog() {
 }
 
 function openWorkflowRunDialog() {
-  if (activeRunMode || !ensureWorkflowValid("run")) return;
+  if (activeRunMode === "node") return;
+  if (!els.workflowRunDialog.hidden) {
+    closeWorkflowRunDialog();
+    return;
+  }
   closeCreateDialog();
   closeNodeRunDialog();
   els.debugInput.value = state.debugInput;
   els.workflowRunAgentMeta.textContent = state.agentId;
   els.workflowRunSessionMeta.textContent = state.sessionId || "—";
   els.workflowRunDialog.hidden = false;
+  renderWorkflowDebugChat();
   syncDialogBodyState();
   window.setTimeout(() => els.debugInput.focus(), 0);
 }
 
 function closeWorkflowRunDialog() {
   els.workflowRunDialog.hidden = true;
+  workflowChatMaximized = false;
+  els.workflowRunDialog.classList.remove("is-maximized");
   syncDialogBodyState();
+}
+
+function clearWorkflowDebugChat() {
+  if (activeRunMode === "workflow") return;
+  resetWorkflowDebugMessages();
+  state.sessionId = `session-${Date.now().toString(36).slice(-6)}`;
+  els.sessionIdInput.value = state.sessionId;
+  els.workflowRunSessionMeta.textContent = state.sessionId;
+  markDirty({ affectsExecution: false });
+  renderWorkflowDebugChat();
+  els.debugInput.focus();
+}
+
+function resetWorkflowDebugMessages() {
+  workflowChatMessages = [];
+  workflowChatMessageSequence = 0;
+  workflowChatPendingReplyId = null;
+  renderWorkflowDebugChat();
+}
+
+function toggleWorkflowDebugMaximize() {
+  workflowChatMaximized = !workflowChatMaximized;
+  els.workflowRunDialog.classList.toggle("is-maximized", workflowChatMaximized);
+  const key = workflowChatMaximized ? "workflowRun.minimize" : "workflowRun.maximize";
+  els.maximizeWorkflowRunDialog.setAttribute("aria-label", t(key));
+  els.maximizeWorkflowRunDialog.title = t(key);
 }
 
 function openNodeRunDialog() {
@@ -656,6 +701,94 @@ function syncDialogBodyState() {
   document.body.classList.toggle("dialog-open", hasOpenDialog);
 }
 
+function appendWorkflowChatMessage(role, content, status = "completed") {
+  workflowChatMessageSequence += 1;
+  const message = {
+    id: `workflow-chat-${workflowChatMessageSequence}`,
+    role,
+    content,
+    contentKey: "",
+    contentValues: {},
+    status,
+    createdAt: Date.now(),
+    nodeCount: 0,
+  };
+  workflowChatMessages.push(message);
+  renderWorkflowDebugChat();
+  return message.id;
+}
+
+function updateWorkflowChatMessage(messageId, updates) {
+  const message = workflowChatMessages.find((candidate) => candidate.id === messageId);
+  if (!message) return;
+  Object.assign(message, updates);
+  renderWorkflowDebugChat();
+}
+
+function renderWorkflowDebugChat() {
+  if (!els.workflowChatMessages || !els.workflowChatEmpty) return;
+  els.workflowChatEmpty.hidden = workflowChatMessages.length > 0;
+  els.workflowChatMessages.innerHTML = "";
+  for (const message of workflowChatMessages) {
+    const article = document.createElement("article");
+    article.className = `workflow-chat-message ${message.role} ${message.status}`.trim();
+
+    const header = document.createElement("div");
+    header.className = "workflow-chat-message-header";
+    const identity = document.createElement("span");
+    identity.className = "workflow-chat-identity";
+    identity.textContent = message.role === "user" ? t("workflowRun.you") : t("workflowRun.assistant");
+    const time = document.createElement("time");
+    time.dateTime = new Date(message.createdAt).toISOString();
+    time.textContent = new Date(message.createdAt).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
+    header.append(identity, time);
+
+    const bubble = document.createElement("div");
+    bubble.className = "workflow-chat-bubble";
+    if (message.status === "running") {
+      const spinner = document.createElement("span");
+      spinner.className = "workflow-chat-thinking";
+      spinner.setAttribute("aria-hidden", "true");
+      bubble.append(spinner);
+    }
+    const content = document.createElement("span");
+    if (message.contentKey) {
+      content.textContent = t(message.contentKey, message.contentValues);
+    } else {
+      content.textContent = typeof message.content === "string" ? message.content : formatRunValue(message.content);
+    }
+    bubble.append(content);
+
+    article.append(header, bubble);
+    if (message.role === "assistant" && message.status !== "running" && message.nodeCount > 0) {
+      const meta = document.createElement("button");
+      meta.type = "button";
+      meta.className = "workflow-chat-trace-link";
+      meta.textContent = t("workflowRun.traceSummary", { count: message.nodeCount });
+      meta.addEventListener("click", () => {
+        closeWorkflowRunDialog();
+        setActiveTab("debug");
+        render();
+      });
+      article.append(meta);
+    }
+    els.workflowChatMessages.append(article);
+  }
+  els.workflowChatMessages.scrollTop = els.workflowChatMessages.scrollHeight;
+}
+
+function workflowChatNodeCount() {
+  return countCompletedWorkflowNodes(state.timeline);
+}
+
+function workflowChatOutput() {
+  const output = findWorkflowEndOutput(state.timeline, state.nodes);
+  if (!output.found) {
+    return { content: "", contentKey: "workflowRun.completedNoOutput", contentValues: {} };
+  }
+  return { content: output.value, contentKey: "", contentValues: {} };
+}
+
 async function handleCreateAction(action) {
   if (action === "import") {
     els.dslFileInput.click();
@@ -679,6 +812,7 @@ function resetToNewAgent(fromTemplate) {
     agentNode.config.skill_ids = [];
   }
   draftAutoSave.reset();
+  resetWorkflowDebugMessages();
   replaceEditorState(next);
   closeCreateDialog();
   showEditor();
@@ -701,6 +835,7 @@ async function importDSLFile() {
     state.debugInput = "hello";
     state.saveHistory = [];
     draftAutoSave.reset();
+    resetWorkflowDebugMessages();
     applyDSLToEditor(dsl);
     lastSyncedHash = null;
     selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
@@ -757,6 +892,7 @@ function agentDisplayName(agentId) {
 async function openAgent(agentId) {
   await flushDraftBeforeTransition();
   draftAutoSave.reset();
+  resetWorkflowDebugMessages();
   state.agentId = agentId;
   state.agentName = agentDisplayName(agentId);
   els.agentIdInput.value = agentId;
@@ -2409,7 +2545,16 @@ async function publishAgent() {
 }
 
 async function runDebug() {
+  if (!String(state.debugInput ?? "").trim()) return;
   if (!ensureWorkflowValid("run")) return;
+  const runInputText = state.debugInput;
+  const runInput = parseRunInput(runInputText);
+  appendWorkflowChatMessage("user", runInputText);
+  const replyMessageId = appendWorkflowChatMessage("assistant", "", "running");
+  workflowChatPendingReplyId = replyMessageId;
+  updateWorkflowChatMessage(replyMessageId, { contentKey: "workflowRun.thinking", contentValues: {} });
+  state.debugInput = "";
+  els.debugInput.value = "";
   resetNodeStatuses();
   state.timeline = [];
   nodeRunMap = {};
@@ -2426,15 +2571,36 @@ async function runDebug() {
     if (!draftSave.synced) {
       throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
     }
-    await streamBackendSse({ input: parseRunInput(state.debugInput) });
+    await streamBackendSse({ input: runInput });
     backendCompleted = true;
     const failedEvent = state.timeline.find((event) => event.status === "failed");
     if (failedEvent) {
       const message = failedEvent.error || t("run.backendReportedFailure");
       els.runSummary.textContent = t("run.backendFailed", { error: message });
       showToast(t("run.backendFailed", { error: message }), "error");
-    } else if (!pendingResume) {
+      updateWorkflowChatMessage(replyMessageId, {
+        content: message,
+        contentKey: "",
+        status: "failed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
+    } else if (pendingResume) {
+      updateWorkflowChatMessage(replyMessageId, {
+        content: "",
+        contentKey: "run.waitingHuman",
+        contentValues: { prompt: pendingResume.prompt },
+        status: "waiting",
+        nodeCount: workflowChatNodeCount(),
+      });
+    } else {
       els.runSummary.textContent = t("run.backendCompleted");
+      updateWorkflowChatMessage(replyMessageId, {
+        ...workflowChatOutput(),
+        status: "completed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
     }
   } catch (error) {
     const message = error.message ?? String(error);
@@ -2442,10 +2608,23 @@ async function runDebug() {
       els.runSummary.textContent = t("run.backendUnavailable");
       await simulateSseRun();
       els.runSummary.textContent = t("run.localCompletedNoPublish");
+      updateWorkflowChatMessage(replyMessageId, {
+        ...workflowChatOutput(),
+        status: "completed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
     } else {
-      applyClientRunFailure("workflow", parseRunInput(state.debugInput), message);
+      applyClientRunFailure("workflow", runInput, message);
       els.runSummary.textContent = t("run.backendFailed", { error: message });
       showToast(t("run.backendFailed", { error: message }), "error");
+      updateWorkflowChatMessage(replyMessageId, {
+        content: message,
+        contentKey: "",
+        status: "failed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
     }
   } finally {
     setRunBusy("workflow", false);
@@ -2498,6 +2677,11 @@ function setRunBusy(mode, isBusy, nodeId = null) {
   els.runDebugButton.classList.toggle("is-running", isBusy && mode === "workflow");
   els.runDebugButton.setAttribute("aria-busy", String(isBusy && mode === "workflow"));
   els.runDebugButtonLabel.textContent = isBusy && mode === "workflow" ? t("editor.running") : t("editor.debugRun");
+  const workflowRunning = isBusy && mode === "workflow";
+  els.debugInput.disabled = workflowRunning;
+  els.cancelWorkflowRun.disabled = workflowRunning;
+  els.startWorkflowRun.classList.toggle("is-running", workflowRunning);
+  els.workflowRunSendLabel.textContent = workflowRunning ? t("workflowRun.sending") : t("workflowRun.send");
   syncActionAvailability();
 }
 
@@ -2647,17 +2831,72 @@ function renderResumePrompt() {
 }
 
 async function resumeRun(runId, humanInput) {
+  const replyMessageId = workflowChatPendingReplyId;
+  const resumeTimelineStart = state.timeline.length;
   els.runSummary.textContent = t("run.resuming");
   pendingResume = null;
+  if (replyMessageId) {
+    updateWorkflowChatMessage(replyMessageId, {
+      content: "",
+      contentKey: "workflowRun.thinking",
+      contentValues: {},
+      status: "running",
+    });
+    setRunBusy("workflow", true);
+  }
   let backendCompleted = false;
   try {
     const response = await api.resumeRun(runId, humanInput);
     await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
     backendCompleted = true;
-    els.runSummary.textContent = pendingResume ? els.runSummary.textContent : t("run.resumedCompleted");
+    const resumeFailure = state.timeline.slice(resumeTimelineStart).find((event) => event.status === "failed");
+    if (resumeFailure) {
+      const message = resumeFailure.error || t("run.backendReportedFailure");
+      els.runSummary.textContent = t("run.resumeFailed", { error: message });
+      if (replyMessageId) {
+        updateWorkflowChatMessage(replyMessageId, {
+          content: message,
+          contentKey: "",
+          status: "failed",
+          nodeCount: workflowChatNodeCount(),
+        });
+        workflowChatPendingReplyId = null;
+      }
+    } else if (pendingResume) {
+      if (replyMessageId) {
+        updateWorkflowChatMessage(replyMessageId, {
+          content: "",
+          contentKey: "run.waitingHuman",
+          contentValues: { prompt: pendingResume.prompt },
+          status: "waiting",
+          nodeCount: workflowChatNodeCount(),
+        });
+      }
+    } else {
+      els.runSummary.textContent = t("run.resumedCompleted");
+      if (replyMessageId) {
+        updateWorkflowChatMessage(replyMessageId, {
+          ...workflowChatOutput(),
+          status: "completed",
+          nodeCount: workflowChatNodeCount(),
+        });
+        workflowChatPendingReplyId = null;
+      }
+    }
   } catch (error) {
-    els.runSummary.textContent = t("run.resumeFailed", { error: error.message ?? error });
+    const message = error.message ?? String(error);
+    els.runSummary.textContent = t("run.resumeFailed", { error: message });
+    if (replyMessageId) {
+      updateWorkflowChatMessage(replyMessageId, {
+        content: message,
+        contentKey: "",
+        status: "failed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
+    }
   } finally {
+    if (replyMessageId) setRunBusy("workflow", false);
     hasSuccessfulWorkflowRun = successfulBackendRun(state.timeline, backendCompleted, Boolean(pendingResume));
     syncActionAvailability();
   }
@@ -2938,6 +3177,10 @@ function refreshRunSummaryLocale() {
 }
 
 function refreshOpenDialogLocale() {
+  const maximizeKey = workflowChatMaximized ? "workflowRun.minimize" : "workflowRun.maximize";
+  els.maximizeWorkflowRunDialog.setAttribute("aria-label", t(maximizeKey));
+  els.maximizeWorkflowRunDialog.title = t(maximizeKey);
+  els.workflowRunSendLabel.textContent = activeRunMode === "workflow" ? t("workflowRun.sending") : t("workflowRun.send");
   if (els.nodeRunDialog.hidden || !nodeRunDialogNodeId) return;
   const node = state.nodes.find((candidate) => candidate.id === nodeRunDialogNodeId);
   if (!node) return;

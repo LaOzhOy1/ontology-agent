@@ -482,43 +482,49 @@
       </section>
     </div>
 
-    <div id="workflowRunDialog" class="dialog-backdrop" hidden="hidden">
-      <section class="run-dialog" role="dialog" aria-modal="true" aria-labelledby="workflowRunDialogTitle">
-        <div class="dialog-header">
-          <div>
-            <span class="dialog-kicker" data-i18n="workflowRun.kicker">WORKFLOW RUN</span>
-            <h2 id="workflowRunDialogTitle" data-i18n="workflowRun.title">调试整个工作流</h2>
-            <p data-i18n="workflowRun.subtitle">从开始节点执行完整链路，并实时记录每个节点的调用过程。</p>
-          </div>
-          <button id="closeWorkflowRunDialog" class="icon-button dialog-close" type="button" aria-label="关闭" data-i18n-aria-label="common.close">
+    <aside id="workflowRunDialog" class="workflow-debug-panel" role="dialog" aria-modal="false" aria-labelledby="workflowRunDialogTitle" hidden="hidden">
+      <header class="workflow-debug-header">
+        <div class="workflow-debug-heading">
+          <span class="dialog-kicker" data-i18n="workflowRun.kicker">WORKFLOW CHAT</span>
+          <h2 id="workflowRunDialogTitle" data-i18n="workflowRun.previewTitle">调试预览</h2>
+        </div>
+        <div class="workflow-debug-tools">
+          <button id="cancelWorkflowRun" class="icon-button workflow-debug-tool" type="button" aria-label="新对话" title="新对话" data-i18n-aria-label="workflowRun.newConversation" data-i18n-title="workflowRun.newConversation">
+            <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.35-5.65M4 4v5h5" /></svg>
+          </button>
+          <button id="maximizeWorkflowRunDialog" class="icon-button workflow-debug-tool" type="button" aria-label="最大化" title="最大化" data-i18n-aria-label="workflowRun.maximize" data-i18n-title="workflowRun.maximize">
+            <svg viewBox="0 0 24 24"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M8 20H4v-4" /></svg>
+          </button>
+          <button id="closeWorkflowRunDialog" class="icon-button workflow-debug-tool" type="button" aria-label="关闭" data-i18n-aria-label="common.close">
             <svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>
           </button>
         </div>
-        <form id="workflowRunForm" class="run-dialog-form">
-          <div class="run-scope-card workflow-scope">
-            <span class="run-scope-icon"><svg viewBox="0 0 24 24"><path d="M7 6h4v4H7zM13 14h4v4h-4zM11 8h3a2 2 0 0 1 2 2v4M9 10v4a2 2 0 0 0 2 2h2" /></svg></span>
-            <span class="run-scope-copy"><strong data-i18n="workflowRun.scope">运行整个工作流</strong><small data-i18n="workflowRun.scopeDescription">按画布连接关系执行全部节点，支持并行分支与运行时间线。</small></span>
-            <span class="run-scope-tag" data-i18n="workflowRun.fullPath">完整链路</span>
-          </div>
-          <label class="run-input-field" for="debugInput">
-            <span data-i18n="workflowRun.input">工作流输入</span>
-            <textarea id="debugInput" rows="5" placeholder="输入调试内容，支持文本或 JSON" aria-label="工作流调试输入" data-i18n-placeholder="workflowRun.inputPlaceholder" data-i18n-aria-label="workflowRun.input">hello</textarea>
-            <small data-i18n="workflowRun.inputHint">该内容将作为开始节点的输入。</small>
-          </label>
-          <div class="run-dialog-context">
-            <span><span data-i18n="workflowRun.application">应用</span> <strong id="workflowRunAgentMeta">demo-agent</strong></span>
-            <span><span data-i18n="workflowRun.session">会话</span> <strong id="workflowRunSessionMeta">session-a</strong></span>
-          </div>
-          <div class="run-dialog-actions">
-            <button id="cancelWorkflowRun" class="button secondary" type="button" data-i18n="common.cancel">取消</button>
-            <button id="startWorkflowRun" class="button primary" type="submit">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z" /></svg>
-              <span data-i18n="workflowRun.start">开始运行</span>
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
+      </header>
+      <div class="workflow-debug-context">
+        <span><span data-i18n="workflowRun.application">应用</span><strong id="workflowRunAgentMeta">demo-agent</strong></span>
+        <span><span data-i18n="workflowRun.session">会话</span><strong id="workflowRunSessionMeta">session-a</strong></span>
+      </div>
+      <div class="workflow-chat-body">
+        <div id="workflowChatEmpty" class="workflow-chat-empty">
+          <span class="workflow-chat-empty-icon"><svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4zM9 9h6M9 12h4" /></svg></span>
+          <strong data-i18n="workflowRun.emptyTitle">在这里调试完整工作流</strong>
+          <p data-i18n="workflowRun.emptyDescription">发送消息后将执行当前草稿，并在画布与节点面板同步展示调用过程。</p>
+        </div>
+        <div id="workflowChatMessages" class="workflow-chat-messages" role="log" aria-live="polite"></div>
+      </div>
+      <form id="workflowRunForm" class="workflow-chat-composer">
+        <label class="sr-only" for="debugInput" data-i18n="workflowRun.input">工作流输入</label>
+        <textarea id="debugInput" rows="3" placeholder="输入消息，Enter 发送，Shift + Enter 换行" aria-label="工作流调试输入" data-i18n-placeholder="workflowRun.chatPlaceholder" data-i18n-aria-label="workflowRun.input">hello</textarea>
+        <div class="workflow-chat-composer-footer">
+          <span data-i18n="workflowRun.inputHint">该内容将作为开始节点的输入。</span>
+          <button id="startWorkflowRun" class="button primary workflow-chat-send" type="submit">
+            <span class="button-spinner" aria-hidden="true"></span>
+            <svg class="run-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z" /></svg>
+            <span id="workflowRunSendLabel" data-i18n="workflowRun.send">发送</span>
+          </button>
+        </div>
+      </form>
+    </aside>
 
     <div id="nodeRunDialog" class="dialog-backdrop" hidden="hidden">
       <section class="run-dialog node-run-dialog" role="dialog" aria-modal="true" aria-labelledby="nodeRunDialogTitle">

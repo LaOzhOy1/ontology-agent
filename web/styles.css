@@ -3084,6 +3084,312 @@ button.timeline-title:hover {
   animation: dialog-in 170ms ease-out;
 }
 
+.workflow-debug-panel {
+  position: fixed;
+  z-index: 95;
+  top: 72px;
+  right: 14px;
+  bottom: 14px;
+  width: min(430px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: #1c1e22;
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.28), var(--shadow-dialog);
+  animation: workflow-debug-in 170ms ease-out;
+  transition: width 160ms ease;
+}
+
+.workflow-debug-panel.is-maximized {
+  width: min(780px, calc(100vw - 28px));
+}
+
+.workflow-debug-header {
+  min-height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.workflow-debug-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+
+.workflow-debug-heading .dialog-kicker {
+  margin-bottom: 3px;
+  font-size: 8px;
+}
+
+.workflow-debug-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workflow-debug-tool {
+  width: 30px;
+  height: 30px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.workflow-debug-tool:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.workflow-debug-context {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-2);
+  font-size: 9px;
+}
+
+.workflow-debug-context > span {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.workflow-debug-context strong {
+  overflow: hidden;
+  color: var(--text-2);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-weight: 520;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-chat-body {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  background: #181a1e;
+}
+
+.workflow-chat-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(270px, calc(100% - 48px));
+  transform: translate(-50%, -58%);
+  color: var(--muted);
+  text-align: center;
+}
+
+.workflow-chat-empty-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 13px;
+  border: 1px solid rgba(91, 126, 255, 0.24);
+  border-radius: 12px;
+  background: var(--blue-soft);
+  color: #9badff;
+}
+
+.workflow-chat-empty-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.workflow-chat-empty strong {
+  display: block;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.workflow-chat-empty p {
+  margin: 8px 0 0;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.workflow-chat-messages {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 16px 26px;
+  overflow-y: auto;
+}
+
+.workflow-chat-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.workflow-chat-message.user {
+  align-items: flex-end;
+}
+
+.workflow-chat-message-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 3px;
+  color: var(--muted-2);
+  font-size: 8px;
+}
+
+.workflow-chat-identity {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.workflow-chat-bubble {
+  max-width: 88%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: 4px 13px 13px 13px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.workflow-chat-message.user .workflow-chat-bubble {
+  border-color: rgba(91, 126, 255, 0.32);
+  border-radius: 13px 4px 13px 13px;
+  background: rgba(67, 99, 219, 0.26);
+  color: #e4e9ff;
+}
+
+.workflow-chat-message.failed .workflow-chat-bubble {
+  border-color: rgba(236, 109, 118, 0.3);
+  background: rgba(236, 109, 118, 0.09);
+  color: #f1a4aa;
+}
+
+.workflow-chat-message.waiting .workflow-chat-bubble {
+  border-color: rgba(216, 169, 79, 0.3);
+  background: rgba(216, 169, 79, 0.08);
+}
+
+.workflow-chat-thinking {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+  border: 1.5px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: node-running-spin 0.8s linear infinite;
+}
+
+.workflow-chat-trace-link {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: #8fa4ff;
+  font-size: 9px;
+}
+
+.workflow-chat-trace-link:hover {
+  color: #b1beff;
+}
+
+.workflow-chat-composer {
+  margin: 0 12px 12px;
+  padding: 9px 10px 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 13px;
+  background: #25272c;
+  box-shadow: 0 -12px 34px rgba(0, 0, 0, 0.16);
+}
+
+.workflow-chat-composer:focus-within {
+  border-color: var(--blue-border);
+  box-shadow: 0 0 0 2px rgba(91, 126, 255, 0.1);
+}
+
+.workflow-chat-composer textarea {
+  width: 100%;
+  min-height: 62px;
+  max-height: 180px;
+  padding: 3px 2px 8px;
+  resize: none;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.workflow-chat-composer textarea:focus {
+  box-shadow: none;
+}
+
+.workflow-chat-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.workflow-chat-composer-footer > span {
+  color: var(--muted-2);
+  font-size: 8px;
+}
+
+.workflow-chat-send {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 10px;
+}
+
+@keyframes workflow-debug-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 720px) {
+  .workflow-debug-panel,
+  .workflow-debug-panel.is-maximized {
+    top: 58px;
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+  }
+
+  .workflow-debug-tool:nth-child(2) {
+    display: none;
+  }
+}
+
 .node-run-dialog {
   width: min(520px, calc(100vw - 48px));
 }
