@@ -69,6 +69,21 @@ func (s *Service) GetDraft(ctx context.Context, agentID string) (*dto.AgentDefin
 	if err != nil {
 		return nil, err
 	}
+	return s.toDTO(definition), nil
+}
+
+// GetRunnableDraft returns the editable draft only when it satisfies all
+// runtime constraints. Editing APIs intentionally allow incomplete drafts so
+// autosave never destroys in-progress work.
+func (s *Service) GetRunnableDraft(ctx context.Context, agentID string) (*dto.AgentDefinition, error) {
+	repo, err := s.draftRepo()
+	if err != nil {
+		return nil, err
+	}
+	definition, err := repo.GetDraft(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.validate(definition); err != nil {
 		return nil, err
 	}
@@ -83,9 +98,6 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	}
 	definition := s.toModel(request.Definition)
 	definition.ID = agentID
-	if err := s.validate(&definition); err != nil {
-		return nil, err
-	}
 	if err := repo.UpdateDraft(ctx, agentID, definition); err != nil {
 		return nil, err
 	}
@@ -97,6 +109,13 @@ func (s *Service) Publish(ctx context.Context, agentID string) (*dto.Version, er
 	repo, err := s.draftRepo()
 	if err != nil {
 		return nil, err
+	}
+	draft, err := repo.GetDraft(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validate(draft); err != nil {
+		return nil, fmt.Errorf("draft is not publishable: %w", err)
 	}
 	record, err := repo.Publish(ctx, agentID)
 	if err != nil {

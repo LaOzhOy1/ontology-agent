@@ -28,10 +28,16 @@ const (
 	forErrorRemoveAbnormal = "remove-abnormal-output"
 )
 
-// DSLReader provides validated workflow definitions.
+// DSLReader provides published definitions and editable drafts. Implementations
+// that distinguish editable from runnable drafts should also implement
+// runnableDraftReader so execution never bypasses runtime validation.
 type DSLReader interface {
 	GetDefinition(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error)
 	GetDraft(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error)
+}
+
+type runnableDraftReader interface {
+	GetRunnableDraft(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error)
 }
 
 // AgentRunner executes one agent node and resumes suspended ones.
@@ -227,6 +233,9 @@ func (s *Service) loadDefinition(
 ) (*agentdsldto.AgentDefinition, error) {
 	switch definitionSource {
 	case agentrunmodel.DefinitionSourceDraft:
+		if reader, ok := s.dslReader.(runnableDraftReader); ok {
+			return reader.GetRunnableDraft(ctx, agentID)
+		}
 		return s.dslReader.GetDraft(ctx, agentID)
 	case agentrunmodel.DefinitionSourcePublished:
 		return s.dslReader.GetDefinition(ctx, agentID)
