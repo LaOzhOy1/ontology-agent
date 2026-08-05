@@ -111,12 +111,30 @@ func (a *Adapter) doChat(
 		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 			return nil, fmt.Errorf("decode deepseek response: %w", err)
 		}
+		if len(result.Choices) > 0 {
+			if err := validateCompletedFinishReason(result.Choices[0].FinishReason); err != nil {
+				return nil, err
+			}
+		}
 		if onTextDelta != nil && len(result.Choices) > 0 && result.Choices[0].Message.Content != "" {
 			onTextDelta(result.Choices[0].Message.Content)
 		}
 		return &result, nil
 	}
 	return decodeOpenAIChatStream(response.Body, onTextDelta)
+}
+
+func validateCompletedFinishReason(reason string) error {
+	switch reason {
+	case "", "stop", "tool_calls":
+		return nil
+	case "length":
+		return fmt.Errorf("deepseek response stopped because the token limit was reached")
+	case "content_filter":
+		return fmt.Errorf("deepseek response stopped by the provider content filter")
+	default:
+		return fmt.Errorf("deepseek response stopped with unsupported finish reason %q", reason)
+	}
 }
 
 func decodeDeepSeekHTTPError(response *http.Response) error {
@@ -339,7 +357,8 @@ type openAIChatResponse struct {
 }
 
 type openAIChatChoice struct {
-	Message openAIChatMessage `json:"message"`
+	Message      openAIChatMessage `json:"message"`
+	FinishReason string            `json:"finish_reason"`
 }
 
 type openAIChatStreamChunk struct {
