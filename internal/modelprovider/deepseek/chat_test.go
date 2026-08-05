@@ -5,11 +5,136 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"ontofly/internal/agentrun/dto"
 	"ontofly/internal/modelprovider"
 )
+
+func TestDeepSeekAdapterStreamsTextDeltas(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if !request.Stream || r.Header.Get("Accept") != "text/event-stream" {
+			t.Fatalf("stream request = %#v, accept = %q", request, r.Header.Get("Accept"))
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		for _, data := range []string{
+			`{"choices":[{"delta":{"role":"assistant","content":"你"}}]}`,
+			`{"choices":[{"delta":{"content":"好"}}]}`,
+			`{"choices":[{"delta":{"content":"！"},"finish_reason":"stop"}]}`,
+		} {
+			_, _ = w.Write([]byte("data: " + data + "\n\n"))
+			flusher.Flush()
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	deltas := []string{}
+	response, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:      dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages:    []dto.Message{{Role: "user", Content: "hello"}},
+		OnTextDelta: func(delta string) { deltas = append(deltas, delta) },
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+	if response.Text != "你好！" {
+		t.Fatalf("response text = %q, want 你好！", response.Text)
+	}
+	if !reflect.DeepEqual(deltas, []string{"你", "好", "！"}) {
+		t.Fatalf("deltas = %#v", deltas)
+	}
+}
+
+func TestDeepSeekAdapterAssemblesStreamedToolCall(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " +
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"current_","arguments":"{\"zone\":"}}]}}]}` + "\n\n"))
+		_, _ = w.Write([]byte("data: " +
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"time","arguments":"\"UTC\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	response, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "time"}},
+		Tools: []dto.ToolDefinition{{
+			Name: "current_time", Parameters: map[string]any{"type": "object"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+	if len(response.ToolCalls) != 1 || response.ToolCalls[0].Name != "current_time" || response.ToolCalls[0].ID != "call-1" {
+		t.Fatalf("tool calls = %#v", response.ToolCalls)
+	}
+	if response.ToolCalls[0].Arguments["zone"] != "UTC" {
+		t.Fatalf("tool arguments = %#v", response.ToolCalls[0].Arguments)
+	}
+}
+
+func TestDeepSeekAdapterReturnsMidStreamProviderError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n\n"))
+		_, _ = w.Write([]byte(`data: {"error":{"message":"quota exceeded"}}` + "\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "hello"}},
+	})
+	if err == nil || err.Error() != "deepseek stream failed: quota exceeded" {
+		t.Fatalf("Invoke error = %v", err)
+	}
+}
+
+func TestDeepSeekAdapterRejectsTruncatedStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "hello"}},
+	})
+	if err == nil || err.Error() != "deepseek stream terminated before completion" {
+		t.Fatalf("Invoke error = %v", err)
+	}
+}
+
+func TestDeepSeekAdapterRejectsTokenLimitFinish(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}` + "\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "hello"}},
+	})
+	if err == nil || err.Error() != "deepseek stream stopped because the token limit was reached" {
+		t.Fatalf("Invoke error = %v", err)
+	}
+}
 
 func newTestAdapter(t *testing.T, server *httptest.Server) *Adapter {
 	t.Helper()

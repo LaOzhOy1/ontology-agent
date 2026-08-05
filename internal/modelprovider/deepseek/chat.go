@@ -2,6 +2,7 @@
 package deepseek
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -47,6 +48,7 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		Temperature: request.Config.Temperature,
 		MaxTokens:   8192,
 		Tools:       toOpenAITools(request.Tools),
+		Stream:      true,
 	}
 	if len(payload.Tools) > 0 {
 		payload.ToolChoice = "auto"
@@ -56,8 +58,8 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		payload.ReasoningEffort = "high"
 	}
 
-	var response openAIChatResponse
-	if err := a.doJSON(ctx, http.MethodPost, "/chat/completions", payload, &response); err != nil {
+	response, err := a.doChat(ctx, payload, request.OnTextDelta)
+	if err != nil {
 		return nil, err
 	}
 	if len(response.Choices) == 0 {
@@ -75,6 +77,147 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		return nil, fmt.Errorf("deepseek response did not contain text")
 	}
 	return &dto.RunAgentResponse{Text: message.Content}, nil
+}
+
+func (a *Adapter) doChat(
+	ctx context.Context,
+	payload openAIChatRequest,
+	onTextDelta dto.TextDeltaHandler,
+) (*openAIChatResponse, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode deepseek request: %w", err)
+	}
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, a.BaseURL()+"/chat/completions", bytes.NewReader(encoded),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create deepseek request: %w", err)
+	}
+	request.Header.Set("accept", "text/event-stream")
+	request.Header.Set("authorization", "Bearer "+a.APIKey())
+	request.Header.Set("content-type", "application/json")
+
+	response, err := a.httpClient.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("send deepseek request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, decodeDeepSeekHTTPError(response)
+	}
+	if !strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
+		var result openAIChatResponse
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			return nil, fmt.Errorf("decode deepseek response: %w", err)
+		}
+		if onTextDelta != nil && len(result.Choices) > 0 && result.Choices[0].Message.Content != "" {
+			onTextDelta(result.Choices[0].Message.Content)
+		}
+		return &result, nil
+	}
+	return decodeOpenAIChatStream(response.Body, onTextDelta)
+}
+
+func decodeDeepSeekHTTPError(response *http.Response) error {
+	responseBody, readErr := io.ReadAll(response.Body)
+	if readErr != nil {
+		return fmt.Errorf("read deepseek error response: %w", readErr)
+	}
+	var providerError struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(responseBody, &providerError)
+	if providerError.Error.Message != "" {
+		return fmt.Errorf("deepseek request failed with status %d: %s", response.StatusCode, providerError.Error.Message)
+	}
+	return fmt.Errorf("deepseek request failed with status %d", response.StatusCode)
+}
+
+func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) (*openAIChatResponse, error) {
+	var content strings.Builder
+	toolCalls := map[int]*openAIToolCall{}
+	sawChoice := false
+	completed := false
+	doneReceived := false
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			doneReceived = true
+			break
+		}
+		var chunk openAIChatStreamChunk
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			return nil, fmt.Errorf("decode deepseek stream chunk: %w", err)
+		}
+		if chunk.Error.Message != "" {
+			return nil, fmt.Errorf("deepseek stream failed: %s", chunk.Error.Message)
+		}
+		for _, choice := range chunk.Choices {
+			sawChoice = true
+			switch choice.FinishReason {
+			case "", "null":
+			case "stop", "tool_calls":
+				completed = true
+			case "length":
+				return nil, fmt.Errorf("deepseek stream stopped because the token limit was reached")
+			case "content_filter":
+				return nil, fmt.Errorf("deepseek stream stopped by the provider content filter")
+			default:
+				return nil, fmt.Errorf("deepseek stream stopped with unsupported finish reason %q", choice.FinishReason)
+			}
+			if choice.Delta.Content != "" {
+				content.WriteString(choice.Delta.Content)
+				if onTextDelta != nil {
+					onTextDelta(choice.Delta.Content)
+				}
+			}
+			for _, fragment := range choice.Delta.ToolCalls {
+				call := toolCalls[fragment.Index]
+				if call == nil {
+					call = &openAIToolCall{}
+					toolCalls[fragment.Index] = call
+				}
+				call.ID += fragment.ID
+				if fragment.Type != "" {
+					call.Type = fragment.Type
+				}
+				call.Function.Name += fragment.Function.Name
+				call.Function.Arguments += fragment.Function.Arguments
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil && !completed {
+		return nil, fmt.Errorf("read deepseek stream: %w", err)
+	}
+	if !sawChoice {
+		return nil, fmt.Errorf("deepseek stream did not contain choices")
+	}
+	if !doneReceived && !completed {
+		return nil, fmt.Errorf("deepseek stream terminated before completion")
+	}
+
+	indices := make([]int, 0, len(toolCalls))
+	for index := range toolCalls {
+		indices = append(indices, index)
+	}
+	sort.Ints(indices)
+	message := openAIChatMessage{Role: "assistant", Content: content.String()}
+	for _, index := range indices {
+		message.ToolCalls = append(message.ToolCalls, *toolCalls[index])
+	}
+	return &openAIChatResponse{Choices: []openAIChatChoice{{Message: message}}}, nil
 }
 
 // ListModels discovers model IDs exposed by the configured provider.
@@ -154,6 +297,7 @@ type openAIChatRequest struct {
 	ToolChoice      string                 `json:"tool_choice,omitempty"`
 	Thinking        *openAIThinkingOptions `json:"thinking,omitempty"`
 	ReasoningEffort string                 `json:"reasoning_effort,omitempty"`
+	Stream          bool                   `json:"stream"`
 }
 
 type openAIThinkingOptions struct {
@@ -191,9 +335,33 @@ type openAIFunctionCall struct {
 }
 
 type openAIChatResponse struct {
+	Choices []openAIChatChoice `json:"choices"`
+}
+
+type openAIChatChoice struct {
+	Message openAIChatMessage `json:"message"`
+}
+
+type openAIChatStreamChunk struct {
 	Choices []struct {
-		Message openAIChatMessage `json:"message"`
+		Delta        openAIChatStreamDelta `json:"delta"`
+		FinishReason string                `json:"finish_reason"`
 	} `json:"choices"`
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+type openAIChatStreamDelta struct {
+	Content   string                     `json:"content"`
+	ToolCalls []openAIChatStreamToolCall `json:"tool_calls"`
+}
+
+type openAIChatStreamToolCall struct {
+	Index    int                `json:"index"`
+	ID       string             `json:"id"`
+	Type     string             `json:"type"`
+	Function openAIFunctionCall `json:"function"`
 }
 
 type openAIModelsResponse struct {

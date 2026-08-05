@@ -24,21 +24,21 @@ discovery:
 models:
   - id: deepseek-v4-flash
     label: DeepSeek V4 Flash
-    capabilities: { tools: true, reasoning: true }
+    capabilities: { tools: true, reasoning: true, streaming: true }
     parameters:
       temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
   - id: deepseek-v4-pro
     label: DeepSeek V4 Pro
-    capabilities: { tools: true, reasoning: true }
+    capabilities: { tools: true, reasoning: true, streaming: true }
     parameters:
       temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
   - id: deepseek-chat
     label: DeepSeek Chat
-    capabilities: { tools: true, reasoning: false }
+    capabilities: { tools: true, reasoning: false, streaming: true }
     parameters:
       temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
   - id: deepseek-reasoner
     label: DeepSeek Reasoner
-    capabilities: { tools: true, reasoning: true }
+    capabilities: { tools: true, reasoning: true, streaming: true }
     parameters:
       temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 1 }
