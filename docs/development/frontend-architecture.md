@@ -35,7 +35,7 @@ web/
 - 固定界面文案必须通过 `i18n.js` 的 key 使用，不在业务逻辑中编写中英文条件分支；
 - Provider 表单只消费 `model-providers.js` 输出的通用字段；
 - 纯数据转换不得读写 DOM，应放入独立模块并可由 Node 直接测试；
-- Code、If/Else、For 等节点必须复用 `variable-selectors.js`；选择器只展示当前节点的传递上游变量与 `sys.input`，不得暴露尚未执行的下游节点；
+- Code、If/Else、For 等节点必须复用 `variable-selectors.js`；选择器只展示当前节点的传递上游变量与 `sys.input`，不得暴露尚未执行的下游节点；完整图校验也必须拒绝下游或无关根路径；
 - If/Else 的主要配置入口是 `if-else-editor.js` 提供的可视化编辑器，`app.js` 只注入状态和生命周期回调，不得重新实现条件 DOM 或使用 JSON 作为主要编辑方式；
 - 工作流运行前约束统一由 `workflow-validation.js` 返回结构化 issue，视图层只负责本地化、定位节点和展示问题，不得复制校验规则；
 - 画布交互必须遵守 [工作流画布交互规范](canvas-interactions.md)，节点、连线和拖入操作共享工作流坐标；
