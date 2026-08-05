@@ -17,3 +17,18 @@ export function findWorkflowEndOutput(timeline = [], nodes = []) {
   }
   return { found: true, value: completed.output_json };
 }
+
+// Incremental model text is a valid preview only for the canonical linear
+// Trigger -> Agent -> End chatflow. Every richer topology waits for the
+// completed End event so nested or transformed output cannot leak into chat.
+export function findStreamingReplyNode(nodes = [], edges = []) {
+  if (nodes.length !== 3 || edges.length !== 2) return null;
+  const trigger = nodes.find((node) => node.type === "trigger");
+  const agent = nodes.find((node) => node.type === "agent");
+  const end = nodes.find((node) => node.type === "end");
+  if (!trigger || !agent || !end) return null;
+  const connections = new Set(edges.map((edge) => `${edge.source}->${edge.target}`));
+  return connections.has(`${trigger.id}->${agent.id}`) && connections.has(`${agent.id}->${end.id}`)
+    ? agent.id
+    : null;
+}
