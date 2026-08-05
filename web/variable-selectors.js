@@ -22,10 +22,12 @@ export function formatSelector(selector) {
   return normalizeSelector(selector).join(".");
 }
 
-export function variableSuggestions(nodes, currentNodeId = "") {
+export function variableSuggestions(nodes, currentNodeId = "", edges = null) {
   const suggestions = [{ selector: ["sys", "input"], type: "any" }];
+  const upstream = Array.isArray(edges) ? upstreamNodeIDs(edges, currentNodeId) : null;
   for (const node of nodes ?? []) {
     if (!node?.id || node.id === currentNodeId) continue;
+    if (upstream && !upstream.has(node.id)) continue;
     if (node.type === "trigger") {
       suggestions.push({ selector: [node.id], type: "any" });
       continue;
@@ -50,4 +52,24 @@ export function variableSuggestions(nodes, currentNodeId = "") {
     suggestions.push({ selector: [node.id], type: node.type === "agent" ? "string" : "any" });
   }
   return suggestions;
+}
+
+export function upstreamNodeIDs(edges = [], currentNodeId = "") {
+  const predecessors = new Map();
+  for (const edge of edges) {
+    const source = edge.source ?? edge.from;
+    const target = edge.target ?? edge.to;
+    if (!source || !target) continue;
+    if (!predecessors.has(target)) predecessors.set(target, []);
+    predecessors.get(target).push(source);
+  }
+  const result = new Set();
+  const queue = [...(predecessors.get(currentNodeId) ?? [])];
+  while (queue.length) {
+    const nodeID = queue.shift();
+    if (!nodeID || result.has(nodeID)) continue;
+    result.add(nodeID);
+    queue.push(...(predecessors.get(nodeID) ?? []));
+  }
+  return result;
 }

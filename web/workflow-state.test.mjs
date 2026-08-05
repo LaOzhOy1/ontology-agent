@@ -70,3 +70,22 @@ test("draft edges preserve If/Else source handles", () => {
   assert.deepEqual(payload.dsl.viewport, { x: -125, y: 48, zoom: 1.25 });
   assert.deepEqual(payload.dsl.nodes[1].position, { x: 10, y: 0 });
 });
+
+test("If/Else normalization keeps a variable comparison selector", () => {
+  const config = normalizeNodeConfig({
+    type: "if_else",
+    if_else_config: {
+      cases: [{
+        id: "qualified",
+        conditions: [{
+          selector: ["score", "value"],
+          operator: ">=",
+          value_selector: ["threshold", "value"],
+        }],
+      }],
+      else_case_id: "else",
+    },
+  });
+  assert.deepEqual(config.cases[0].conditions[0].value_selector, ["threshold", "value"]);
+  assert.equal(Object.prototype.hasOwnProperty.call(config.cases[0].conditions[0], "value"), false);
+});

@@ -1,3 +1,5 @@
+import { conditionOperatorNeedsValue, isSupportedConditionOperator } from "./if-else-config.js";
+
 const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "for", "end"]);
 const VALUE_TYPES = new Set(["any", "null", "boolean", "number", "string", "list", "map"]);
 const ERROR_MODES = new Set(["terminated", "continue-on-error", "remove-abnormal-output"]);
@@ -234,7 +236,12 @@ function validateIfElse(nodeID, config, issues) {
       continue;
     }
     for (const condition of conditionCase.conditions) {
-      if (!Array.isArray(condition.selector) || condition.selector.length === 0 || !String(condition.operator ?? "").trim()) {
+      const operator = String(condition.operator ?? "").trim().toLowerCase();
+      const hasValueSelector = Array.isArray(condition.value_selector) && condition.value_selector.length > 0;
+      const hasLiteral = Object.prototype.hasOwnProperty.call(condition, "value");
+      if (!Array.isArray(condition.selector) || condition.selector.length === 0 ||
+          !isSupportedConditionOperator(operator) ||
+          (conditionOperatorNeedsValue(operator) && !hasValueSelector && !hasLiteral)) {
         addIssue(issues, "config.ifElse.condition", nodeID, { case: caseID || "—" });
       }
     }
