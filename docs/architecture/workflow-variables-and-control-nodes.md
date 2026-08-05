@@ -100,6 +100,7 @@ function main(inputs) {
 前端使用 Dify 风格的可视化条件行，不以 JSON 文本作为主要入口。每行由“变量选择器 / 类型化运算符 / 比较值”组成：
 
 - 变量类型决定可用运算符，例如 Number 支持大小比较，String 支持包含与前后缀，List/Map 支持包含与空值判断；
+- 旧 DSL 的 `greater_than`、`equals`、`starts_with` 等后端别名在打开草稿时统一归一化为界面 canonical 运算符，避免历史工作流被误拦截；
 - 比较值可以是类型化固定值，也可以通过 `value_selector` 引用另一个上游变量；
 - `empty`、`not empty`、`exists`、`not exists` 为一元运算符，不保存比较值；
 - 同一分支内支持 `and` / `or`，分支保持从上到下的短路匹配顺序；
