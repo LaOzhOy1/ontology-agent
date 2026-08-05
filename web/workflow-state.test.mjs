@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { modelSelectionNeedsReconciliation, setModelProviders } from "./model-providers.js";
 import { draftPayload, normalizeNodeConfig, toDslNode } from "./workflow-state.js";
+import { nodeConfigurationIssues } from "./workflow-validation.js";
 
 test("restoring a draft preserves its provider before the catalog loads", () => {
   setModelProviders([]);
@@ -88,4 +89,16 @@ test("If/Else normalization keeps a variable comparison selector", () => {
   });
   assert.deepEqual(config.cases[0].conditions[0].value_selector, ["threshold", "value"]);
   assert.equal(Object.prototype.hasOwnProperty.call(config.cases[0].conditions[0], "value"), false);
+});
+
+test("If/Else normalization does not manufacture an undefined literal", () => {
+  const config = normalizeNodeConfig({
+    type: "if_else",
+    if_else_config: {
+      cases: [{ id: "qualified", conditions: [{ selector: ["score"], operator: "greater_than" }] }],
+      else_case_id: "else",
+    },
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(config.cases[0].conditions[0], "value"), false);
+  assert.ok(nodeConfigurationIssues({ id: "route", type: "if_else", config }).some((issue) => issue.code === "config.ifElse.condition"));
 });
