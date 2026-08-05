@@ -517,20 +517,57 @@ function renderAgentCard(agent) {
 
 function spaceEmptyState(noAgentsAtAll) {
   const wrapper = document.createElement("div");
-  wrapper.className = "empty-card";
-  wrapper.innerHTML = `
-    <div class="empty-card-inner">
-      <div class="empty-icon">
-        <svg viewBox="0 0 24 24"><path d="${noAgentsAtAll ? "M12 5v14M5 12h14" : "M5 6h14M7 10h10M9 14h6M10 18h4"}"></path></svg>
+  wrapper.className = `empty-card${noAgentsAtAll ? " welcome-empty-card" : ""}`;
+  if (!noAgentsAtAll) {
+    wrapper.innerHTML = `
+      <div class="empty-card-inner">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24"><path d="M5 6h14M7 10h10M9 14h6M10 18h4"></path></svg>
+        </div>
+        <h3></h3>
+        <p></p>
       </div>
+    `;
+    wrapper.querySelector("h3").textContent = t("space.emptySearchTitle");
+    wrapper.querySelector("p").textContent = t("space.emptySearchDescription");
+    return wrapper;
+  }
+  wrapper.innerHTML = `
+    <div class="empty-card-inner welcome-card-inner">
+      <div class="empty-icon welcome-icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="7" width="14" height="11" rx="3"></rect>
+          <path d="M12 4v3M9 12h.01M15 12h.01M9 15h6"></path>
+        </svg>
+      </div>
+      <span class="welcome-kicker"></span>
       <h3></h3>
       <p></p>
+      <div class="welcome-steps">
+        <div class="welcome-step"><span>1</span><div><strong></strong><small></small></div></div>
+        <div class="welcome-step"><span>2</span><div><strong></strong><small></small></div></div>
+        <div class="welcome-step"><span>3</span><div><strong></strong><small></small></div></div>
+      </div>
+      <button class="button primary empty-create-button" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+        <span></span>
+      </button>
     </div>
   `;
-  wrapper.querySelector("h3").textContent = t(noAgentsAtAll ? "space.emptyFirstTitle" : "space.emptySearchTitle");
-  wrapper.querySelector("p").textContent = noAgentsAtAll
-    ? t("space.emptyFirstDescription")
-    : t("space.emptySearchDescription");
+  wrapper.querySelector(".welcome-kicker").textContent = t("space.welcomeKicker");
+  wrapper.querySelector("h3").textContent = t("space.emptyFirstTitle");
+  wrapper.querySelector("p").textContent = t("space.emptyFirstDescription");
+  const steps = wrapper.querySelectorAll(".welcome-step");
+  [
+    ["space.welcomeStepCreate", "space.welcomeStepCreateHint"],
+    ["space.welcomeStepConfigure", "space.welcomeStepConfigureHint"],
+    ["space.welcomeStepRun", "space.welcomeStepRunHint"],
+  ].forEach(([titleKey, hintKey], index) => {
+    steps[index].querySelector("strong").textContent = t(titleKey);
+    steps[index].querySelector("small").textContent = t(hintKey);
+  });
+  wrapper.querySelector(".empty-create-button span").textContent = t("space.createFirst");
+  wrapper.querySelector(".empty-create-button").addEventListener("click", openCreateDialog);
   return wrapper;
 }
 
