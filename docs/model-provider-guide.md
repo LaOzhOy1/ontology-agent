@@ -58,6 +58,10 @@ internal/agentrun/
 
 `agentrun` 不得包含厂商 HTTP 请求结构；厂商适配器不得负责工作流调度、会话持久化或工具执行。
 
+启用流式能力的 Chat Provider 默认发起厂商流式请求，并通过 `InvokeRequest.OnTextDelta` 向运行时回传文本片段。Adapter 仍必须拼接并返回完整 `RunAgentResponse.Text`；增量回调只用于实时展示，不能代替节点最终输出、会话持久化或调用日志。工具调用分片必须在 Adapter 内按厂商协议组装完成后再交给工具循环；进入下一轮模型调用前，运行时通过 `OnTextReset` 丢弃工具选择轮的临时文本。推理过程字段不得作为回答文本透传。
+
+厂商流只有收到 `[DONE]` 或受支持的完成原因（`stop`、`tool_calls`）才能成功。部分内容后直接 EOF、流内错误、`length`、内容过滤或未知完成原因都必须使节点失败，禁止把截断文本写入 Session、End 输出或调用日志。
+
 ## 4. Manifest 约束
 
 每个清单至少包含：
@@ -82,7 +86,7 @@ discovery:
 
 models:
   - id: model-id
-    capabilities: { tools: true, reasoning: false }
+    capabilities: { tools: true, reasoning: false, streaming: true }
     parameters:
       temperature: { supported: true, type: number, min: 0, max: 2, step: 0.1, default: 0.3 }
 ```
@@ -150,7 +154,7 @@ models:
       "models": [
         {
           "id": "deepseek-v4-flash",
-          "capabilities": { "tools": true, "reasoning": true },
+          "capabilities": { "tools": true, "reasoning": true, "streaming": true },
           "metadata_source": "manifest"
         }
       ]
