@@ -211,6 +211,21 @@ func TestDraftDebugRunsUseDraftDefinition(t *testing.T) {
 	}
 }
 
+func TestDraftDebugPrefersRunnableDraftValidation(t *testing.T) {
+	reader := &validatingDraftReader{
+		staticDSLReader: staticDSLReader{definition: validWorkflowDefinition()},
+		err:             fmt.Errorf("draft configuration is incomplete"),
+	}
+	service := New(reader, &recordingAgentRunner{responseText: "unused"}, nil)
+
+	if _, err := service.RunDraft(context.Background(), "demo-agent", workflowdto.RunRequest{Input: "hello"}); err == nil {
+		t.Fatal("RunDraft should return the runnable draft validation error")
+	}
+	if reader.calls != 1 {
+		t.Fatalf("GetRunnableDraft calls = %d, want 1", reader.calls)
+	}
+}
+
 func TestRunPassesSessionIDToAgentNode(t *testing.T) {
 	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
 	agentRunner := &recordingAgentRunner{responseText: "agent:hello"}
@@ -253,6 +268,17 @@ func TestRunRecordsTraceEvents(t *testing.T) {
 type staticDSLReader struct {
 	definition *agentdsldto.AgentDefinition
 	draft      *agentdsldto.AgentDefinition
+}
+
+type validatingDraftReader struct {
+	staticDSLReader
+	err   error
+	calls int
+}
+
+func (r *validatingDraftReader) GetRunnableDraft(context.Context, string) (*agentdsldto.AgentDefinition, error) {
+	r.calls++
+	return nil, r.err
 }
 
 func (r staticDSLReader) GetDefinition(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error) {
