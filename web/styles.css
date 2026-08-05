@@ -3302,6 +3302,25 @@ button.timeline-title:hover {
   animation: node-running-spin 0.8s linear infinite;
 }
 
+.workflow-chat-content.is-typing::after {
+  display: inline-block;
+  width: 1px;
+  height: 1.15em;
+  margin: 0 0 -0.15em 2px;
+  background: #9badff;
+  content: "";
+  animation: workflow-chat-caret 0.8s steps(1, end) infinite;
+}
+
+@keyframes workflow-chat-caret {
+  0%, 48% {
+    opacity: 1;
+  }
+  49%, 100% {
+    opacity: 0;
+  }
+}
+
 .workflow-chat-trace-link {
   padding: 0 3px;
   border: 0;

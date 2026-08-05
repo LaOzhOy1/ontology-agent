@@ -10,7 +10,11 @@ import {
   setModelProviders,
 } from "./model-providers.js";
 import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
-import { countCompletedWorkflowNodes, findWorkflowEndOutput } from "./workflow-debug-chat.js";
+import {
+  countCompletedWorkflowNodes,
+  findStreamingReplyNode,
+  findWorkflowEndOutput,
+} from "./workflow-debug-chat.js";
 import { demoModeEnabled, successfulBackendRun } from "./run-policy.js";
 import { currentLocale, setLocale, supportedLocales, t, translatePage } from "./i18n.js";
 import {
@@ -240,6 +244,7 @@ let workflowChatMessages = [];
 let workflowChatMessageSequence = 0;
 let workflowChatMaximized = false;
 let workflowChatPendingReplyId = null;
+let workflowChatStreamNodeId = null;
 
 let agentSummaries = [];
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
@@ -664,6 +669,7 @@ function resetWorkflowDebugMessages() {
   workflowChatMessages = [];
   workflowChatMessageSequence = 0;
   workflowChatPendingReplyId = null;
+  workflowChatStreamNodeId = null;
   renderWorkflowDebugChat();
 }
 
@@ -732,6 +738,7 @@ function renderWorkflowDebugChat() {
   for (const message of workflowChatMessages) {
     const article = document.createElement("article");
     article.className = `workflow-chat-message ${message.role} ${message.status}`.trim();
+    article.dataset.messageId = message.id;
 
     const header = document.createElement("div");
     header.className = "workflow-chat-message-header";
@@ -745,13 +752,16 @@ function renderWorkflowDebugChat() {
 
     const bubble = document.createElement("div");
     bubble.className = "workflow-chat-bubble";
-    if (message.status === "running") {
+    const hasStreamingContent = message.status === "running" && !message.contentKey && message.content !== "";
+    if (message.status === "running" && !hasStreamingContent) {
       const spinner = document.createElement("span");
       spinner.className = "workflow-chat-thinking";
       spinner.setAttribute("aria-hidden", "true");
       bubble.append(spinner);
     }
     const content = document.createElement("span");
+    content.className = "workflow-chat-content";
+    if (hasStreamingContent) content.classList.add("is-typing");
     if (message.contentKey) {
       content.textContent = t(message.contentKey, message.contentValues);
     } else {
@@ -787,6 +797,36 @@ function workflowChatOutput() {
     return { content: "", contentKey: "workflowRun.completedNoOutput", contentValues: {} };
   }
   return { content: output.value, contentKey: "", contentValues: {} };
+}
+
+function appendWorkflowChatDelta(event) {
+  if (!workflowChatPendingReplyId || event.node_id !== workflowChatStreamNodeId || !event.delta) return;
+  const message = workflowChatMessages.find((candidate) => candidate.id === workflowChatPendingReplyId);
+  if (!message || message.status !== "running") return;
+  message.content = `${message.contentKey ? "" : message.content ?? ""}${event.delta}`;
+  message.contentKey = "";
+  message.contentValues = {};
+  const article = els.workflowChatMessages.querySelector(
+    `[data-message-id="${CSS.escape(workflowChatPendingReplyId)}"]`,
+  );
+  const bubble = article?.querySelector(".workflow-chat-bubble");
+  bubble?.querySelector(".workflow-chat-thinking")?.remove();
+  const content = bubble?.querySelector(".workflow-chat-content");
+  if (content) {
+    content.textContent = message.content;
+    content.classList.add("is-typing");
+  }
+  els.workflowChatMessages.scrollTop = els.workflowChatMessages.scrollHeight;
+}
+
+function resetWorkflowChatDelta(event) {
+  if (!workflowChatPendingReplyId || event.node_id !== workflowChatStreamNodeId) return;
+  updateWorkflowChatMessage(workflowChatPendingReplyId, {
+    content: "",
+    contentKey: "workflowRun.thinking",
+    contentValues: {},
+    status: "running",
+  });
 }
 
 async function handleCreateAction(action) {
@@ -2552,6 +2592,7 @@ async function runDebug() {
   appendWorkflowChatMessage("user", runInputText);
   const replyMessageId = appendWorkflowChatMessage("assistant", "", "running");
   workflowChatPendingReplyId = replyMessageId;
+  workflowChatStreamNodeId = findStreamingReplyNode(state.nodes, state.edges);
   updateWorkflowChatMessage(replyMessageId, { contentKey: "workflowRun.thinking", contentValues: {} });
   state.debugInput = "";
   els.debugInput.value = "";
@@ -2585,6 +2626,7 @@ async function runDebug() {
         nodeCount: workflowChatNodeCount(),
       });
       workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
     } else if (pendingResume) {
       updateWorkflowChatMessage(replyMessageId, {
         content: "",
@@ -2601,6 +2643,7 @@ async function runDebug() {
         nodeCount: workflowChatNodeCount(),
       });
       workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
     }
   } catch (error) {
     const message = error.message ?? String(error);
@@ -2614,6 +2657,7 @@ async function runDebug() {
         nodeCount: workflowChatNodeCount(),
       });
       workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
     } else {
       applyClientRunFailure("workflow", runInput, message);
       els.runSummary.textContent = t("run.backendFailed", { error: message });
@@ -2625,6 +2669,7 @@ async function runDebug() {
         nodeCount: workflowChatNodeCount(),
       });
       workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
     }
   } finally {
     setRunBusy("workflow", false);
@@ -2769,6 +2814,14 @@ async function simulateSingleNodeRun(node, input) {
 }
 
 function applyRunEvent(event) {
+  if (event.type === "text_delta") {
+    appendWorkflowChatDelta(event);
+    return;
+  }
+  if (event.type === "text_reset") {
+    resetWorkflowChatDelta(event);
+    return;
+  }
   const node = state.nodes.find((candidate) => candidate.id === event.node_id);
   if (node) node.status = event.status;
   if (activeRunMode !== "node") state.timeline.push(event);
@@ -2861,6 +2914,7 @@ async function resumeRun(runId, humanInput) {
           nodeCount: workflowChatNodeCount(),
         });
         workflowChatPendingReplyId = null;
+        workflowChatStreamNodeId = null;
       }
     } else if (pendingResume) {
       if (replyMessageId) {
@@ -2881,6 +2935,7 @@ async function resumeRun(runId, humanInput) {
           nodeCount: workflowChatNodeCount(),
         });
         workflowChatPendingReplyId = null;
+        workflowChatStreamNodeId = null;
       }
     }
   } catch (error) {
@@ -2894,6 +2949,7 @@ async function resumeRun(runId, humanInput) {
         nodeCount: workflowChatNodeCount(),
       });
       workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
     }
   } finally {
     if (replyMessageId) setRunBusy("workflow", false);

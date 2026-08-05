@@ -9,6 +9,7 @@ export function normalizeRunEvent(event) {
     input_json: event.input_json ?? event.input ?? null,
     output_json: event.output_json ?? event.output ?? null,
     process: event.process ?? event.process_data ?? null,
+    delta: event.delta ?? event.text_delta ?? "",
     error: event.error ?? event.error_message ?? "",
     timestamp: event.timestamp ?? new Date().toISOString(),
     source: "backend-sse",

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { countCompletedWorkflowNodes, findWorkflowEndOutput } from "./workflow-debug-chat.js";
+import {
+  countCompletedWorkflowNodes,
+  findStreamingReplyNode,
+  findWorkflowEndOutput,
+} from "./workflow-debug-chat.js";
 
 test("workflow chat replies with the End output instead of a later parallel event", () => {
   const timeline = [
@@ -30,4 +34,37 @@ test("workflow chat reports missing End output and counts settled nodes once", (
 
   assert.deepEqual(findWorkflowEndOutput(timeline, []), { found: false, value: null });
   assert.equal(countCompletedWorkflowNodes(timeline), 1);
+});
+
+test("workflow chat streams only for a linear Trigger Agent End graph", () => {
+  const nodes = [
+    { id: "start", type: "trigger" },
+    { id: "agent", type: "agent" },
+    { id: "end", type: "end" },
+  ];
+  assert.equal(findStreamingReplyNode(nodes, [
+    { source: "start", target: "agent" },
+    { source: "agent", target: "end" },
+  ]), "agent");
+
+  assert.equal(findStreamingReplyNode(
+    [...nodes, { id: "code", type: "code" }],
+    [
+      { source: "start", target: "code" },
+      { source: "code", target: "agent" },
+      { source: "agent", target: "end" },
+    ],
+  ), null);
+  assert.equal(findStreamingReplyNode(
+    [...nodes, { id: "agent-2", type: "agent" }],
+    [{ source: "agent", target: "end" }, { source: "agent-2", target: "end" }],
+  ), null);
+  assert.equal(findStreamingReplyNode(
+    [...nodes, { id: "loop", type: "for" }],
+    [
+      { source: "start", target: "loop" },
+      { source: "loop", target: "agent" },
+      { source: "agent", target: "end" },
+    ],
+  ), null);
 });
