@@ -118,13 +118,14 @@ func main() {
 			log.Error(ctx, "close mcp pool failed", "error", err)
 		}
 	}()
-	anthropicAdapter, ok := providerRegistry.Get("anthropic")
+	deepseekAdapter, ok := providerRegistry.Get("deepseek")
 	if !ok {
-		log.Error(ctx, "anthropic provider is required")
+		log.Error(ctx, "deepseek provider is required")
 		os.Exit(1)
 	}
-	agentService := agentrunservice.New(
-		anthropicAdapter,
+	agentService := agentrunservice.NewWithProvider(
+		"deepseek",
+		deepseekAdapter,
 		sessionService,
 		skillService,
 	).WithMCPTools(mcpPool)

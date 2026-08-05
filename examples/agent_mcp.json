@@ -9,8 +9,8 @@
       "id": "agent",
       "type": "agent",
       "agent_config": {
-        "provider": "anthropic",
-        "model_id": "claude-3-5-sonnet-latest",
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-flash",
         "system_prompt": "You can call MCP tools exposed by the bound server to answer the user.",
         "temperature": 0.2,
         "mcp_server_ids": ["demo"],

@@ -113,7 +113,7 @@ func TestRunAgentDispatchesToolCalls(t *testing.T) {
 
 func TestRunAgentRoutesDeepSeekProvider(t *testing.T) {
 	deepSeek := &recordingAdapter{responseText: "deepseek answer"}
-	service := New(&recordingAdapter{responseText: "anthropic answer"}, nil).WithAdapter("deepseek", deepSeek)
+	service := NewWithProvider("deepseek", deepSeek, nil)
 
 	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
 		RunID:  "run-deepseek",

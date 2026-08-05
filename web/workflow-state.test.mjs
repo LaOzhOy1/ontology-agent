@@ -23,14 +23,13 @@ test("restoring a draft preserves its provider before the catalog loads", () => 
   assert.equal(serialized.agent_config.model_id, "deepseek-v4-flash");
 });
 
-test("a missing provider recovers to the first configured backend provider", () => {
+test("a removed provider recovers to the configured DeepSeek provider", () => {
   setModelProviders([
-    { id: "anthropic", configured: false, default_model: "claude-test", models: [{ id: "claude-test" }] },
     { id: "deepseek", configured: true, default_model: "deepseek-v4-flash", models: [{ id: "deepseek-v4-flash" }] },
   ]);
   const restored = normalizeNodeConfig({
     type: "agent",
-    agent_config: { provider: "", model_id: "", system_prompt: "", temperature: 0.3 },
+    agent_config: { provider: "anthropic", model_id: "claude-test", system_prompt: "", temperature: 0.3 },
   });
   assert.equal(restored.provider, "deepseek");
   assert.equal(restored.model_id, "deepseek-v4-flash");

@@ -101,7 +101,7 @@ const initialState = {
       y: 138,
       status: "idle",
       config: {
-        provider: "anthropic",
+        provider: "deepseek",
         model_id: "",
         system_prompt: "You are a focused workflow agent. Use the input and return a concise, structured answer.",
         temperature: 0.3,
@@ -2871,7 +2871,7 @@ function statusLabel(status) {
 
 function nodeDetail(node) {
   if (node.type === "agent") {
-    return `${node.config.provider ?? "anthropic"} · ${node.config.model_id || t("model.unconfigured")}`;
+    return `${node.config.provider ?? "deepseek"} · ${node.config.model_id || t("model.unconfigured")}`;
   }
   if (node.type === "code") return `${node.config.language} · ${Object.keys(node.config.outputs ?? {}).length} ${t("code.outputCount")}`;
   if (node.type === "if_else") return t("ifElse.caseCount", { count: node.config.cases?.length ?? 0 });

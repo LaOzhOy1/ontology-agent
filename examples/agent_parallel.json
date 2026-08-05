@@ -12,8 +12,8 @@
       "id": "agent_a",
       "type": "agent",
       "agent_config": {
-        "provider": "anthropic",
-        "model_id": "claude-3-5-sonnet-latest",
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-flash",
         "system_prompt": "Summarize the input from angle A.",
         "temperature": 0.2,
         "skill_ids": ["current_time"]
@@ -23,8 +23,8 @@
       "id": "agent_b",
       "type": "agent",
       "agent_config": {
-        "provider": "anthropic",
-        "model_id": "claude-3-5-sonnet-latest",
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-flash",
         "system_prompt": "Summarize the input from angle B.",
         "temperature": 0.2,
         "skill_ids": ["current_time"]
@@ -34,8 +34,8 @@
       "id": "agent_c",
       "type": "agent",
       "agent_config": {
-        "provider": "anthropic",
-        "model_id": "claude-3-5-sonnet-latest",
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-flash",
         "system_prompt": "Summarize the input from angle C.",
         "temperature": 0.2,
         "skill_ids": ["current_time"]
