@@ -29,6 +29,9 @@ Runtime modules:
 - `canvas-viewport.js`: workflow/screen coordinates, zoom anchoring, and fit-view geometry.
 - `workflow-connections.js`: ports, edge geometry, and connection validation.
 - `workflow-validation.js`: node configuration, graph topology, and preflight validation.
+- `variable-selectors.js`: shared selector parsing, upstream visibility, and typed suggestions.
+- `if-else-config.js`: typed condition operators, literal parsing, and defaults.
+- `if-else-editor.js`: visual If/Else branches, conditions, and edge-route editing.
 
 See [`docs/development/frontend-architecture.md`](../docs/development/frontend-architecture.md) for module rules.
 
@@ -41,7 +44,8 @@ Three views, no left sidebar (minimal dark B2B tool theme with a restrained blue
 ## Scope
 
 - Supports `Trigger`, `Agent`, `Code`, `If / Else`, `For Each`, and `End` nodes. Node configs are stored in typed DSL fields (`agent_config`, `code_config`, `if_else_config`, and `for_config`).
-- Code/If/Else/For share structured variable selectors. Code output schemas keep map/list/string/number/boolean/null values intact, If/Else edges persist `source_handle`, and For bodies are editable as nested DSL.
+- Code/If/Else/For share structured variable selectors. Selectors suggest only `sys.input` and transitively upstream outputs. Code output schemas keep map/list/string/number/boolean/null values intact, If/Else edges persist `source_handle`, and For bodies are editable as nested DSL.
+- If/Else uses a visual variable/operator/value editor. Operators are filtered by variable type, values can be typed constants or upstream `value_selector` references, and renaming branch IDs updates connected edge handles.
 - Connections can be dragged between input/output ports in either direction. If/Else exposes one output port per branch. Edges have a wide hit target, selected/delete states, inspector actions, and keyboard deletion; duplicate, self, invalid-direction, and cyclic links are rejected before draft mutation.
 - Incomplete drafts can still be saved. Workflow debug and publish run a frontend preflight first; invalid node configuration, missing paths, unreachable nodes, cycles, branch errors, Provider/model errors, and nested For graph errors are shown in the issue panel and block the action before an API request is sent.
 - Agent config editing covers `provider`, `model_id`, `system_prompt`, and model-supported parameters. Provider/model metadata comes only from `GET /model-providers`; `model-providers.js` converts the backend Schema into generic fields.
