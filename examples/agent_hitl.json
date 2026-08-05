@@ -9,8 +9,8 @@
       "id": "agent",
       "type": "agent",
       "agent_config": {
-        "provider": "anthropic",
-        "model_id": "claude-3-5-sonnet-latest",
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-flash",
         "system_prompt": "You perform actions but must ask a human to approve destructive steps using the human_handoff tool before continuing.",
         "temperature": 0.2,
         "skill_ids": ["human_handoff", "current_time"],

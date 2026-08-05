@@ -9,8 +9,8 @@
       "id": "agent",
       "type": "agent",
       "agent_config": {
-        "provider": "anthropic",
-        "model_id": "claude-3-5-sonnet-latest",
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-flash",
         "system_prompt": "You are a concise assistant. Answer the user's request directly.",
         "temperature": 0.2,
         "skill_ids": ["current_time", "simple_calculator"]

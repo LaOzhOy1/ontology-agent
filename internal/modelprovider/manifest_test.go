@@ -13,7 +13,7 @@ func TestLoadProjectManifests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifests returned error: %v", err)
 	}
-	if len(manifests) != 3 || manifests[0].ID != "anthropic" || manifests[1].ID != "openai" || manifests[2].ID != "deepseek" {
+	if len(manifests) != 1 || manifests[0].ID != "deepseek" {
 		t.Fatalf("manifests = %#v", manifests)
 	}
 }
@@ -83,11 +83,8 @@ func TestRegistryValidatesManifestModelParameters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := registry.ValidateSelection("anthropic", "claude-3-5-sonnet-latest", 1.5); err == nil {
-		t.Fatal("Anthropic temperature above manifest max should fail")
-	}
-	if err := registry.ValidateSelection("openai", "gpt-5.4", 1.5); err != nil {
-		t.Fatalf("unsupported GPT-5 temperature field should be ignored by validation: %v", err)
+	if err := registry.ValidateSelection("deepseek", "deepseek-v4-flash", 2.5); err == nil {
+		t.Fatal("DeepSeek temperature above manifest max should fail")
 	}
 	if err := registry.ValidateSelection("unknown", "model", 0.3); err == nil {
 		t.Fatal("unknown provider should fail")

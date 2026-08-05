@@ -47,13 +47,22 @@ type Service struct {
 
 const maxToolRounds = 6
 
-// New creates an Agent runtime service.
-func New(claudeAdapter Adapter, sessionMemory SessionMemory, skillDispatcher ...SkillDispatcher) *Service {
+// New creates an Agent runtime service with the legacy Anthropic default.
+// New composition roots should prefer NewWithProvider so the enabled provider
+// catalog remains the source of truth.
+func New(defaultAdapter Adapter, sessionMemory SessionMemory, skillDispatcher ...SkillDispatcher) *Service {
+	return NewWithProvider("anthropic", defaultAdapter, sessionMemory, skillDispatcher...)
+}
+
+// NewWithProvider creates an Agent runtime service with an explicit primary
+// provider instead of coupling startup to a particular vendor.
+func NewWithProvider(provider string, adapter Adapter, sessionMemory SessionMemory, skillDispatcher ...SkillDispatcher) *Service {
 	service := &Service{
-		adapters:        map[string]Adapter{"anthropic": claudeAdapter},
+		adapters:        map[string]Adapter{},
 		sessionMemory:   sessionMemory,
 		skillDispatcher: nil,
 	}
+	service.WithAdapter(provider, adapter)
 	if len(skillDispatcher) > 0 {
 		service.skillDispatcher = skillDispatcher[0]
 	}

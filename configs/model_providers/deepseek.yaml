@@ -14,9 +14,6 @@ env_fallbacks:
     api_key_env: LLM_API_KEY
     base_url_env: LLM_BASE_URL
     default_model_env: LLM_MODEL
-  - when: { LLM_PROVIDER: deepseek }
-    api_key_env: OPENAI_API_KEY
-    base_url_env: OPENAI_BASE_URL
 
 default_model: deepseek-v4-flash
 
