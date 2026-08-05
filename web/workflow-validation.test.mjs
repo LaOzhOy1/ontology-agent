@@ -68,6 +68,35 @@ test("If/Else requires valid conditions and one outgoing edge for every branch",
   assert.ok(codes.includes("graph.branchUnconnected"));
 });
 
+test("If/Else accepts upstream variable comparisons and unary operators", () => {
+  const valid = nodeConfigurationIssues({
+    id: "route",
+    type: "if_else",
+    config: {
+      cases: [{
+        id: "qualified",
+        logical_operator: "and",
+        conditions: [
+          { selector: ["score", "value"], operator: ">=", value_selector: ["threshold", "value"] },
+          { selector: ["score", "tags"], operator: "not empty" },
+        ],
+      }],
+      else_case_id: "else",
+    },
+  });
+  assert.deepEqual(valid, []);
+
+  const invalid = nodeConfigurationIssues({
+    id: "route",
+    type: "if_else",
+    config: {
+      cases: [{ id: "qualified", conditions: [{ selector: ["score", "value"], operator: ">=" }] }],
+      else_case_id: "else",
+    },
+  });
+  assert.ok(invalid.some((issue) => issue.code === "config.ifElse.condition"));
+});
+
 test("Code validation catches syntax, binding, and timeout errors", () => {
   const issues = nodeConfigurationIssues({
     id: "code",

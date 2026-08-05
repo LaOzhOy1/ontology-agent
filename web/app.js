@@ -10,6 +10,8 @@ import {
   setModelProviders,
 } from "./model-providers.js";
 import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
+import { normalizeVariableType } from "./if-else-config.js";
+import { renderIfElseEditor } from "./if-else-editor.js";
 import {
   countCompletedWorkflowNodes,
   findStreamingReplyNode,
@@ -2003,54 +2005,17 @@ function renderCodeConfig(node) {
 }
 
 function renderIfElseConfig(node) {
-  const fragment = document.createDocumentFragment();
-  fragment.append(renderJSONConfigField(node, "cases", t("ifElse.cases"), t("ifElse.casesHint")));
-
-  const elseField = document.createElement("div");
-  elseField.className = "field";
-  elseField.innerHTML = `<label>${t("ifElse.elseHandle")}</label>`;
-  const input = document.createElement("input");
-  input.value = node.config.else_case_id;
-  input.addEventListener("input", () => updateNodeConfig(node, "else_case_id", input.value.trim(), false));
-  elseField.append(input, hint(t("ifElse.routeHint"), "warning"));
-  fragment.append(elseField);
-
-  const routes = document.createElement("div");
-  routes.className = "field";
-  routes.innerHTML = `<label>${t("ifElse.outgoingRoutes")}</label>`;
-  const outgoing = state.edges.filter((edge) => edge.source === node.id);
-  if (outgoing.length === 0) {
-    routes.append(hint(t("ifElse.noOutgoingRoutes"), "warning"));
-  }
-  const handles = [...(node.config.cases ?? []).map((item) => item.id), node.config.else_case_id].filter(Boolean);
-  for (const edge of outgoing) {
-    const row = document.createElement("div");
-    row.className = "route-row";
-    const target = state.nodes.find((candidate) => candidate.id === edge.target);
-    const targetLabel = document.createElement("span");
-    targetLabel.textContent = `→ ${target?.name ?? edge.target}`;
-    const select = document.createElement("select");
-    const empty = document.createElement("option");
-    empty.value = "";
-    empty.textContent = t("ifElse.selectHandle");
-    select.append(empty);
-    for (const handle of handles) {
-      const option = document.createElement("option");
-      option.value = handle;
-      option.textContent = handle;
-      select.append(option);
-    }
-    select.value = edge.sourceHandle ?? "";
-    select.addEventListener("change", () => {
-      edge.sourceHandle = select.value;
-      markDirty();
-      renderEdges();
-    });
-    row.append(targetLabel, select);
-    routes.append(row);
-  }
-  fragment.append(routes);
-  return fragment;
+  return renderIfElseEditor({
+    node,
+    nodes: state.nodes,
+    edges: state.edges,
+    t,
+    createSelectorInput,
+    onDirty: markDirty,
+    onRender: render,
+    onInspectorRender: renderInspector,
+    onEdgesChanged: renderEdges,
+  });
 }
 
 function renderForConfig(node) {
@@ -2107,28 +2072,37 @@ function renderSelectorConfigField(node, key, label, helpText) {
 function createSelectorInput(node, selector, onChange) {
   const input = document.createElement("input");
   const listID = `selector-${node.id}-${Math.random().toString(36).slice(2)}`;
+  const suggestions = variableSuggestions(state.nodes, node.id, state.edges);
   input.className = "selector-input";
   input.setAttribute("list", listID);
   input.placeholder = "sys.input.field";
   input.value = formatSelector(selector);
   const list = document.createElement("datalist");
   list.id = listID;
-  for (const suggestion of variableSuggestions(state.nodes, node.id)) {
+  for (const suggestion of suggestions) {
     const option = document.createElement("option");
     option.value = formatSelector(suggestion.selector);
-    option.label = suggestion.type;
+    option.label = `${suggestion.type} · ${option.value}`;
     list.append(option);
   }
+  const typeBadge = document.createElement("span");
+  typeBadge.className = "selector-type-badge";
+  const refreshType = () => {
+    const current = suggestions.find((item) => formatSelector(item.selector) === formatSelector(parseSelector(input.value)));
+    typeBadge.textContent = normalizeVariableType(current?.type ?? "any");
+  };
+  refreshType();
   const commit = () => {
     const parsed = parseSelector(input.value);
     input.setCustomValidity(parsed.length ? "" : t("variables.invalidSelector"));
+    refreshType();
     if (parsed.length) onChange(parsed);
   };
   input.addEventListener("change", commit);
   input.addEventListener("blur", commit);
   const container = document.createElement("div");
   container.className = "selector-control";
-  container.append(input, list);
+  container.append(input, typeBadge, list);
   return container;
 }
 
