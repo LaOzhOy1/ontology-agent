@@ -134,9 +134,7 @@ const els = {
   agentCountLabel: document.querySelector("#agentCountLabel"),
   agentSearch: document.querySelector("#agentSearch"),
   newAgentButton: document.querySelector("#newAgentButton"),
-  snippetsButton: document.querySelector("#snippetsButton"),
   openRunLogsButton: document.querySelector("#openRunLogsButton"),
-  openTraceSearchButton: document.querySelector("#openTraceSearchButton"),
   statusFilter: document.querySelector("#statusFilter"),
   sortFilter: document.querySelector("#sortFilter"),
   createDialog: document.querySelector("#createDialog"),
@@ -308,9 +306,7 @@ function renderNodePalette() {
 function bindSpaceEvents() {
   els.backButton.addEventListener("click", showSpace);
   els.newAgentButton.addEventListener("click", openCreateDialog);
-  els.snippetsButton.addEventListener("click", openCreateDialog);
   els.openRunLogsButton.addEventListener("click", () => showRunLogs("logs"));
-  els.openTraceSearchButton.addEventListener("click", () => showRunLogs("trace"));
   els.closeCreateDialog.addEventListener("click", closeCreateDialog);
   els.createDialog.addEventListener("click", (event) => {
     if (event.target === els.createDialog) closeCreateDialog();
