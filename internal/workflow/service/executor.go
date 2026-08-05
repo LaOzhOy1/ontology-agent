@@ -325,6 +325,8 @@ func (s *Service) resumeGraph(
 		RunID: run.runID, NodeID: node.ID, SessionID: run.sessionID,
 		Input: s.inputText(snapshot.Input), HumanInput: humanInput, Config: toAgentConfig(*config),
 		Messages: fromSnapshotMessages(snapshot.Messages), PendingTool: fromSnapshotToolCall(snapshot.PendingTool),
+		OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
+		OnTextReset: s.textResetEmitter(ctx, run, node, events),
 	})
 	if err != nil {
 		s.emitNodeFailure(ctx, run, node, humanInput, err, time.Since(startedAt).Milliseconds(), events)
@@ -489,7 +491,7 @@ func (s *Service) executeNode(
 		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusStarted, Timestamp: startedAt, Input: input,
 	})
-	outcome, err := s.runNode(ctx, run, node, input, variableContext)
+	outcome, err := s.runNode(ctx, run, node, input, variableContext, events)
 	durationMS := time.Since(startedAt).Milliseconds()
 	if err != nil {
 		s.emitNodeFailure(ctx, run, node, input, err, durationMS, events)
@@ -526,6 +528,7 @@ func (s *Service) runNode(
 	node agentdsldto.Node,
 	input any,
 	variableContext *variables.Context,
+	events chan<- observabilitymodel.Event,
 ) (nodeOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return nodeOutcome{}, err
@@ -544,6 +547,8 @@ func (s *Service) runNode(
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
 			Input: s.inputText(input), Config: toAgentConfig(*config),
+			OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
+			OnTextReset: s.textResetEmitter(ctx, run, node, events),
 		})
 		if err != nil {
 			return nodeOutcome{}, err
@@ -557,7 +562,7 @@ func (s *Service) runNode(
 	case agentdsldto.NodeTypeIfElse:
 		return s.runIfElseNode(node, variableContext)
 	case agentdsldto.NodeTypeFor:
-		return s.runForNode(ctx, run, node, variableContext)
+		return s.runForNode(ctx, run, node, variableContext, events)
 	default:
 		return nodeOutcome{}, fmt.Errorf("unsupported node type %q", node.Type)
 	}
@@ -713,6 +718,7 @@ func (s *Service) runForNode(
 	run graphRun,
 	node agentdsldto.Node,
 	variableContext *variables.Context,
+	events chan<- observabilitymodel.Event,
 ) (nodeOutcome, error) {
 	if node.ForConfig == nil {
 		return nodeOutcome{}, fmt.Errorf("for_config is required")
@@ -756,7 +762,9 @@ func (s *Service) runForNode(
 				return
 			}
 			defer func() { <-sem }()
-			value, process, iterationErr := s.executeForIteration(loopContext, run, node, item, index, variableContext)
+			value, process, iterationErr := s.executeForIteration(
+				loopContext, run, node, item, index, variableContext, events,
+			)
 			results[index] = iterationResult{index: index, output: value, process: process, err: iterationErr}
 			if iterationErr != nil && node.ForConfig.ErrorMode == forErrorTerminated {
 				firstErrOnce.Do(func() {
@@ -803,6 +811,7 @@ func (s *Service) executeForIteration(
 	item any,
 	index int,
 	outerContext *variables.Context,
+	events chan<- observabilitymodel.Event,
 ) (any, any, error) {
 	config := forNode.ForConfig
 	graph, err := newExecutionGraph(&agentdsldto.AgentDefinition{Nodes: config.Body.Nodes, Edges: config.Body.Edges})
@@ -847,7 +856,7 @@ func (s *Service) executeForIteration(
 			delete(pending, bodyNode.ID)
 			nodeInput := graph.nodeInput(bodyNode.ID, item, outputs, errorsByNode)
 			startedAt := time.Now()
-			outcome, runErr := s.runNode(ctx, run, bodyNode, nodeInput, iterationContext)
+			outcome, runErr := s.runNode(ctx, run, bodyNode, nodeInput, iterationContext, events)
 			entry := map[string]any{
 				"node_id": bodyNode.ID, "node_type": bodyNode.Type, "input": nodeInput,
 				"duration_ms": time.Since(startedAt).Milliseconds(),
@@ -1011,7 +1020,54 @@ func (s *Service) emitEvent(ctx context.Context, events chan<- observabilitymode
 			s.logger.Error(ctx, "record trace event failed", "run_id", event.RunID, "node_id", event.NodeID, "error", err)
 		}
 	}
-	events <- event
+	select {
+	case events <- event:
+	case <-ctx.Done():
+	}
+}
+
+// textDeltaEmitter converts provider fragments into transient workflow events.
+// Delta events are intentionally not written to the observability store: the
+// completed node event remains the durable source of the full output.
+func (s *Service) textDeltaEmitter(
+	ctx context.Context,
+	run graphRun,
+	node agentdsldto.Node,
+	events chan<- observabilitymodel.Event,
+) agentrundto.TextDeltaHandler {
+	return func(delta string) {
+		if delta == "" {
+			return
+		}
+		event := observabilitymodel.Event{
+			Type: "text_delta", RunID: run.runID, AgentID: run.agentID,
+			NodeID: node.ID, NodeType: string(node.Type),
+			Status: observabilitymodel.EventStatusStreaming, Timestamp: time.Now().UTC(), Delta: delta,
+		}
+		select {
+		case events <- event:
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (s *Service) textResetEmitter(
+	ctx context.Context,
+	run graphRun,
+	node agentdsldto.Node,
+	events chan<- observabilitymodel.Event,
+) agentrundto.TextResetHandler {
+	return func() {
+		event := observabilitymodel.Event{
+			Type: "text_reset", RunID: run.runID, AgentID: run.agentID,
+			NodeID: node.ID, NodeType: string(node.Type),
+			Status: observabilitymodel.EventStatusStreaming, Timestamp: time.Now().UTC(),
+		}
+		select {
+		case events <- event:
+		case <-ctx.Done():
+		}
+	}
 }
 
 type nodeExecutionResult struct {

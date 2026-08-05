@@ -51,6 +51,88 @@ func TestRunExecutesLinearChain(t *testing.T) {
 	}
 }
 
+func TestRunStreamsTransientTextDeltasWithoutPersistingThem(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "hello", deltas: []string{"hel", "lo"}}
+	sink := &recordingEventSink{}
+	service := NewWithConfig(dslReader, agentRunner, nil, 4, sink)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{Input: "hi"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	streamed := []observabilitymodel.Event{}
+	for _, event := range collected {
+		if event.Type == "text_delta" {
+			streamed = append(streamed, event)
+		}
+	}
+	if len(streamed) != 2 || streamed[0].Delta != "hel" || streamed[1].Delta != "lo" {
+		t.Fatalf("streamed events = %#v", streamed)
+	}
+	for _, event := range streamed {
+		if event.NodeID != "agent" || event.Status != observabilitymodel.EventStatusStreaming {
+			t.Fatalf("streamed event = %#v", event)
+		}
+	}
+	if len(sink.events) != 6 {
+		t.Fatalf("durable events = %d, want the six node lifecycle events", len(sink.events))
+	}
+	for _, event := range sink.events {
+		if event.Type == "text_delta" {
+			t.Fatal("transient delta was written to the observability sink")
+		}
+	}
+}
+
+func TestRunStreamsTextResetWithoutPersistingIt(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "final", resetBeforeDeltas: true, deltas: []string{"final"}}
+	sink := &recordingEventSink{}
+	service := NewWithConfig(dslReader, agentRunner, nil, 4, sink)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{Input: "hi"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	reset := findEventType(collected, "text_reset")
+	if reset == nil || reset.NodeID != "agent" || reset.Status != observabilitymodel.EventStatusStreaming {
+		t.Fatalf("reset event = %#v", reset)
+	}
+	for _, event := range sink.events {
+		if event.Type == "text_reset" {
+			t.Fatal("transient reset was written to the observability sink")
+		}
+	}
+}
+
+func TestCancelledRunDoesNotBlockWithoutAnEventConsumer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan observabilitymodel.Event)
+	done := make(chan struct{})
+	service := New(staticDSLReader{definition: validWorkflowDefinition()}, &recordingAgentRunner{}, nil)
+	cancel()
+
+	go func() {
+		service.executeNodes(
+			ctx,
+			graphRun{runID: "run-cancelled", agentID: "demo-agent"},
+			[]agentdsldto.Node{validWorkflowDefinition().Nodes[1]},
+			"hello",
+			events,
+		)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled execution remained blocked on an event send")
+	}
+}
+
 func TestRunExecutesParallelAgentBranches(t *testing.T) {
 	dslReader := staticDSLReader{definition: parallelWorkflowDefinition(agentdsldto.FailureStrategyFailFast)}
 	agentRunner := newParallelRecordingAgentRunner(40 * time.Millisecond)
@@ -297,8 +379,10 @@ func (r staticDSLReader) GetDraft(ctx context.Context, agentID string) (*agentds
 }
 
 type recordingAgentRunner struct {
-	responseText string
-	lastRequest  agentrundto.RunAgentRequest
+	responseText      string
+	lastRequest       agentrundto.RunAgentRequest
+	deltas            []string
+	resetBeforeDeltas bool
 }
 
 type recordingEventSink struct {
@@ -317,6 +401,14 @@ func (r *recordingAgentRunner) RunAgent(
 ) (*agentrundto.RunAgentResponse, error) {
 	_ = ctx
 	r.lastRequest = request
+	if r.resetBeforeDeltas && request.OnTextReset != nil {
+		request.OnTextReset()
+	}
+	for _, delta := range r.deltas {
+		if request.OnTextDelta != nil {
+			request.OnTextDelta(delta)
+		}
+	}
 	return &agentrundto.RunAgentResponse{Text: r.responseText}, nil
 }
 
@@ -325,7 +417,24 @@ func (r *recordingAgentRunner) ResumeAgent(
 	request agentrundto.ResumeAgentRequest,
 ) (*agentrundto.RunAgentResponse, error) {
 	_ = ctx
+	if r.resetBeforeDeltas && request.OnTextReset != nil {
+		request.OnTextReset()
+	}
+	for _, delta := range r.deltas {
+		if request.OnTextDelta != nil {
+			request.OnTextDelta(delta)
+		}
+	}
 	return &agentrundto.RunAgentResponse{Text: r.responseText}, nil
+}
+
+func findEventType(events []observabilitymodel.Event, eventType string) *observabilitymodel.Event {
+	for index := range events {
+		if events[index].Type == eventType {
+			return &events[index]
+		}
+	}
+	return nil
 }
 
 type parallelRecordingAgentRunner struct {

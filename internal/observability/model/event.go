@@ -15,10 +15,13 @@ const (
 	EventStatusFailed EventStatus = "failed"
 	// EventStatusWaitingHuman means a node paused for human input (HITL).
 	EventStatusWaitingHuman EventStatus = "waiting_human"
+	// EventStatusStreaming means a transient model text fragment is available.
+	EventStatusStreaming EventStatus = "streaming"
 )
 
 // Event is the structured SSE payload emitted for each node execution update.
 type Event struct {
+	Type       string      `json:"type,omitempty"`
 	RunID      string      `json:"run_id"`
 	AgentID    string      `json:"agent_id,omitempty"`
 	NodeID     string      `json:"node_id"`
@@ -30,4 +33,5 @@ type Event struct {
 	Process    any         `json:"process,omitempty"`
 	Error      string      `json:"error,omitempty"`
 	DurationMS int64       `json:"duration_ms"`
+	Delta      string      `json:"delta,omitempty"`
 }

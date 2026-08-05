@@ -160,6 +160,7 @@ func (h *Handler) writeSSE(w http.ResponseWriter, events <-chan observabilitymod
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -172,7 +173,11 @@ func (h *Handler) writeSSE(w http.ResponseWriter, events <-chan observabilitymod
 		if err != nil {
 			continue
 		}
-		_, writeErr := fmt.Fprintf(w, "event: node\n")
+		eventName := event.Type
+		if eventName == "" {
+			eventName = "node"
+		}
+		_, writeErr := fmt.Fprintf(w, "event: %s\n", eventName)
 		if writeErr != nil {
 			return
 		}
