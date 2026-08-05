@@ -434,11 +434,6 @@ select {
   gap: 10px;
 }
 
-.snippets-button svg {
-  width: 17px;
-  height: 17px;
-}
-
 .space-toolbar {
   min-height: 52px;
   display: flex;

@@ -129,7 +129,7 @@ curl -s http://127.0.0.1:8080/logs/runs/<run_id> \
   -H 'X-API-Key: dev-api-key'
 ```
 
-The landing page exposes **Search logs** and **Trace search**. Both use persisted backend events; the UI does not manufacture local history. See [`docs/development/observability.md`](docs/development/observability.md) for aggregation, filter, compatibility, and sensitive-data rules.
+The landing page exposes **Search logs**. Trace search remains available inside that workbench, and both views use persisted backend events; the UI does not manufacture local history. See [`docs/development/observability.md`](docs/development/observability.md) for aggregation, filter, compatibility, and sensitive-data rules.
 
 ## Configuration
 
