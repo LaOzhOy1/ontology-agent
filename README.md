@@ -156,7 +156,7 @@ Provider metadata is loaded from `configs/model_providers/*.yaml`. These manifes
 
 Localized application type, node, Skill, MCP server, and MCP tool presentation metadata is loaded from `configs/ui_catalog.json`. The Web editor consumes `GET /ui-catalog`; fixed interface copy remains in `web/i18n.js`. See `docs/development/internationalization.md` for the source-of-truth boundary and locale rules.
 
-DeepSeek is the only enabled Provider and uses Chat Completions. The OpenAI Responses and Anthropic Messages adapter packages remain available as inactive extension code, but without Provider manifests they are not registered, returned by `/model-providers`, or shown in the Web editor. Providers never silently fall back to mock responses.
+DeepSeek is the only enabled Provider and uses streaming Chat Completions by default. Model text fragments are forwarded as transient `text_delta` workflow SSE events, while the completed node event remains the durable full-output record. The OpenAI Responses and Anthropic Messages adapter packages remain available as inactive extension code, but without Provider manifests they are not registered, returned by `/model-providers`, or shown in the Web editor. Providers never silently fall back to mock responses.
 
 Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.jsonl` for development. Set `ONTOAGENT_POSTGRES_DSN` or `postgres_dsn` in `configs/app.json` to use Postgres; the API starts by creating the `session_messages` table if needed.
 

@@ -61,6 +61,7 @@ issue 必须包含稳定的 `code`，并在可以归因时带上 `nodeId` 或 `e
 
 - 顶部“调试运行”只负责打开或收起右侧 Workflow Chat 调试预览，不在打开面板时触发校验或请求；用户发送消息后才执行完整前置校验、flush 草稿并调用后端；
 - Workflow Chat 保留当前面板内的多轮消息，显示运行中、成功、失败和等待人工状态；回复以本轮 End 节点的完成事件为准，不能用最后到达的并行节点输出代替；
+- `text_delta` 只在标准 `Trigger → Agent → End` 三节点线性 Chatflow 中增量追加到回复并显示打字光标；收到 `text_reset` 时清空工具选择轮的临时文本。Code 转换、For 子图、多 Agent 和多路 fan-in 无法保证局部文本等于 End 输出，必须保持思考态并等待 End 完成事件；
 - “新对话”必须清空面板消息并生成新的 Session ID，避免继续携带上一轮模型会话；关闭和最大化只改变面板展示，不中断已经发出的后端运行；
 - 单节点运行继续使用独立节点弹窗和 `/draft/nodes/{node_id}/run`，其输出写入节点 Last Run，不混入 Workflow Chat；
 - 点击对话回复下方的调用过程入口，应进入本轮画布 Debug 时间线；节点 Last Run 仍负责展示单节点输入、输出和 LLM / Skill / MCP 调用细节；

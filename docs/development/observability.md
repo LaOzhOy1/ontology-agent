@@ -4,12 +4,14 @@
 
 ## 数据源与持久化
 
-工作流执行器对每个节点发出 `started`、`completed`、`failed` 或 `waiting_human` 事件。事件同时用于：
+工作流执行器对每个节点发出 `started`、`completed`、`failed` 或 `waiting_human` 生命周期事件。Agent 模型输出期间还可以发出瞬态 `text_delta` 事件。生命周期事件同时用于：
 
 - 调试接口的 SSE 实时展示；
 - `internal/observability` 持久化；
 - 节点“上次运行”详情；
 - 首页运行日志和调用链查询。
+
+`text_delta` 使用 `type=text_delta`、`status=streaming` 和 `delta` 文本片段，经调试接口 SSE 立即 flush。工具调用进入下一轮模型生成时，`text_reset` 通知前端丢弃上一轮临时文本。两类事件只服务当前连接的实时 UI，不写入 observability 仓储，也不进入运行摘要或历史调用链；对应 Agent 的 `completed` 事件仍保存完整 `output` 和 `process`，作为最终结果与审计数据源。反向代理必须禁用该响应的缓冲，客户端断开时事件发送必须响应请求 Context 取消，不能阻塞执行协程。
 
 事件的稳定关联字段为：
 
