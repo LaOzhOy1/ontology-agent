@@ -3,6 +3,7 @@ import {
   defaultModelID,
   defaultProviderID,
   listModelProviders,
+  modelSelectionNeedsReconciliation,
   modelIDs,
   providerFields,
   reconcileAgentModelConfig,
@@ -760,16 +761,17 @@ async function openAgent(agentId) {
   state.agentName = agentDisplayName(agentId);
   els.agentIdInput.value = agentId;
   els.agentName.value = state.agentName;
-  const loaded = await loadAgentIntoEditor(agentId);
-  lastSyncedHash = loaded ? await contentHash(draftPayload(state)) : null;
+  const loadResult = await loadAgentIntoEditor(agentId);
+  lastSyncedHash = loadResult.loaded && !loadResult.requiresSync ? await contentHash(draftPayload(state)) : null;
   lastSavedAt = null;
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
   hasSuccessfulWorkflowRun = false;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
-  setDraftState(loaded ? "draft.saved" : "editor.unsaved", loaded ? "saved" : "");
+  setDraftState(loadResult.loaded && !loadResult.requiresSync ? "draft.saved" : "editor.unsaved", loadResult.loaded && !loadResult.requiresSync ? "saved" : "");
   showEditor();
+  if (loadResult.requiresSync) markDirty();
 }
 
 function bindEvents() {
@@ -2262,8 +2264,11 @@ async function loadAgentIntoEditor(agentId) {
     const dsl = data.definition;
     if (!dsl || !Array.isArray(dsl.nodes)) throw new Error("empty definition");
 
+    const requiresSync = dsl.nodes.some((node) =>
+      node.type === "agent" && modelSelectionNeedsReconciliation(node.agent_config ?? node.config ?? {}),
+    );
     applyDSLToEditor(dsl);
-    return true;
+    return { loaded: true, requiresSync };
   } catch (error) {
     // Fall back to the built-in demo skeleton so the canvas is never empty.
     const fallback = structuredClone(initialState);
@@ -2272,7 +2277,7 @@ async function loadAgentIntoEditor(agentId) {
     state.timeline = [];
     state.failureStrategy = fallback.failureStrategy;
     state.viewport = fallback.viewport;
-    return false;
+    return { loaded: false, requiresSync: false };
   }
 }
 

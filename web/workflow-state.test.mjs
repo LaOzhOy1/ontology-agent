@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { setModelProviders } from "./model-providers.js";
+import { modelSelectionNeedsReconciliation, setModelProviders } from "./model-providers.js";
 import { draftPayload, normalizeNodeConfig, toDslNode } from "./workflow-state.js";
 
 test("restoring a draft preserves its provider before the catalog loads", () => {
@@ -33,6 +33,8 @@ test("a removed provider recovers to the configured DeepSeek provider", () => {
   });
   assert.equal(restored.provider, "deepseek");
   assert.equal(restored.model_id, "deepseek-v4-flash");
+  assert.equal(modelSelectionNeedsReconciliation({ provider: "anthropic", model_id: "claude-test" }), true);
+  assert.equal(modelSelectionNeedsReconciliation({ provider: "deepseek", model_id: "deepseek-v4-flash" }), false);
 });
 
 test("typed node configs serialize without a shared flat config", () => {
