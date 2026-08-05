@@ -42,6 +42,7 @@ import {
 import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
 import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
 import { createRunLogsView } from "./run-logs-view.js";
+import { createAutoSaveController } from "./auto-save.js";
 
 const NODE_DEFS = Object.fromEntries(
   ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
@@ -66,6 +67,7 @@ const NODE_DEFS = Object.fromEntries(
 
 const WORKFLOW_NODE_WIDTH = 208;
 const WORKFLOW_NODE_HEIGHT = 92;
+const AUTO_SAVE_DELAY_MS = 800;
 
 const API_BASE = localStorage.getItem("ontoagent.api.base") || "http://127.0.0.1:8080";
 const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
@@ -232,7 +234,17 @@ let nodeRunDialogNodeId = null;
 let agentSummaries = [];
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
 let toastTimer = null;
-let draftPresentation = { key: "editor.unsaved", variant: "", values: {} };
+const storedBackendSave = storedDraft?.saveHistory?.filter((record) => record.source === "backend").at(-1);
+const storedSavedAt = Date.parse(storedBackendSave?.saved_at ?? "");
+let lastSavedAt = Number.isFinite(storedSavedAt) ? storedSavedAt : null;
+let draftPresentation = storedDraft?.hash && storedDraft.hash === lastSyncedHash
+  ? { key: "draft.autoSaved", variant: "saved", values: {} }
+  : { key: "editor.unsaved", variant: "", values: {} };
+const draftAutoSave = createAutoSaveController({
+  wait: AUTO_SAVE_DELAY_MS,
+  save: ({ reason }) => persistDraft(reason),
+  onPending: () => setDraftState("draft.autoSavePending", "pending"),
+});
 
 init();
 
@@ -248,6 +260,7 @@ function init() {
   renderLanguageOptions();
   renderNodePalette();
   renderDraftState();
+  if (storedDraft?.hash && storedDraft.hash !== lastSyncedHash) draftAutoSave.markDirty();
   els.runSummary.textContent = t("inspector.notRun");
   render();
   showSpace();
@@ -335,7 +348,7 @@ function bindSpaceEvents() {
     if (nodeId) void runSingleNode(nodeId, input);
   });
   document.querySelectorAll("[data-create-action]").forEach((button) => {
-    button.addEventListener("click", () => handleCreateAction(button.dataset.createAction));
+    button.addEventListener("click", () => void handleCreateAction(button.dataset.createAction));
   });
   els.dslFileInput.addEventListener("change", importDSLFile);
   els.agentSearch.addEventListener("input", () => renderAgentList(els.agentSearch.value));
@@ -358,7 +371,8 @@ function bindSpaceEvents() {
   });
 }
 
-function showSpace() {
+async function showSpace() {
+  await flushDraftBeforeTransition();
   closeCreateDialog();
   closeWorkflowRunDialog();
   closeNodeRunDialog();
@@ -407,9 +421,12 @@ async function loadModelProviders() {
     const payload = await api.listModelProviders();
     setModelProviders(payload.providers ?? []);
     modelProviderStatus = Object.fromEntries(listModelProviders().map((provider) => [provider.id, provider]));
+    const previousConfigs = JSON.stringify(state.nodes.filter((node) => node.type === "agent").map((node) => node.config));
     for (const node of state.nodes) {
       if (node.type === "agent") reconcileAgentModelConfig(node.config);
     }
+    const nextConfigs = JSON.stringify(state.nodes.filter((node) => node.type === "agent").map((node) => node.config));
+    if (previousConfigs !== nextConfigs && els.editorView.classList.contains("active")) markDirty();
     render();
   } catch (error) {
     setModelProviders([]);
@@ -638,11 +655,12 @@ function syncDialogBodyState() {
   document.body.classList.toggle("dialog-open", hasOpenDialog);
 }
 
-function handleCreateAction(action) {
+async function handleCreateAction(action) {
   if (action === "import") {
     els.dslFileInput.click();
     return;
   }
+  await flushDraftBeforeTransition();
   resetToNewAgent(action === "template");
 }
 
@@ -659,10 +677,11 @@ function resetToNewAgent(fromTemplate) {
     agentNode.config.system_prompt = "";
     agentNode.config.skill_ids = [];
   }
+  draftAutoSave.reset();
   replaceEditorState(next);
   closeCreateDialog();
   showEditor();
-  setDraftState("editor.unsaved", "");
+  markDirty();
   showToast(t(fromTemplate ? "draft.createdTemplate" : "draft.createdBlank"));
 }
 
@@ -674,17 +693,20 @@ async function importDSLFile() {
     const parsed = JSON.parse(await file.text());
     const dsl = parsed.definition ?? parsed.dsl ?? parsed;
     validateImportedDSL(dsl);
+    await flushDraftBeforeTransition();
     state.agentId = dsl.id;
     state.agentName = agentDisplayName(dsl.id);
     state.sessionId = `session-${Date.now().toString(36).slice(-5)}`;
     state.debugInput = "hello";
     state.saveHistory = [];
+    draftAutoSave.reset();
     applyDSLToEditor(dsl);
     lastSyncedHash = null;
     selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
     closeCreateDialog();
     showEditor();
-    setDraftState("draft.importedUnsaved", "");
+    markDirty();
+    setDraftState("draft.importedUnsaved", "pending");
     showToast(t("draft.imported", { name: file.name }));
   } catch (error) {
     showToast(t("draft.importFailed", { error: error.message ?? error }), "error");
@@ -732,17 +754,21 @@ function agentDisplayName(agentId) {
 }
 
 async function openAgent(agentId) {
+  await flushDraftBeforeTransition();
+  draftAutoSave.reset();
   state.agentId = agentId;
   state.agentName = agentDisplayName(agentId);
   els.agentIdInput.value = agentId;
   els.agentName.value = state.agentName;
-  await loadAgentIntoEditor(agentId);
-  lastSyncedHash = null;
+  const loaded = await loadAgentIntoEditor(agentId);
+  lastSyncedHash = loaded ? await contentHash(draftPayload(state)) : null;
+  lastSavedAt = null;
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
   hasSuccessfulWorkflowRun = false;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
+  setDraftState(loaded ? "draft.saved" : "editor.unsaved", loaded ? "saved" : "");
   showEditor();
 }
 
@@ -796,6 +822,12 @@ function bindEvents() {
   window.addEventListener("keydown", onCanvasKeyDown);
   window.addEventListener("keyup", onCanvasKeyUp);
   window.addEventListener("blur", resetCanvasKeyboardState);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && draftAutoSave.isDirty()) void draftAutoSave.flush("visibility");
+  });
+  window.addEventListener("beforeunload", () => {
+    if (draftAutoSave.isDirty()) void draftAutoSave.flush("unload");
+  });
 
   els.agentName.addEventListener("input", () => {
     state.agentName = els.agentName.value.trim() || t("draft.unnamed");
@@ -813,7 +845,7 @@ function bindEvents() {
     state.debugInput = els.debugInput.value;
   });
 
-  els.saveDraftButton.addEventListener("click", saveDraft);
+  els.saveDraftButton.addEventListener("click", () => void saveDraft("manual"));
   els.runDebugButton.addEventListener("click", openWorkflowRunDialog);
   els.nodeRunButton.addEventListener("click", openNodeRunDialog);
   els.publishButton.addEventListener("click", publishAgent);
@@ -2231,6 +2263,7 @@ async function loadAgentIntoEditor(agentId) {
     if (!dsl || !Array.isArray(dsl.nodes)) throw new Error("empty definition");
 
     applyDSLToEditor(dsl);
+    return true;
   } catch (error) {
     // Fall back to the built-in demo skeleton so the canvas is never empty.
     const fallback = structuredClone(initialState);
@@ -2239,6 +2272,7 @@ async function loadAgentIntoEditor(agentId) {
     state.timeline = [];
     state.failureStrategy = fallback.failureStrategy;
     state.viewport = fallback.viewport;
+    return false;
   }
 }
 
@@ -2271,46 +2305,79 @@ function applyDSLToEditor(dsl) {
   resetNodeStatuses();
 }
 
-async function saveDraft() {
+function saveDraft(reason = "manual") {
+  if (reason === "manual" && !draftAutoSave.isDirty()) return persistDraft(reason);
+  return draftAutoSave.flush(reason);
+}
+
+async function persistDraft(reason = "auto") {
   const payload = draftPayload(state);
+  const agentId = payload.agent_id;
+  const editorSnapshot = structuredClone(state);
+  editorSnapshot.timeline = [];
   const hash = await contentHash(payload);
   if (hash === lastSyncedHash) {
-    setDraftState("draft.noChanges", "skipped");
+    if (reason !== "manual" && !lastSavedAt) lastSavedAt = Date.now();
+    setDraftState(reason === "manual" ? "draft.noChanges" : "draft.autoSaved", reason === "manual" ? "skipped" : "saved");
     return { synced: true, hash, error: null };
   }
 
   els.saveDraftButton.disabled = true;
-  setDraftState("draft.saving", "");
-  const record = {
-    hash,
-    saved_at: new Date().toISOString(),
-    source: "local",
-  };
-
-  let backendError = null;
+  els.saveDraftButton.classList.add("is-saving");
+  setDraftState("draft.saving", "saving");
   try {
-    await api.saveAgentDraft(state.agentId, payload.dsl);
-    record.source = "backend";
-  } catch (error) {
-    record.source = "local";
-    record.backend_error = String(error.message ?? error);
-    backendError = error instanceof Error ? error : new Error(record.backend_error);
-  }
+    const record = {
+      hash,
+      saved_at: new Date().toISOString(),
+      source: "local",
+      reason,
+    };
 
-  if (record.source === "backend") lastSyncedHash = hash;
-  state.saveHistory.push(record);
-  const storedState = { ...structuredClone(state), timeline: [] };
-  localStorage.setItem("ontoagent.demo.draft", JSON.stringify({
-    hash,
-    syncedHash: lastSyncedHash,
-    payload: storedState,
-    saveHistory: state.saveHistory,
-  }));
-  setDraftState(record.source === "backend" ? "draft.saved" : "draft.savedLocal", record.source === "backend" ? "saved" : "error");
-  showToast(t(record.source === "backend" ? "draft.synced" : "draft.backendUnavailable"), record.source === "backend" ? "" : "error");
-  els.saveDraftButton.disabled = false;
-  render();
-  return { synced: record.source === "backend", hash, error: backendError };
+    let backendError = null;
+    try {
+      await api.saveAgentDraft(agentId, payload.dsl);
+      record.source = "backend";
+    } catch (error) {
+      record.source = "local";
+      record.backend_error = String(error.message ?? error);
+      backendError = error instanceof Error ? error : new Error(record.backend_error);
+    }
+
+    const synced = record.source === "backend";
+    const saveHistory = [...(editorSnapshot.saveHistory ?? []), record];
+    editorSnapshot.saveHistory = saveHistory;
+    if (state.agentId === agentId) {
+      if (synced) {
+        lastSyncedHash = hash;
+        lastSavedAt = Date.now();
+      }
+      state.saveHistory.push(record);
+      try {
+        localStorage.setItem("ontoagent.demo.draft", JSON.stringify({
+          hash,
+          syncedHash: synced ? hash : lastSyncedHash,
+          payload: editorSnapshot,
+          saveHistory,
+        }));
+      } catch {
+        // Backend persistence is authoritative; storage can be unavailable in
+        // privacy-restricted browser contexts.
+      }
+      const automatic = reason !== "manual";
+      setDraftState(
+        synced ? (automatic ? "draft.autoSaved" : "draft.saved") : (automatic ? "draft.autoSaveFailed" : "draft.savedLocal"),
+        synced ? "saved" : "error",
+      );
+      if (!automatic) {
+        showToast(t(synced ? "draft.synced" : "draft.backendUnavailable"), synced ? "" : "error");
+      }
+      render();
+    }
+    return { synced, hash, error: backendError };
+  } finally {
+    els.saveDraftButton.disabled = false;
+    els.saveDraftButton.classList.remove("is-saving");
+  }
 }
 
 async function publishAgent() {
@@ -2321,6 +2388,10 @@ async function publishAgent() {
   }
   els.publishButton.disabled = true;
   try {
+    const draftSave = await saveDraft("publish");
+    if (!draftSave.synced) {
+      throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
+    }
     await api.publishAgent(state.agentId);
     setDraftState("publish.published", "saved");
     showToast(t("publish.success"));
@@ -2346,7 +2417,7 @@ async function runDebug() {
 
   let backendCompleted = false;
   try {
-    const draftSave = await saveDraft();
+    const draftSave = await saveDraft("run");
     if (!draftSave.synced) {
       throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
     }
@@ -2393,7 +2464,7 @@ async function runSingleNode(nodeId, input) {
   showToast(t("run.nodeRunning", { name: node.name }));
 
   try {
-    const draftSave = await saveDraft();
+    const draftSave = await saveDraft("run");
     if (!draftSave.synced) {
       throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
     }
@@ -2811,10 +2882,16 @@ function nodeDetail(node) {
 function markDirty({ affectsExecution = true } = {}) {
   if (affectsExecution) hasSuccessfulWorkflowRun = false;
   validationResult = validateCurrentWorkflow();
-  setDraftState("editor.unsaved", "");
+  draftAutoSave.markDirty();
   syncNodeValidationState();
   renderValidationUI();
   syncActionAvailability();
+}
+
+async function flushDraftBeforeTransition() {
+  if (els.editorView.classList.contains("active") && draftAutoSave.isDirty()) {
+    await draftAutoSave.flush("navigation");
+  }
 }
 
 function setDraftState(key, variant, values = {}) {
@@ -2823,7 +2900,13 @@ function setDraftState(key, variant, values = {}) {
 }
 
 function renderDraftState() {
-  els.draftState.textContent = t(draftPresentation.key, draftPresentation.values);
+  const values = { ...draftPresentation.values };
+  if (draftPresentation.key === "draft.autoSaved") {
+    values.time = lastSavedAt
+      ? new Date(lastSavedAt).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" })
+      : "—";
+  }
+  els.draftState.textContent = t(draftPresentation.key, values);
   els.draftState.className = `draft-state ${draftPresentation.variant ?? ""}`.trim();
 }
 

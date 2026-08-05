@@ -158,6 +158,14 @@ svg {
   display: none;
 }
 
+.button.is-saving .button-spinner {
+  display: inline-block;
+}
+
+.button.is-saving .save-button-icon {
+  display: none;
+}
+
 .button:hover:not(:disabled) {
   background: var(--surface-hover);
   border-color: var(--border-strong);
@@ -1026,6 +1034,30 @@ select {
 .draft-state.saved {
   color: var(--success);
   background: var(--success-soft);
+}
+
+.draft-state.saved::before {
+  content: "✓";
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.draft-state.pending::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.draft-state.saving::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: node-running-spin 0.8s linear infinite;
 }
 
 .draft-state.error {
