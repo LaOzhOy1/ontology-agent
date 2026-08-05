@@ -146,11 +146,6 @@ The landing page exposes **Search logs**. Trace search remains available inside 
 - `ONTOAGENT_UI_CATALOG_PATH`
 - `ONTOAGENT_POSTGRES_DSN`
 - `ONTOAGENT_DEMO_MODE` (defaults to `false`; enables explicit local simulation only for development demos)
-- `ANTHROPIC_API_KEY`
-- `ANTHROPIC_MODEL`
-- `OPENAI_API_KEY`
-- `OPENAI_BASE_URL`
-- `OPENAI_MODEL`
 - `DEEPSEEK_API_KEY`
 - `DEEPSEEK_BASE_URL` (defaults to `https://api.deepseek.com`)
 - `DEEPSEEK_MODEL`
@@ -161,7 +156,7 @@ Provider metadata is loaded from `configs/model_providers/*.yaml`. These manifes
 
 Localized application type, node, Skill, MCP server, and MCP tool presentation metadata is loaded from `configs/ui_catalog.json`. The Web editor consumes `GET /ui-catalog`; fixed interface copy remains in `web/i18n.js`. See `docs/development/internationalization.md` for the source-of-truth boundary and locale rules.
 
-OpenAI uses the Responses API, DeepSeek uses Chat Completions, and Anthropic uses Messages. Providers never silently fall back to mock responses. Anthropic's deterministic local fallback is available only when `ONTOAGENT_DEMO_MODE=true`; the default is a missing-credential error.
+DeepSeek is the only enabled Provider and uses Chat Completions. The OpenAI Responses and Anthropic Messages adapter packages remain available as inactive extension code, but without Provider manifests they are not registered, returned by `/model-providers`, or shown in the Web editor. Providers never silently fall back to mock responses.
 
 Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.jsonl` for development. Set `ONTOAGENT_POSTGRES_DSN` or `postgres_dsn` in `configs/app.json` to use Postgres; the API starts by creating the `session_messages` table if needed.
 
