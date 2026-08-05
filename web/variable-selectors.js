@@ -34,9 +34,7 @@ export function variableSuggestions(nodes, currentNodeId = "", edges = null) {
     }
     if (node.type === "code") {
       const outputs = node.config?.outputs ?? {};
-      for (const [name, schema] of Object.entries(outputs)) {
-        suggestions.push({ selector: [node.id, name], type: schema?.type ?? "any" });
-      }
+      for (const [name, schema] of Object.entries(outputs)) appendSchemaSuggestions(suggestions, [node.id, name], schema);
       continue;
     }
     if (node.type === "if_else") {
@@ -52,6 +50,18 @@ export function variableSuggestions(nodes, currentNodeId = "", edges = null) {
     suggestions.push({ selector: [node.id], type: node.type === "agent" ? "string" : "any" });
   }
   return suggestions;
+}
+
+function appendSchemaSuggestions(suggestions, selector, schema, depth = 0) {
+  const type = schema?.type ?? "any";
+  suggestions.push({ selector, type });
+  if (depth >= 8 || !schema || typeof schema !== "object") return;
+  if (type === "map") {
+    for (const [name, child] of Object.entries(schema.properties ?? {})) {
+      appendSchemaSuggestions(suggestions, [...selector, name], child, depth + 1);
+    }
+  }
+  if (type === "list" && schema.items) appendSchemaSuggestions(suggestions, [...selector, "0"], schema.items, depth + 1);
 }
 
 export function upstreamNodeIDs(edges = [], currentNodeId = "") {

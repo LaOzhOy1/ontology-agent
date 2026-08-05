@@ -33,3 +33,20 @@ test("suggestions expose typed node outputs", () => {
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.profile" && item.type === "map"));
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "loop.items" && item.type === "list"));
 });
+
+test("suggestions recursively expose typed map and list paths", () => {
+  const suggestions = variableSuggestions([
+    {
+      id: "code_1",
+      type: "code",
+      config: {
+        outputs: {
+          profile: { type: "map", properties: { score: { type: "number" } } },
+          tags: { type: "list", items: { type: "string" } },
+        },
+      },
+    },
+  ]);
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.profile.score" && item.type === "number"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.tags.0" && item.type === "string"));
+});
