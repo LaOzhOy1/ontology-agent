@@ -28,6 +28,16 @@ export function modelIDs(providerID) {
   return (getModelProvider(providerID)?.models ?? []).map((model) => model.id);
 }
 
+// modelSelectionNeedsReconciliation identifies persisted selections that the
+// current backend catalog will replace. Callers use this before normalization
+// so a migrated in-memory selection is not mistaken for an already-synced one.
+export function modelSelectionNeedsReconciliation(config) {
+  if (!providers.length) return false;
+  const provider = getModelProvider(config?.provider);
+  if (!provider) return true;
+  return !provider.models.some((model) => model.id === config?.model_id);
+}
+
 export function providerFields(providerID, modelID) {
   const provider = getModelProvider(providerID);
   if (!provider) return [];
