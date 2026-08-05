@@ -1,6 +1,33 @@
 package handler
 
-import "testing"
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	observabilitymodel "ontofly/internal/observability/model"
+)
+
+func TestWriteSSELabelsAndFlushesTextDeltaEvents(t *testing.T) {
+	events := make(chan observabilitymodel.Event, 1)
+	events <- observabilitymodel.Event{
+		Type: "text_delta", RunID: "run-a", NodeID: "agent", NodeType: "agent",
+		Status: observabilitymodel.EventStatusStreaming, Timestamp: time.Now().UTC(), Delta: "你",
+	}
+	close(events)
+	recorder := httptest.NewRecorder()
+
+	(&Handler{}).writeSSE(recorder, events)
+
+	if recorder.Header().Get("Content-Type") != "text/event-stream" || recorder.Header().Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("stream headers = %#v", recorder.Header())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "event: text_delta\n") || !strings.Contains(body, `"delta":"你"`) {
+		t.Fatalf("stream body = %q", body)
+	}
+}
 
 func TestParseAgentPathDistinguishesPublishedAndDraftRuns(t *testing.T) {
 	handler := &Handler{}
