@@ -136,6 +136,23 @@ func TestDeepSeekAdapterRejectsTokenLimitFinish(t *testing.T) {
 	}
 }
 
+func TestDeepSeekAdapterRejectsTokenLimitInJSONFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"partial"},"finish_reason":"length"}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "hello"}},
+	})
+	if err == nil || err.Error() != "deepseek response stopped because the token limit was reached" {
+		t.Fatalf("Invoke error = %v", err)
+	}
+}
+
 func newTestAdapter(t *testing.T, server *httptest.Server) *Adapter {
 	t.Helper()
 	t.Setenv("TEST_DEEPSEEK_API_KEY", "test-key")
