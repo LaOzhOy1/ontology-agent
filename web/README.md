@@ -21,6 +21,7 @@ Runtime modules:
 - `model-providers.js`: manifest-backed model form fields;
 - `run-events.js`: trace event normalization;
 - `run-policy.js`: explicit Demo mode and successful-backend-run policy;
+- `workflow-debug-chat.js`: End-node reply selection and settled-node counting for Workflow Chat;
 - `observability.js`: run query parameters, summary normalization, and trace event pairing;
 - `run-logs-view.js`: run log table and Result / Details / Trace workbench lifecycle;
 - `auto-save.js`: debounced revision tracking and serialized draft writes;
@@ -48,6 +49,8 @@ Three views, no left sidebar (minimal dark B2B tool theme with a restrained blue
 - The toolbar exposes Agent ID, Session ID, and Debug Input so the same page can test `demo-agent`, `parallel-agent`, and session memory.
 - Drafts auto-save 800ms after editing with hash deduplication and serialized writes. The toolbar keeps a manual save action, and workflow/node debugging plus publishing wait for the latest draft to reach the backend. A locally saved but unsynced draft stays dirty and blocks those actions until retry succeeds.
 - Workflow and node debugging consume `POST /agents/{id}/draft/run` and `POST /agents/{id}/draft/nodes/{node_id}/run`. Backend errors remain visible and do not become simulated successes.
+- The toolbar debug action opens a PortAI-style Workflow Chat panel. Opening the panel never runs the graph; sending a message performs validation, flushes the draft, streams node progress, and renders the End-node output as the assistant reply. The panel supports multi-turn messages, a fresh-session action, maximize/restore, and a link to the run trace.
+- Single-node debugging remains a separate dialog and writes only to that node's **Last Run** record. Starting a new Workflow Chat conversation creates a new Session ID so earlier model context is not reused.
 - Local simulated events require the explicit `ontoagent.demo.mode=true` browser flag. They remain labeled as simulations and never unlock publishing.
 - After a debug run, clicking a node opens its **Last Run** panel with status, duration, input/output, metadata, and the ordered LLM/Skill/MCP invocation process captured by the backend trace.
 
