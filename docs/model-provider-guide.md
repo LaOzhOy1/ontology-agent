@@ -40,8 +40,6 @@ Provider YAML 只能保存环境变量名称，禁止写入 API Key、Token 或�
 
 ```text
 configs/model_providers/
-  anthropic.yaml
-  openai.yaml
   deepseek.yaml
 
 internal/modelprovider/
@@ -55,6 +53,8 @@ internal/modelprovider/
 internal/agentrun/
   service/               会话、工具循环和调用过程编排
 ```
+
+当前启用清单只有 `deepseek.yaml`。Anthropic 与 OpenAI Adapter 源码作为未启用的扩展实现保留；没有对应 Manifest 时不会进入运行注册表、`/model-providers` 或前端下拉框。
 
 `agentrun` 不得包含厂商 HTTP 请求结构；厂商适配器不得负责工作流调度、会话持久化或工具执行。
 
@@ -130,7 +130,7 @@ models:
 - 测试只使用占位密钥；
 - 厂商错误可以返回状态和消息，但不得包含请求头；
 - 外部 `.env` 使用 `ONTOAGENT_DOTENV_PATH` 引用，避免复制共享密钥；
-- 所有 Provider 未配置时均不得伪造成功响应；Anthropic 本地 fallback 只能由 `ONTOAGENT_DEMO_MODE=true` 显式启用，默认必须返回缺少凭据错误。
+- Provider 未配置时不得伪造成功响应；未提供 Manifest 的 Adapter 不得被组合根隐式注册。
 
 ## 8. API 契约
 
@@ -140,16 +140,16 @@ models:
 {
   "providers": [
     {
-      "id": "openai",
-      "label": "OpenAI",
-      "adapter": "responses",
-      "api_key_env": "OPENAI_API_KEY",
+      "id": "deepseek",
+      "label": "DeepSeek",
+      "adapter": "chat_completions",
+      "api_key_env": "DEEPSEEK_API_KEY",
       "configured": false,
-      "default_model": "gpt-5.4",
+      "default_model": "deepseek-v4-flash",
       "model_source": "reference_yaml",
       "models": [
         {
-          "id": "gpt-5.4",
+          "id": "deepseek-v4-flash",
           "capabilities": { "tools": true, "reasoning": true },
           "metadata_source": "manifest"
         }
