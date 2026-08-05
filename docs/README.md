@@ -5,6 +5,7 @@
 - [模型 Provider 接入与配置规范](model-provider-guide.md)
 - [Go 项目开发规范](development/go-project-guide.md)
 - [Web 前端模块规范](development/frontend-architecture.md)
+- [草稿自动保存与运行生命周期规范](development/draft-lifecycle.md)
 - [工作流画布交互规范](development/canvas-interactions.md)
 - [中英文与 UI Catalog 规范](development/internationalization.md)
 - [运行日志与调用链规范](development/observability.md)

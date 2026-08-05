@@ -15,6 +15,7 @@ web/
   run-policy.js        Demo 模式开关与真实调试成功判定
   observability.js     运行查询参数、摘要兼容和节点事件配对
   run-logs-view.js     日志列表与结果 / 详情 / 调用链视图生命周期
+  auto-save.js         草稿防抖、revision 跟踪和串行保存控制器
   workflow-state.js    DSL 转换、布局、状态兼容和内容哈希
   canvas-viewport.js   画布视口、坐标换算、锚点缩放和适配视图
   workflow-connections.js  端口定义、连线几何和连接合法性校验
@@ -36,6 +37,10 @@ web/
 - 跨 Run 的日志查询和调用链事件配对只放在 `observability.js`，视图 DOM 只放在 `run-logs-view.js`；
 - 模块不得通过 `window` 暴露可变全局状态；
 - 单个新增模块原则上控制在 500 行以内；`app.js` 的后续功能应优先下沉，不再继续增长。
+
+## 草稿自动保存
+
+草稿编辑采用 800ms 防抖自动保存、稳定 Hash 去重和串行请求。运行与发布前必须 flush 并等待后端确认；配置不完整的内容可以保存，但不能运行或发布。状态、失败恢复、页面生命周期和前后端校验边界统一遵守 [草稿自动保存与运行生命周期规范](draft-lifecycle.md)。
 
 ## 工作流前置校验
 
