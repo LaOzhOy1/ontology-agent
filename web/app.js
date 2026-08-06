@@ -10,7 +10,6 @@ import {
   setModelProviders,
 } from "./model-providers.js";
 import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
-import { normalizeVariableType } from "./if-else-config.js";
 import { renderIfElseEditor } from "./if-else-editor.js";
 import {
   countCompletedWorkflowNodes,
@@ -36,7 +35,8 @@ import {
   normalizeState,
   toDslNode,
 } from "./workflow-state.js";
-import { formatSelector, parseSelector, variableSuggestions } from "./variable-selectors.js";
+import { formatSelector } from "./variable-selectors.js";
+import { renderVariablePicker, renderVariablePool } from "./variable-picker.js";
 import { removeNodeFromWorkflow } from "./workflow-node-actions.js";
 import {
   MAX_ZOOM,
@@ -1623,6 +1623,7 @@ function renderInspector() {
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
   els.configContent.append(renderNodeDeleteAction(selected));
+  els.configContent.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t }));
   if (selected.type !== "end") els.configContent.append(renderEdgeEditor(selected));
 
   if (selected.type === "code") {
@@ -2074,40 +2075,7 @@ function renderSelectorConfigField(node, key, label, helpText) {
 }
 
 function createSelectorInput(node, selector, onChange) {
-  const input = document.createElement("input");
-  const listID = `selector-${node.id}-${Math.random().toString(36).slice(2)}`;
-  const suggestions = variableSuggestions(state.nodes, node.id, state.edges);
-  input.className = "selector-input";
-  input.setAttribute("list", listID);
-  input.placeholder = "sys.input.field";
-  input.value = formatSelector(selector);
-  const list = document.createElement("datalist");
-  list.id = listID;
-  for (const suggestion of suggestions) {
-    const option = document.createElement("option");
-    option.value = formatSelector(suggestion.selector);
-    option.label = `${suggestion.type} · ${option.value}`;
-    list.append(option);
-  }
-  const typeBadge = document.createElement("span");
-  typeBadge.className = "selector-type-badge";
-  const refreshType = () => {
-    const current = suggestions.find((item) => formatSelector(item.selector) === formatSelector(parseSelector(input.value)));
-    typeBadge.textContent = normalizeVariableType(current?.type ?? "any");
-  };
-  refreshType();
-  const commit = () => {
-    const parsed = parseSelector(input.value);
-    input.setCustomValidity(parsed.length ? "" : t("variables.invalidSelector"));
-    refreshType();
-    if (parsed.length) onChange(parsed);
-  };
-  input.addEventListener("change", commit);
-  input.addEventListener("blur", commit);
-  const container = document.createElement("div");
-  container.className = "selector-control";
-  container.append(input, typeBadge, list);
-  return container;
+  return renderVariablePicker({ node, nodes: state.nodes, edges: state.edges, selector, onChange, t });
 }
 
 function renderJSONConfigField(node, key, label, helpText, className = "") {

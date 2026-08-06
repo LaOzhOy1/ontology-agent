@@ -30,6 +30,7 @@ Runtime modules:
 - `workflow-connections.js`: ports, edge geometry, and connection validation.
 - `workflow-validation.js`: node configuration, graph topology, and preflight validation.
 - `variable-selectors.js`: shared selector parsing, upstream visibility, and typed suggestions.
+- `variable-picker.js`: searchable visual variable picker and inspector variable pool.
 - `if-else-config.js`: typed condition operators, literal parsing, and defaults.
 - `if-else-editor.js`: visual If/Else branches, conditions, and edge-route editing.
 
@@ -45,6 +46,7 @@ Three views, no left sidebar (minimal dark B2B tool theme with a restrained blue
 
 - Supports `Trigger`, `Agent`, `Code`, `If / Else`, `For Each`, and `End` nodes. Node configs are stored in typed DSL fields (`agent_config`, `code_config`, `if_else_config`, and `for_config`).
 - Code/If/Else/For share structured variable selectors. Selectors suggest only `sys.input` and transitively upstream outputs. Code output schemas keep map/list/string/number/boolean/null values intact, If/Else edges persist `source_handle`, and For bodies are editable as nested DSL.
+- The inspector exposes a Variable Pool for the selected node; the same grouped, searchable picker is used by Code, If/Else, and For selector fields.
 - If/Else uses a visual variable/operator/value editor. Operators are filtered by variable type, values can be typed constants or upstream `value_selector` references, and renaming branch IDs updates connected edge handles.
 - Connections can be dragged between input/output ports in either direction. If/Else exposes one output port per branch. Edges have a wide hit target, selected/delete states, inspector actions, and keyboard deletion; duplicate, self, invalid-direction, and cyclic links are rejected before draft mutation.
 - Incomplete drafts can still be saved. Workflow debug and publish run a frontend preflight first; invalid node configuration, missing paths, unreachable nodes, cycles, branch errors, Provider/model errors, and nested For graph errors are shown in the issue panel and block the action before an API request is sent.

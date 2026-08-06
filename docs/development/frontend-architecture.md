@@ -22,6 +22,7 @@ web/
   workflow-connections.js  端口定义、连线几何和连接合法性校验
   workflow-validation.js   工作流配置、拓扑和运行前约束校验
   variable-selectors.js    通用变量路径、上游可见性和类型提示
+  variable-picker.js       变量选择弹层与变量池的可视化 DOM
   if-else-config.js        条件运算符、类型转换和默认值纯逻辑
   if-else-editor.js        If/Else 可视化条件与分支路由编辑器
   styles.css           设计 Token 和组件样式
@@ -36,6 +37,7 @@ web/
 - Provider 表单只消费 `model-providers.js` 输出的通用字段；
 - 纯数据转换不得读写 DOM，应放入独立模块并可由 Node 直接测试；
 - Code、If/Else、For 等节点必须复用 `variable-selectors.js`；选择器只展示当前节点的传递上游变量与 `sys.input`，不得暴露尚未执行的下游节点；完整图校验也必须拒绝下游或无关根路径；
+- 变量选择不得依赖浏览器原生 datalist；统一由 `variable-picker.js` 呈现可搜索的来源分组、类型标签与变量池，Code、If/Else、For 复用同一组件；
 - If/Else 的主要配置入口是 `if-else-editor.js` 提供的可视化编辑器，`app.js` 只注入状态和生命周期回调，不得重新实现条件 DOM 或使用 JSON 作为主要编辑方式；
 - 工作流运行前约束统一由 `workflow-validation.js` 返回结构化 issue，视图层只负责本地化、定位节点和展示问题，不得复制校验规则；
 - 画布交互必须遵守 [工作流画布交互规范](canvas-interactions.md)，节点、连线和拖入操作共享工作流坐标；
