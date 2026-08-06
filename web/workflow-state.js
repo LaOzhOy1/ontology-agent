@@ -69,11 +69,21 @@ export function normalizeForConfig(config = {}) {
 }
 
 export function normalizeNodeConfig(node) {
+  if (node.type === "trigger") return normalizeTriggerConfig(node.trigger_config ?? node.config ?? {});
   if (node.type === "agent") return normalizeAgentConfig(node.agent_config ?? node.config ?? {});
   if (node.type === "code") return normalizeCodeConfig(node.code_config ?? node.config ?? {});
   if (node.type === "if_else") return normalizeIfElseConfig(node.if_else_config ?? node.config ?? {});
   if (node.type === "for") return normalizeForConfig(node.for_config ?? node.config ?? {});
   return {};
+}
+
+export function normalizeTriggerConfig(config = {}) {
+  return {
+    input_variable: String(config.input_variable ?? "#query").trim() || "#query",
+    input_type: ["string", "number", "boolean", "map", "list"].includes(config.input_type)
+      ? config.input_type
+      : "string",
+  };
 }
 
 export function layeredLayout(nodes, edges) {
@@ -145,6 +155,8 @@ export function toDslNode(node) {
     if ((node.config.mcp_tool_whitelist ?? []).length) config.mcp_tool_whitelist = node.config.mcp_tool_whitelist;
     if (node.config.hitl) config.hitl = true;
     result.agent_config = config;
+  } else if (node.type === "trigger") {
+    result.trigger_config = structuredClone(node.config);
   } else if (node.type === "code") {
     result.code_config = structuredClone(node.config);
   } else if (node.type === "if_else") {

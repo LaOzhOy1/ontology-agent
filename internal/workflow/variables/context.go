@@ -44,8 +44,8 @@ func (c *Context) Outputs() map[string]any {
 	return result
 }
 
-// Resolve reads a selector. The reserved sys.input namespace addresses the
-// initial workflow input; all other roots are node ids.
+// Resolve reads a selector. The reserved sys.input/sys.query namespaces address
+// the initial workflow input; all other roots are node ids.
 func (c *Context) Resolve(selector Selector) (any, error) {
 	if len(selector) == 0 {
 		return nil, fmt.Errorf("variable selector is empty")
@@ -53,7 +53,7 @@ func (c *Context) Resolve(selector Selector) (any, error) {
 	var current any
 	path := selector[1:]
 	if selector[0] == "sys" {
-		if len(selector) < 2 || selector[1] != "input" {
+		if len(selector) < 2 || (selector[1] != "input" && selector[1] != "query") {
 			return nil, fmt.Errorf("unsupported system selector %v", []string(selector))
 		}
 		current = c.initialInput

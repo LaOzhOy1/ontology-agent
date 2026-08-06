@@ -48,14 +48,20 @@ type ExecutionConfig struct {
 // Node contains exactly one config matching Type. LegacyConfig accepts the
 // previous flat agent config on API input during migration.
 type Node struct {
-	ID           string        `json:"id"`
-	Type         NodeType      `json:"type"`
-	Position     *Position     `json:"position,omitempty"`
-	AgentConfig  *AgentConfig  `json:"agent_config,omitempty"`
-	CodeConfig   *CodeConfig   `json:"code_config,omitempty"`
-	IfElseConfig *IfElseConfig `json:"if_else_config,omitempty"`
-	ForConfig    *ForConfig    `json:"for_config,omitempty"`
-	LegacyConfig *AgentConfig  `json:"config,omitempty"`
+	ID            string         `json:"id"`
+	Type          NodeType       `json:"type"`
+	Position      *Position      `json:"position,omitempty"`
+	TriggerConfig *TriggerConfig `json:"trigger_config,omitempty"`
+	AgentConfig   *AgentConfig   `json:"agent_config,omitempty"`
+	CodeConfig    *CodeConfig    `json:"code_config,omitempty"`
+	IfElseConfig  *IfElseConfig  `json:"if_else_config,omitempty"`
+	ForConfig     *ForConfig     `json:"for_config,omitempty"`
+	LegacyConfig  *AgentConfig   `json:"config,omitempty"`
+}
+
+type TriggerConfig struct {
+	InputVariable string `json:"input_variable,omitempty"`
+	InputType     string `json:"input_type,omitempty"`
 }
 
 type Edge struct {
