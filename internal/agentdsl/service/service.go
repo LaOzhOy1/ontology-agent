@@ -253,8 +253,6 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 			err = validateCodeConfig(node.CodeConfig)
 		case model.NodeTypeIfElse:
 			err = validateIfElseConfig(node.IfElseConfig)
-		case model.NodeTypeFor:
-			err = s.validateForConfig(node.ForConfig)
 		default:
 			return fmt.Errorf("unsupported node type %q", node.Type)
 		}
@@ -320,7 +318,11 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 			return fmt.Errorf("node %q else branch %q has no matching outgoing edge", node.ID, elseID)
 		}
 	}
-	if err := validateAcyclic(nodes, edges); err != nil {
+	nonLoopEdges := nonLoopBackEdges(nodes, edges)
+	if err := validateLoopBackEdges(nodes, edges, nonLoopEdges); err != nil {
+		return err
+	}
+	if err := validateAcyclic(nodes, nonLoopEdges); err != nil {
 		return err
 	}
 	if err := validateConnected(nodes, edges); err != nil {
@@ -419,7 +421,74 @@ func validateIfElseConfig(config *model.IfElseConfig) error {
 			}
 		}
 	}
+	if config.Loop.Enabled {
+		if !seen[config.Loop.ContinueCaseID] {
+			return fmt.Errorf("loop continue_case_id must name an If/Else branch")
+		}
+		if config.Loop.MaxIterations == 0 {
+			config.Loop.MaxIterations = 10
+		}
+		if config.Loop.MaxIterations < 1 || config.Loop.MaxIterations > 100 {
+			return fmt.Errorf("loop max_iterations must be between 1 and 100")
+		}
+	}
 	return nil
+}
+
+func nonLoopBackEdges(nodes []model.Node, edges []model.Edge) []model.Edge {
+	byID := make(map[string]model.Node, len(nodes))
+	for _, node := range nodes {
+		byID[node.ID] = node
+	}
+	result := make([]model.Edge, 0, len(edges))
+	for _, edge := range edges {
+		node := byID[edge.From]
+		if node.Type == model.NodeTypeIfElse && node.IfElseConfig != nil && node.IfElseConfig.Loop.Enabled && edge.SourceHandle == node.IfElseConfig.Loop.ContinueCaseID {
+			continue
+		}
+		result = append(result, edge)
+	}
+	return result
+}
+
+func validateLoopBackEdges(nodes []model.Node, edges, nonLoopEdges []model.Edge) error {
+	byID := make(map[string]model.Node, len(nodes))
+	for _, node := range nodes {
+		byID[node.ID] = node
+	}
+	for _, edge := range edges {
+		node := byID[edge.From]
+		if node.Type != model.NodeTypeIfElse || node.IfElseConfig == nil || !node.IfElseConfig.Loop.Enabled || edge.SourceHandle != node.IfElseConfig.Loop.ContinueCaseID {
+			continue
+		}
+		if !hasPath(edge.To, edge.From, nonLoopEdges) {
+			return fmt.Errorf("loop branch %q on node %q must connect back to an upstream node", edge.SourceHandle, edge.From)
+		}
+	}
+	return nil
+}
+
+func hasPath(start, target string, edges []model.Edge) bool {
+	successors := map[string][]string{}
+	for _, edge := range edges {
+		successors[edge.From] = append(successors[edge.From], edge.To)
+	}
+	seen := map[string]bool{start: true}
+	queue := []string{start}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if current == target {
+			return true
+		}
+		for _, next := range successors[current] {
+			if !seen[next] {
+				seen[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	return false
 }
 
 func (s *Service) validateForConfig(config *model.ForConfig) error {

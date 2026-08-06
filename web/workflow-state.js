@@ -50,21 +50,11 @@ export function normalizeIfElseConfig(config = {}) {
         }))
       : [],
     else_case_id: String(config.else_case_id ?? "else"),
-  };
-}
-
-export function normalizeForConfig(config = {}) {
-  return {
-    iterator_selector: normalizeSelector(config.iterator_selector),
-    output_selector: normalizeSelector(config.output_selector),
-    item_variable: String(config.item_variable ?? "item"),
-    index_variable: String(config.index_variable ?? "index"),
-    parallelism: Number.isInteger(config.parallelism) ? config.parallelism : 1,
-    error_mode: ["terminated", "continue-on-error", "remove-abnormal-output"].includes(config.error_mode)
-      ? config.error_mode
-      : "terminated",
-    max_iterations: Number.isInteger(config.max_iterations) ? config.max_iterations : 1000,
-    body: config.body && typeof config.body === "object" ? structuredClone(config.body) : { nodes: [], edges: [] },
+    loop: {
+      enabled: Boolean(config.loop?.enabled),
+      continue_case_id: String(config.loop?.continue_case_id ?? ""),
+      max_iterations: Number.isInteger(config.loop?.max_iterations) ? config.loop.max_iterations : 10,
+    },
   };
 }
 
@@ -73,7 +63,6 @@ export function normalizeNodeConfig(node) {
   if (node.type === "agent") return normalizeAgentConfig(node.agent_config ?? node.config ?? {});
   if (node.type === "code") return normalizeCodeConfig(node.code_config ?? node.config ?? {});
   if (node.type === "if_else") return normalizeIfElseConfig(node.if_else_config ?? node.config ?? {});
-  if (node.type === "for") return normalizeForConfig(node.for_config ?? node.config ?? {});
   return {};
 }
 
@@ -161,8 +150,6 @@ export function toDslNode(node) {
     result.code_config = structuredClone(node.config);
   } else if (node.type === "if_else") {
     result.if_else_config = structuredClone(node.config);
-  } else if (node.type === "for") {
-    result.for_config = structuredClone(node.config);
   }
   return result;
 }

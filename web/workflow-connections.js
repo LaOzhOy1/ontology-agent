@@ -64,8 +64,15 @@ export function validateConnection(nodes, edges, connection) {
     (edge) => edge.source === source.id && edge.target === target.id && String(edge.sourceHandle ?? "") === sourceHandle,
   );
   if (duplicate) return { valid: false, reason: "duplicate" };
-  if (createsCycle(edges, source.id, target.id)) return { valid: false, reason: "cycle" };
+  if (createsCycle(edges, source.id, target.id) && !isLoopBackConnection(source, sourceHandle)) {
+    return { valid: false, reason: "cycle" };
+  }
   return { valid: true, reason: "" };
+}
+
+function isLoopBackConnection(source, sourceHandle) {
+  return source.type === "if_else" && Boolean(source.config?.loop?.enabled)
+    && String(source.config.loop.continue_case_id ?? "") === sourceHandle;
 }
 
 function createsCycle(edges, sourceID, targetID) {

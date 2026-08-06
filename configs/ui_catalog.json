@@ -53,16 +53,6 @@
       }
     },
     {
-      "id": "for",
-      "name": { "zh-CN": "For 循环", "en-US": "For Each" },
-      "default_name": { "zh-CN": "For 循环", "en-US": "For Each" },
-      "short_description": { "zh-CN": "列表迭代", "en-US": "List iteration" },
-      "description": {
-        "zh-CN": "遍历 List，为每轮注入 item/index，执行隔离的子工作流并聚合输出。",
-        "en-US": "Iterates a list, injects item/index into an isolated sub-workflow, and aggregates its outputs."
-      }
-    },
-    {
       "id": "end",
       "name": { "zh-CN": "结束", "en-US": "End" },
       "default_name": { "zh-CN": "结束", "en-US": "End" },

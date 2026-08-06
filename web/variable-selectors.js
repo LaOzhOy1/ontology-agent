@@ -42,11 +42,6 @@ export function variableSuggestions(nodes, currentNodeId = "", edges = null) {
       suggestions.push({ selector: [node.id, "selected_case_id"], type: "string" });
       continue;
     }
-    if (node.type === "for") {
-      suggestions.push({ selector: [node.id, "items"], type: "list" });
-      suggestions.push({ selector: [node.id, "errors"], type: "map" });
-      continue;
-    }
     suggestions.push({ selector: [node.id], type: node.type === "agent" ? "string" : "any" });
   }
   return suggestions;

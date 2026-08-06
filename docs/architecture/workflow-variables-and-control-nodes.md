@@ -1,6 +1,8 @@
 # 工作流变量与控制节点规范
 
-本文是 OntoFly 工作流变量、代码节点、条件分支和 For 迭代节点的实现规范。设计参考 PortAI 的 Variable Pool、If/Else source handle 和 Iteration Container，并针对当前 Go DAG 执行器补充结构化变量、确定性并发与 HITL 恢复规则。
+本文是 OntoFly 工作流变量、代码节点和条件分支的实现规范。设计参考 PortAI 的 Variable Pool 与 If/Else source handle，并针对当前 Go 执行器补充结构化变量、确定性并发与 HITL 恢复规则。
+
+> 现行实现已移除 `For Each` 节点。循环通过 `If / Else` 的“循环退出条件”表达：指定一个继续分支回连上游节点，并设置最大循环次数；其余分支退出循环。下文遗留的 For 示例仅是历史设计记录，不属于当前 DSL。
 
 ## 1. 通用变量模型
 

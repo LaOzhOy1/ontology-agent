@@ -41,6 +41,24 @@ test("cycles and disconnected paths are attributed to canvas nodes", () => {
   assert.ok(result.issues.some((issue) => issue.code === "graph.cycle" && issue.nodeId === "end"));
 });
 
+test("an If/Else continue branch may form a bounded loop", () => {
+  const state = validState();
+  state.nodes.splice(2, 0, {
+    id: "route",
+    type: "if_else",
+    config: {
+      cases: [{ id: "again", logical_operator: "and", conditions: [{ selector: ["sys", "input"], operator: "not empty" }] }],
+      else_case_id: "done",
+      loop: { enabled: true, continue_case_id: "again", max_iterations: 3 },
+    },
+  });
+  state.edges = [
+    { source: "start", target: "agent" }, { source: "agent", target: "route" },
+    { source: "route", target: "agent", sourceHandle: "again" }, { source: "route", target: "end", sourceHandle: "done" },
+  ];
+  assert.equal(validateWorkflow(state).valid, true);
+});
+
 test("unreachable nodes and nodes without an End path are rejected", () => {
   const state = validState();
   state.nodes.push({ id: "orphan", type: "code", config: { language: "javascript", code: "function main() {}" } });
@@ -117,7 +135,7 @@ test("Code validation catches syntax, binding, and timeout errors", () => {
   assert.ok(codes.includes("config.code.outputType"));
 });
 
-test("For validates its selectors and nested graph", () => {
+test("For is no longer a supported node type", () => {
   const issues = nodeConfigurationIssues({
     id: "loop",
     type: "for",
@@ -131,11 +149,7 @@ test("For validates its selectors and nested graph", () => {
     },
   });
   const codes = issues.map((issue) => issue.code);
-  assert.ok(codes.includes("config.for.selectors"));
-  assert.ok(codes.includes("config.for.parallelism"));
-  assert.ok(codes.includes("config.for.maxIterations"));
-  assert.ok(codes.includes("config.for.errorMode"));
-  assert.ok(codes.includes("graph.endCount"));
+  assert.ok(codes.includes("node.unsupportedType"));
 });
 
 test("HITL is rejected when another node can run concurrently", () => {
