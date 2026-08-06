@@ -33,7 +33,6 @@ import {
   layeredLayout,
   normalizeNodeConfig,
   normalizeState,
-  toDslNode,
 } from "./workflow-state.js";
 import { formatSelector } from "./variable-selectors.js";
 import { renderVariablePicker, renderVariablePool } from "./variable-picker.js";
@@ -1341,6 +1340,12 @@ function renderNodes() {
               <path class="node-spinner-lead" d="M12 4a8 8 0 0 1 8 8"></path>
             </svg>
           </span>
+          <span class="node-more-menu">
+            <button class="node-more-button" type="button" aria-label="${escapeHTML(t("canvas.nodeActions"))}" title="${escapeHTML(t("canvas.nodeActions"))}" aria-expanded="false">⋯</button>
+            <span class="node-more-popover" hidden="hidden">
+              <button class="node-menu-delete" type="button"></button>
+            </span>
+          </span>
         </span>
       </div>
       <div class="node-detail"></div>
@@ -1350,6 +1355,24 @@ function renderNodes() {
     if (validationIssues.length) element.appendChild(createNodeValidationBadge(node, validationIssues));
     element.querySelector(".node-name").textContent = node.name;
     element.querySelector(".node-detail").textContent = nodeDetail(node);
+    const moreButton = element.querySelector(".node-more-button");
+    const morePopover = element.querySelector(".node-more-popover");
+    const deleteButton = element.querySelector(".node-menu-delete");
+    deleteButton.textContent = t("canvas.deleteNode");
+    moreButton.addEventListener("pointerdown", (event) => event.stopPropagation());
+    moreButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const open = morePopover.hidden;
+      morePopover.hidden = !open;
+      moreButton.setAttribute("aria-expanded", String(open));
+    });
+    deleteButton.addEventListener("pointerdown", (event) => event.stopPropagation());
+    deleteButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteNode(node.id);
+    });
     element.addEventListener("click", (event) => {
       event.stopPropagation();
       if (performance.now() < suppressNodeClickUntil) return;
@@ -1650,25 +1673,21 @@ function renderInspector() {
   els.configPanelTitle.textContent = t("inspector.config");
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
-  els.configContent.append(renderNodeDeleteAction(selected));
   if (selected.type !== "end") els.configContent.append(renderEdgeEditor(selected));
 
   if (selected.type === "code") {
-    els.configContent.append(renderCodeConfig(selected), renderReadOnlyJson(selected));
+    els.configContent.append(renderCodeConfig(selected));
     return;
   }
   if (selected.type === "if_else") {
-    els.configContent.append(renderIfElseConfig(selected), renderReadOnlyJson(selected));
+    els.configContent.append(renderIfElseConfig(selected));
     return;
   }
   if (selected.type === "for") {
-    els.configContent.append(renderForConfig(selected), renderReadOnlyJson(selected));
+    els.configContent.append(renderForConfig(selected));
     return;
   }
-  if (selected.type !== "agent") {
-    els.configContent.append(renderReadOnlyJson(selected));
-    return;
-  }
+  if (selected.type !== "agent") return;
 
   els.configContent.append(renderProviderField(selected));
   const fields = providerFields(selected.config.provider, selected.config.model_id);
@@ -1681,7 +1700,6 @@ function renderInspector() {
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
-  els.configContent.append(renderReadOnlyJson(selected));
 }
 
 function renderNodeLastRun(node, record) {
@@ -2263,17 +2281,6 @@ function renderSchemaField(node, field) {
     return wrapper;
   }
 
-  return wrapper;
-}
-
-function renderReadOnlyJson(node) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field";
-  const pre = document.createElement("pre");
-  pre.className = "json-preview";
-  pre.textContent = JSON.stringify(toDslNode(node), null, 2);
-  wrapper.innerHTML = `<label>${t("inspector.dslPreview")}</label>`;
-  wrapper.append(pre);
   return wrapper;
 }
 
@@ -3427,20 +3434,6 @@ function deleteEdge(edgeId) {
   markDirty();
   showToast(t("connection.deleted"));
   render();
-}
-
-function renderNodeDeleteAction(node) {
-  const actions = document.createElement("div");
-  actions.className = "node-delete-action";
-  const button = document.createElement("button");
-  button.className = "button ghost destructive-button";
-  button.type = "button";
-  button.textContent = t("canvas.deleteNode");
-  button.disabled = Boolean(activeRunMode);
-  button.title = t("canvas.deleteNodeHint");
-  button.addEventListener("click", () => deleteNode(node.id));
-  actions.append(button);
-  return actions;
 }
 
 function deleteNode(nodeId) {
