@@ -1336,6 +1336,7 @@ function renderNodes() {
     element.addEventListener("click", (event) => {
       event.stopPropagation();
       if (performance.now() < suppressNodeClickUntil) return;
+      element.focus({ preventScroll: true });
       selectNode(node.id, true);
       render();
     });
@@ -1353,6 +1354,7 @@ function renderNodes() {
         startCanvasPan(event);
         return;
       }
+      element.focus({ preventScroll: true });
       selectNode(node.id, true);
       const point = canvasPoint(event.clientX, event.clientY);
       dragState = {
