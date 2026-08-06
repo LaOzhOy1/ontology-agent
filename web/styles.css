@@ -2872,6 +2872,95 @@ select {
   margin-bottom: 14px;
 }
 
+.mapping-editor {
+  border-color: rgba(91, 126, 255, 0.18);
+  background: linear-gradient(180deg, rgba(65, 105, 245, 0.035), rgba(27, 29, 33, 0.76) 72%);
+}
+
+.mapping-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mapping-section {
+  padding: 0;
+}
+
+.mapping-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.mapping-section-header strong {
+  display: block;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.mapping-section-header span {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.mapping-add-button,
+.mapping-remove-button {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+
+.mapping-row-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px minmax(0, 1fr) 30px;
+  gap: 10px;
+  align-items: center;
+}
+
+.mapping-row > input,
+.mapping-row > select {
+  width: 100%;
+  min-width: 0;
+}
+
+.mapping-row > select {
+  padding-right: 28px;
+}
+
+.mapping-row .mapping-remove-button {
+  align-self: stretch;
+}
+
+.mapping-row .mapping-remove-button {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.mapping-row .mapping-remove-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.mapping-editor .field-hint {
+  margin-top: 0;
+}
+
 .field-label-row {
   display: flex;
   align-items: center;

@@ -1687,11 +1687,11 @@ function renderInspector() {
   }
   if (selected.type !== "agent") return;
 
+  els.configContent.append(renderAgentMappings(selected));
   els.configContent.append(renderModelConfigSection(selected));
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
-  els.configContent.append(renderAgentMappings(selected));
 }
 
 function renderModelConfigSection(node) {
@@ -1729,38 +1729,102 @@ function renderModelConfigSection(node) {
 }
 
 function renderAgentMappings(node) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "mapping-editor field";
-  wrapper.innerHTML = `<label>输入 / 输出映射</label>`;
+  const wrapper = document.createElement("section");
+  wrapper.className = "config-group mapping-editor";
+  const header = document.createElement("div");
+  header.className = "config-group-header";
+  const title = document.createElement("div");
+  title.className = "config-group-title";
+  const label = document.createElement("div");
+  label.className = "config-group-label";
+  label.textContent = t("mapping.title");
+  const meta = document.createElement("div");
+  meta.className = "config-group-meta";
   const inputs = node.config.input_mappings ??= [];
   const outputs = node.config.output_mappings ??= [];
-  const section = (title, list, output) => {
+  meta.textContent = t("mapping.summary", { inputs: inputs.length, outputs: outputs.length });
+  title.append(label, meta);
+  header.append(title);
+  wrapper.append(header);
+
+  const body = document.createElement("div");
+  body.className = "config-group-body mapping-editor-body";
+  const section = (titleKey, list, output) => {
     const block = document.createElement("div");
     block.className = "mapping-section";
-    block.innerHTML = `<div class="field-row"><strong>${title}</strong><button type="button" class="ghost-button">＋</button></div>`;
-    const add = block.querySelector("button");
-    add.addEventListener("click", () => { list.push(output ? { name: `result${list.length + 1}`, parser: "text" } : { name: `input${list.length + 1}`, source: "variable", selector: [] }); markDirty(); renderInspector(); });
+    const sectionHeader = document.createElement("div");
+    sectionHeader.className = "mapping-section-header";
+    const sectionTitle = document.createElement("div");
+    sectionTitle.innerHTML = `<strong></strong><span></span>`;
+    sectionTitle.querySelector("strong").textContent = t(titleKey);
+    sectionTitle.querySelector("span").textContent = t(output ? "mapping.outputHint" : "mapping.inputHint");
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "icon-button compact mapping-add-button";
+    add.textContent = "+";
+    add.title = t(output ? "mapping.addOutput" : "mapping.addInput");
+    add.addEventListener("click", () => {
+      list.push(output ? { name: `result${list.length + 1}`, parser: "text" } : { name: `input${list.length + 1}`, source: "variable", selector: [] });
+      markDirty();
+      renderInspector();
+    });
+    sectionHeader.append(sectionTitle, add);
+    block.append(sectionHeader);
+
+    const rows = document.createElement("div");
+    rows.className = "mapping-row-list";
     list.forEach((mapping, index) => {
-      const row = document.createElement("div"); row.className = "field-row mapping-row";
-      const name = document.createElement("input"); name.placeholder = "变量名"; name.value = mapping.name ?? "";
+      const row = document.createElement("div");
+      row.className = "mapping-row";
+      const name = document.createElement("input");
+      name.placeholder = t("mapping.namePlaceholder");
+      name.value = mapping.name ?? "";
       name.addEventListener("input", () => { mapping.name = name.value; markDirty(); });
       row.append(name);
       if (output) {
         const parser = document.createElement("select");
-        ["text", "json", "json_object", "json_array", "number", "boolean", "null"].forEach((value) => { const option = new Option(value, value); parser.append(option); });
-        parser.value = mapping.parser || "text"; parser.addEventListener("change", () => { mapping.parser = parser.value; markDirty(); }); row.append(parser);
+        ["text", "json", "json_object", "json_array", "number", "boolean", "null"].forEach((value) => {
+          const option = new Option(t(`mapping.parser.${value}`), value);
+          parser.append(option);
+        });
+        parser.value = mapping.parser || "text";
+        parser.addEventListener("change", () => { mapping.parser = parser.value; markDirty(); });
+        row.append(parser);
       } else {
-        const source = document.createElement("select"); ["variable", "constant"].forEach((value) => { const option = new Option(value, value); source.append(option); });
+        const source = document.createElement("select");
+        ["variable", "constant"].forEach((value) => {
+          const option = new Option(t(`mapping.source.${value}`), value);
+          source.append(option);
+        });
         source.value = mapping.source || "variable";
-        const value = document.createElement("input"); value.placeholder = "变量路径或常量"; value.value = mapping.source === "constant" ? (mapping.value ?? "") : (mapping.selector ?? []).join(".");
+        const value = document.createElement("input");
+        value.placeholder = mapping.source === "constant" ? t("mapping.constantPlaceholder") : t("mapping.selectorPlaceholder");
+        value.value = mapping.source === "constant" ? (mapping.value ?? "") : (mapping.selector ?? []).join(".");
         source.addEventListener("change", () => { mapping.source = source.value; markDirty(); renderInspector(); });
-        value.addEventListener("input", () => { if (source.value === "constant") mapping.value = value.value; else mapping.selector = value.value.split(".").filter(Boolean); markDirty(); }); row.append(source, value);
+        value.addEventListener("input", () => {
+          if (source.value === "constant") mapping.value = value.value;
+          else mapping.selector = value.value.split(".").filter(Boolean);
+          markDirty();
+        });
+        row.append(source, value);
       }
-      const remove = document.createElement("button"); remove.type = "button"; remove.className = "ghost-button"; remove.textContent = "×"; remove.addEventListener("click", () => { list.splice(index, 1); markDirty(); renderInspector(); }); row.append(remove); block.append(row);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "icon-button compact mapping-remove-button";
+      remove.textContent = "×";
+      remove.title = t(output ? "mapping.removeOutput" : "mapping.removeInput");
+      remove.addEventListener("click", () => { list.splice(index, 1); markDirty(); renderInspector(); });
+      row.append(remove);
+      rows.append(row);
     });
-    wrapper.append(block);
+    if (!list.length) rows.append(hint(t(output ? "mapping.noOutputs" : "mapping.noInputs")));
+    block.append(rows);
+    body.append(block);
   };
-  section("输入", inputs, false); section("输出", outputs, true); return wrapper;
+  section("mapping.inputs", inputs, false);
+  section("mapping.outputs", outputs, true);
+  wrapper.append(body);
+  return wrapper;
 }
 
 function renderNodeLastRun(node, record) {
