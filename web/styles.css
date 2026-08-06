@@ -2815,6 +2815,63 @@ select {
   margin-bottom: 17px;
 }
 
+.config-group {
+  margin-bottom: 17px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(27, 29, 33, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+}
+
+.config-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.config-group-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.config-group-title strong {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.config-group-title span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-group-body {
+  padding: 12px;
+}
+
+.config-group-body > .field:last-child,
+.config-group-body > .field-hint:last-child {
+  margin-bottom: 0;
+}
+
+.model-config-group {
+  border-color: rgba(91, 126, 255, 0.18);
+  background: linear-gradient(180deg, rgba(65, 105, 245, 0.055), rgba(27, 29, 33, 0.78) 76%);
+}
+
+.model-config-body > .field {
+  margin-bottom: 14px;
+}
+
 .field-label-row {
   display: flex;
   align-items: center;

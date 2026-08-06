@@ -1673,8 +1673,6 @@ function renderInspector() {
   els.configPanelTitle.textContent = t("inspector.config");
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
-  if (selected.type !== "end") els.configContent.append(renderEdgeEditor(selected));
-
   if (selected.type === "code") {
     els.configContent.append(renderCodeConfig(selected));
     return;
@@ -1689,18 +1687,42 @@ function renderInspector() {
   }
   if (selected.type !== "agent") return;
 
-  els.configContent.append(renderProviderField(selected));
-  const fields = providerFields(selected.config.provider, selected.config.model_id);
-  if (fields.length === 0) {
-    els.configContent.append(hint(t("model.catalogLoading"), "warning"));
-  }
-  for (const field of fields) {
-    els.configContent.append(renderSchemaField(selected, field));
-  }
+  els.configContent.append(renderModelConfigSection(selected));
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
   els.configContent.append(renderAgentMappings(selected));
+}
+
+function renderModelConfigSection(node) {
+  const section = document.createElement("section");
+  section.className = "config-group model-config-group";
+  const header = document.createElement("div");
+  header.className = "config-group-header";
+  const title = document.createElement("div");
+  title.className = "config-group-title";
+  const label = document.createElement("strong");
+  label.textContent = t("inspector.modelConfig");
+  const meta = document.createElement("span");
+  const providerLabel = listModelProviders().find((provider) => provider.id === node.config.provider)?.label ?? node.config.provider ?? t("model.unconfigured");
+  const modelLabel = node.config.model_id || t("model.unconfigured");
+  meta.textContent = `${providerLabel} · ${modelLabel}`;
+  title.append(label, meta);
+  header.append(title);
+  section.append(header);
+
+  const body = document.createElement("div");
+  body.className = "config-group-body model-config-body";
+  body.append(renderProviderField(node));
+  const fields = providerFields(node.config.provider, node.config.model_id);
+  if (fields.length === 0) {
+    body.append(hint(t("model.catalogLoading"), "warning"));
+  }
+  for (const field of fields) {
+    body.append(renderSchemaField(node, field));
+  }
+  section.append(body);
+  return section;
 }
 
 function renderAgentMappings(node) {
