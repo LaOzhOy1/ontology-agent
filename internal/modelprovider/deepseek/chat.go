@@ -46,9 +46,12 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		Model:       request.Config.ModelID,
 		Messages:    toOpenAIMessages(request),
 		Temperature: request.Config.Temperature,
-		MaxTokens:   8192,
+		MaxTokens:   parameterInt(request.Config.Parameters, "max_tokens", 8192),
 		Tools:       toOpenAITools(request.Tools),
 		Stream:      true,
+	}
+	if a.SupportsParameter(payload.Model, "top_p") {
+		payload.TopP = parameterFloat(request.Config.Parameters, "top_p", 1)
 	}
 	if len(payload.Tools) > 0 {
 		payload.ToolChoice = "auto"
@@ -310,12 +313,26 @@ type openAIChatRequest struct {
 	Model           string                 `json:"model"`
 	Messages        []openAIChatMessage    `json:"messages"`
 	Temperature     float64                `json:"temperature,omitempty"`
+	TopP            float64                `json:"top_p,omitempty"`
 	MaxTokens       int                    `json:"max_tokens"`
 	Tools           []openAITool           `json:"tools,omitempty"`
 	ToolChoice      string                 `json:"tool_choice,omitempty"`
 	Thinking        *openAIThinkingOptions `json:"thinking,omitempty"`
 	ReasoningEffort string                 `json:"reasoning_effort,omitempty"`
 	Stream          bool                   `json:"stream"`
+}
+
+func parameterFloat(values map[string]float64, key string, fallback float64) float64 {
+	if value, ok := values[key]; ok {
+		return value
+	}
+	return fallback
+}
+func parameterInt(values map[string]float64, key string, fallback int) int {
+	if value, ok := values[key]; ok && value > 0 {
+		return int(value)
+	}
+	return fallback
 }
 
 type openAIThinkingOptions struct {

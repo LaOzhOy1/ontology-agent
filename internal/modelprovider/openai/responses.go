@@ -46,11 +46,15 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		Instructions:    request.Config.SystemPrompt,
 		Input:           toOpenAIResponseInput(request),
 		Tools:           toOpenAIResponseTools(request.Tools),
-		MaxOutputTokens: 8192,
+		MaxOutputTokens: parameterInt(request.Config.Parameters, "max_tokens", 8192),
 	}
 	if a.SupportsParameter(payload.Model, "temperature") {
 		temperature := request.Config.Temperature
 		payload.Temperature = &temperature
+	}
+	if a.SupportsParameter(payload.Model, "top_p") {
+		value := parameterFloat(request.Config.Parameters, "top_p", 1)
+		payload.TopP = &value
 	}
 
 	var response openAIResponsesResponse
@@ -144,6 +148,20 @@ type openAIResponsesRequest struct {
 	Tools           []openAIResponseTool      `json:"tools,omitempty"`
 	MaxOutputTokens int                       `json:"max_output_tokens"`
 	Temperature     *float64                  `json:"temperature,omitempty"`
+	TopP            *float64                  `json:"top_p,omitempty"`
+}
+
+func parameterFloat(values map[string]float64, key string, fallback float64) float64 {
+	if value, ok := values[key]; ok {
+		return value
+	}
+	return fallback
+}
+func parameterInt(values map[string]float64, key string, fallback int) int {
+	if value, ok := values[key]; ok && value > 0 {
+		return int(value)
+	}
+	return fallback
 }
 
 type openAIResponseInputItem struct {

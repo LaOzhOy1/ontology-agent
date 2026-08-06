@@ -9,6 +9,7 @@ type AgentConfig struct {
 	ModelID          string
 	SystemPrompt     string
 	Temperature      float64
+	Parameters       map[string]float64
 	SkillIDs         []string
 	MCPServerIDs     []string
 	MCPToolWhitelist []string

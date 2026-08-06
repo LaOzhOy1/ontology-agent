@@ -104,7 +104,7 @@ func (r *Registry) Providers() []Provider {
 
 // ValidateSelection applies manifest-owned provider, model, and parameter rules
 // to an Agent DSL model selection.
-func (r *Registry) ValidateSelection(providerID string, modelID string, temperature float64) error {
+func (r *Registry) ValidateSelection(providerID string, modelID string, temperature float64, parameterValues map[string]float64) error {
 	provider, ok := r.Get(providerID)
 	if !ok {
 		return fmt.Errorf("unsupported provider %q", providerID)
@@ -117,15 +117,26 @@ func (r *Registry) ValidateSelection(providerID string, modelID string, temperat
 	if !declared {
 		return nil
 	}
-	rule, exists := model.Parameters["temperature"]
-	if !exists || !rule.Supported {
-		return nil
+	values := map[string]float64{"temperature": temperature}
+	if parameterValues != nil {
+		for name, value := range parameterValues {
+			values[name] = value
+		}
 	}
-	if rule.Min != nil && temperature < *rule.Min {
-		return fmt.Errorf("temperature must be at least %g", *rule.Min)
-	}
-	if rule.Max != nil && temperature > *rule.Max {
-		return fmt.Errorf("temperature must be at most %g", *rule.Max)
+	for name, value := range values {
+		rule, exists := model.Parameters[name]
+		if name != "temperature" && (!exists || !rule.Supported) {
+			return fmt.Errorf("parameter %q is not supported by model %q", name, modelID)
+		}
+		if !exists || !rule.Supported {
+			continue
+		}
+		if rule.Min != nil && value < *rule.Min {
+			return fmt.Errorf("%s must be at least %g", name, *rule.Min)
+		}
+		if rule.Max != nil && value > *rule.Max {
+			return fmt.Errorf("%s must be at most %g", name, *rule.Max)
+		}
 	}
 	return nil
 }
