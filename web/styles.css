@@ -1936,6 +1936,32 @@ select {
   backdrop-filter: blur(10px);
 }
 
+.canvas-variable-pool {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  width: min(270px, calc(100% - 28px));
+  max-height: calc(100% - 72px);
+  overflow: auto;
+  border: 1px solid rgba(91, 126, 255, 0.24);
+  border-radius: 11px;
+  background: rgba(20, 24, 33, 0.94);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(12px);
+}
+
+.canvas-variable-pool .variable-pool {
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(51, 70, 128, 0.16), rgba(255, 255, 255, 0.018));
+}
+
+.canvas-variable-pool .variable-pool-group {
+  max-height: 150px;
+}
+
 .validation-panel-header {
   height: 44px;
   display: flex;
