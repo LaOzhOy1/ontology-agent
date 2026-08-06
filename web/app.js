@@ -1700,6 +1700,42 @@ function renderInspector() {
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
+  els.configContent.append(renderAgentMappings(selected));
+}
+
+function renderAgentMappings(node) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "mapping-editor field";
+  wrapper.innerHTML = `<label>输入 / 输出映射</label>`;
+  const inputs = node.config.input_mappings ??= [];
+  const outputs = node.config.output_mappings ??= [];
+  const section = (title, list, output) => {
+    const block = document.createElement("div");
+    block.className = "mapping-section";
+    block.innerHTML = `<div class="field-row"><strong>${title}</strong><button type="button" class="ghost-button">＋</button></div>`;
+    const add = block.querySelector("button");
+    add.addEventListener("click", () => { list.push(output ? { name: `result${list.length + 1}`, parser: "text" } : { name: `input${list.length + 1}`, source: "variable", selector: [] }); markDirty(); renderInspector(); });
+    list.forEach((mapping, index) => {
+      const row = document.createElement("div"); row.className = "field-row mapping-row";
+      const name = document.createElement("input"); name.placeholder = "变量名"; name.value = mapping.name ?? "";
+      name.addEventListener("input", () => { mapping.name = name.value; markDirty(); });
+      row.append(name);
+      if (output) {
+        const parser = document.createElement("select");
+        ["text", "json", "json_object", "json_array", "number", "boolean", "null"].forEach((value) => { const option = new Option(value, value); parser.append(option); });
+        parser.value = mapping.parser || "text"; parser.addEventListener("change", () => { mapping.parser = parser.value; markDirty(); }); row.append(parser);
+      } else {
+        const source = document.createElement("select"); ["variable", "constant"].forEach((value) => { const option = new Option(value, value); source.append(option); });
+        source.value = mapping.source || "variable";
+        const value = document.createElement("input"); value.placeholder = "变量路径或常量"; value.value = mapping.source === "constant" ? (mapping.value ?? "") : (mapping.selector ?? []).join(".");
+        source.addEventListener("change", () => { mapping.source = source.value; markDirty(); renderInspector(); });
+        value.addEventListener("input", () => { if (source.value === "constant") mapping.value = value.value; else mapping.selector = value.value.split(".").filter(Boolean); markDirty(); }); row.append(source, value);
+      }
+      const remove = document.createElement("button"); remove.type = "button"; remove.className = "ghost-button"; remove.textContent = "×"; remove.addEventListener("click", () => { list.splice(index, 1); markDirty(); renderInspector(); }); row.append(remove); block.append(row);
+    });
+    wrapper.append(block);
+  };
+  section("输入", inputs, false); section("输出", outputs, true); return wrapper;
 }
 
 function renderNodeLastRun(node, record) {
@@ -2261,7 +2297,8 @@ function renderSchemaField(node, field) {
     range.min = field.min;
     range.max = field.max;
     range.step = field.step;
-    range.value = node.config[field.key] ?? field.min;
+    const readValue = () => field.parameterKey ? (node.config.parameters?.[field.parameterKey] ?? field.default ?? field.min) : (node.config[field.key] ?? field.default ?? field.min);
+    range.value = readValue();
     const number = document.createElement("input");
     number.type = "number";
     number.min = field.min;
@@ -2272,7 +2309,7 @@ function renderSchemaField(node, field) {
       const next = clamp(Number(value), field.min, field.max);
       range.value = String(next);
       number.value = String(next);
-      updateAgentConfig(node, field.key, next);
+      updateAgentConfig(node, field.key, next, field.parameterKey);
     };
     range.addEventListener("input", () => sync(range.value));
     number.addEventListener("input", () => sync(number.value));
@@ -3054,8 +3091,14 @@ function selectEdge(edgeId) {
   setActiveTab("config");
 }
 
-function updateAgentConfig(node, key, value) {
-  node.config[key] = value;
+function updateAgentConfig(node, key, value, parameterKey = "") {
+  if (parameterKey) {
+    node.config.parameters ??= {};
+    node.config.parameters[parameterKey] = value;
+  } else {
+    node.config[key] = value;
+    if (key === "temperature") { node.config.parameters ??= {}; node.config.parameters.temperature = value; }
+  }
   markDirty();
   renderNodes();
 }
@@ -3068,7 +3111,11 @@ function applyProviderDefaults(node) {
       node.config[field.key] = field.options[0];
     }
     if (field.type === "number" && typeof node.config[field.key] !== "number") {
-      node.config[field.key] = field.default ?? field.min ?? 0;
+      if (field.parameterKey) { node.config.parameters ??= {}; if (typeof node.config.parameters[field.parameterKey] !== "number") node.config.parameters[field.parameterKey] = field.default ?? field.min ?? 0; }
+      else {
+        node.config[field.key] = field.default ?? field.min ?? 0;
+        if (field.key === "temperature") { node.config.parameters ??= {}; node.config.parameters.temperature = node.config[field.key]; }
+      }
     }
     if (field.type === "textarea" && typeof node.config[field.key] !== "string") {
       node.config[field.key] = "";
