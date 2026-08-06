@@ -53,6 +53,8 @@ import { createRunLogsView } from "./run-logs-view.js";
 import { createAutoSaveController } from "./auto-save.js";
 
 const NODE_DEFS = Object.fromEntries(
+  // Keep the legacy For definition only so old drafts can render and be deleted;
+  // it is deliberately absent from the palette and rejected by validation.
   ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
     type,
     {
@@ -1113,38 +1115,6 @@ function defaultNodeConfig(type, nodeId) {
       else_case_id: "else",
     };
   }
-  if (type === "for") {
-    return {
-      iterator_selector: ["sys", "input", "items"],
-      output_selector: ["transform", "result"],
-      item_variable: "item",
-      index_variable: "index",
-      parallelism: 1,
-      error_mode: "terminated",
-      max_iterations: 1000,
-      body: {
-        nodes: [
-          { id: "body_start", type: "trigger" },
-          {
-            id: "transform",
-            type: "code",
-            code_config: {
-              language: "javascript",
-              code: "function main(inputs) {\n  return { result: inputs.item };\n}",
-              inputs: [{ name: "item", selector: [nodeId, "item"] }],
-              outputs: { result: { type: "any" } },
-              timeout_ms: 5000,
-            },
-          },
-          { id: "body_end", type: "end" },
-        ],
-        edges: [
-          { from: "body_start", to: "transform" },
-          { from: "transform", to: "body_end" },
-        ],
-      },
-    };
-  }
   return {};
 }
 
@@ -1685,10 +1655,6 @@ function renderInspector() {
     els.configContent.append(renderIfElseConfig(selected));
     return;
   }
-  if (selected.type === "for") {
-    els.configContent.append(renderForConfig(selected));
-    return;
-  }
   if (selected.type !== "agent") return;
 
   els.configContent.append(renderAgentMappings(selected));
@@ -2226,7 +2192,8 @@ function renderCodeConfig(node) {
 }
 
 function renderIfElseConfig(node) {
-  return renderIfElseEditor({
+  const fragment = document.createDocumentFragment();
+  fragment.append(renderIfElseEditor({
     node,
     nodes: state.nodes,
     edges: state.edges,
@@ -2236,49 +2203,50 @@ function renderIfElseConfig(node) {
     onRender: render,
     onInspectorRender: renderInspector,
     onEdgesChanged: renderEdges,
-  });
+  }));
+  fragment.append(renderLoopExitConfig(node));
+  return fragment;
 }
 
-function renderForConfig(node) {
-  const fragment = document.createDocumentFragment();
-  fragment.append(
-    renderSelectorConfigField(node, "iterator_selector", t("for.iterator"), t("for.iteratorHint")),
-    renderSelectorConfigField(node, "output_selector", t("for.outputSelector"), t("for.outputHint")),
-  );
-
-  const variableRow = document.createElement("div");
-  variableRow.className = "field split-fields";
-  for (const [key, label] of [["item_variable", t("for.itemVariable")], ["index_variable", t("for.indexVariable")]]) {
-    const part = document.createElement("div");
-    part.innerHTML = `<label>${label}</label>`;
-    const input = document.createElement("input");
-    input.value = node.config[key];
-    input.addEventListener("input", () => updateNodeConfig(node, key, input.value.trim(), false));
-    part.append(input);
-    variableRow.append(part);
-  }
-  fragment.append(variableRow);
-
-  const mode = document.createElement("div");
-  mode.className = "field";
-  mode.innerHTML = `<label>${t("for.errorMode")}</label>`;
-  const select = document.createElement("select");
-  for (const value of ["terminated", "continue-on-error", "remove-abnormal-output"]) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = t(`for.errorMode.${value}`);
-    select.append(option);
-  }
-  select.value = node.config.error_mode;
-  select.addEventListener("change", () => updateNodeConfig(node, "error_mode", select.value));
-  mode.append(select);
-  fragment.append(
-    mode,
-    renderNumberConfigField(node, "parallelism", t("for.parallelism"), 1, 32),
-    renderNumberConfigField(node, "max_iterations", t("for.maxIterations"), 1, 10000),
-    renderJSONConfigField(node, "body", t("for.body"), t("for.bodyHint"), "body-json-editor"),
-  );
-  return fragment;
+function renderLoopExitConfig(node) {
+  const section = document.createElement("section");
+  section.className = "config-group loop-exit-config";
+  const header = document.createElement("div");
+  header.className = "config-group-header";
+  header.innerHTML = `<div class="config-group-title"><div class="config-group-label"></div><div class="config-group-meta"></div></div><label class="switch"><input type="checkbox"><span></span></label>`;
+  header.querySelector(".config-group-label").textContent = t("loop.title");
+  header.querySelector(".config-group-meta").textContent = t("loop.hint");
+  const enabled = header.querySelector("input");
+  enabled.checked = Boolean(node.config.loop?.enabled);
+  enabled.addEventListener("change", () => {
+    node.config.loop.enabled = enabled.checked;
+    markDirty();
+    renderInspector();
+  });
+  section.append(header);
+  if (!enabled.checked) return section;
+  const body = document.createElement("div");
+  body.className = "config-group-body split-fields";
+  const branch = document.createElement("div");
+  branch.innerHTML = `<label>${t("loop.continueBranch")}</label>`;
+  const branchSelect = document.createElement("select");
+  const handles = [...(node.config.cases ?? []).map((item) => item.id), node.config.else_case_id || "else"];
+  for (const handle of handles) branchSelect.append(new Option(handle, handle));
+  branchSelect.value = node.config.loop.continue_case_id || handles[0] || "";
+  branchSelect.addEventListener("change", () => { node.config.loop.continue_case_id = branchSelect.value; markDirty(); });
+  branch.append(branchSelect);
+  const maximum = document.createElement("div");
+  maximum.innerHTML = `<label>${t("loop.maxIterations")}</label>`;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.max = "100";
+  input.value = node.config.loop.max_iterations || 10;
+  input.addEventListener("change", () => { node.config.loop.max_iterations = Number(input.value); markDirty(); });
+  maximum.append(input);
+  body.append(branch, maximum);
+  section.append(body);
+  return section;
 }
 
 function renderSelectorConfigField(node, key, label, helpText) {
@@ -3285,7 +3253,6 @@ function sampleInput(node) {
   if (node.type === "agent") return { provider: node.config.provider, model_id: node.config.model_id };
   if (node.type === "code") return { input: parseRunInput(state.debugInput) };
   if (node.type === "if_else") return { cases: node.config.cases.length };
-  if (node.type === "for") return { iterator_selector: node.config.iterator_selector };
   return { previous_status: "success" };
 }
 
@@ -3319,7 +3286,6 @@ function sampleOutput(node) {
   if (node.type === "agent") return { message: "Simulated model response", temperature: node.config.temperature };
   if (node.type === "code") return Object.fromEntries(Object.keys(node.config.outputs ?? { result: {} }).map((key) => [key, "simulated"]));
   if (node.type === "if_else") return { result: true, selected_case_id: node.config.cases[0]?.id ?? node.config.else_case_id };
-  if (node.type === "for") return { items: [], count: 0, successful_count: 0, errors: {} };
   return { completed: true };
 }
 
@@ -3337,7 +3303,6 @@ function nodeDetail(node) {
   }
   if (node.type === "code") return `${node.config.language} · ${Object.keys(node.config.outputs ?? {}).length} ${t("code.outputCount")}`;
   if (node.type === "if_else") return t("ifElse.caseCount", { count: node.config.cases?.length ?? 0 });
-  if (node.type === "for") return `${formatSelector(node.config.iterator_selector)} · ×${node.config.parallelism}`;
   return NODE_DEFS[node.type].detail;
 }
 

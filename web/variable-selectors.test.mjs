@@ -28,10 +28,10 @@ test("selector suggestions only expose transitive upstream nodes when edges are 
 test("suggestions expose typed node outputs", () => {
   const suggestions = variableSuggestions([
     { id: "code_1", type: "code", config: { outputs: { profile: { type: "map" } } } },
-    { id: "loop", type: "for", config: {} },
+    { id: "agent", type: "agent", config: {} },
   ]);
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.profile" && item.type === "map"));
-  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "loop.items" && item.type === "list"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent" && item.type === "string"));
 });
 
 test("suggestions recursively expose typed map and list paths", () => {

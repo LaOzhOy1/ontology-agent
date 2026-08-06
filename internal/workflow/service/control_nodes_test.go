@@ -67,6 +67,35 @@ func TestCodeAndIfElseRouteOnlySelectedBranch(t *testing.T) {
 	}
 }
 
+func TestIfElseLoopReexecutesTheBackEdgeUntilLimit(t *testing.T) {
+	definition := &agentdsldto.AgentDefinition{
+		ID: "bounded-loop",
+		Nodes: []agentdsldto.Node{
+			{ID: "trigger", Type: agentdsldto.NodeTypeTrigger},
+			{ID: "work", Type: agentdsldto.NodeTypeCode, CodeConfig: constantCodeConfig("work")},
+			{ID: "route", Type: agentdsldto.NodeTypeIfElse, IfElseConfig: &agentdsldto.IfElseConfig{
+				Cases:      []agentdsldto.ConditionCase{{ID: "again", Conditions: []agentdsldto.Condition{{Selector: agentdsldto.Selector{"sys", "input"}, Operator: "not empty"}}}},
+				ElseCaseID: "done", Loop: agentdsldto.LoopConfig{Enabled: true, ContinueCaseID: "again", MaxIterations: 2},
+			}},
+			{ID: "end", Type: agentdsldto.NodeTypeEnd},
+		},
+		Edges: []agentdsldto.Edge{{From: "trigger", To: "work"}, {From: "work", To: "route"}, {From: "route", To: "work", SourceHandle: "again"}, {From: "route", To: "end", SourceHandle: "done"}},
+	}
+	events, err := New(staticDSLReader{definition: definition}, nil, nil).Run(context.Background(), definition.ID, workflowdto.RunRequest{Input: "continue"})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	completed := 0
+	for _, event := range collectEvents(events) {
+		if event.NodeID == "work" && event.Status == observabilitymodel.EventStatusCompleted {
+			completed++
+		}
+	}
+	if completed != 3 {
+		t.Fatalf("work completions = %d, want 3", completed)
+	}
+}
+
 func TestForNodeIteratesBodyAndCollectsStructuredOutputs(t *testing.T) {
 	definition := &agentdsldto.AgentDefinition{
 		ID: "for-code",

@@ -144,6 +144,15 @@ type ConditionCase struct {
 type IfElseConfig struct {
 	Cases      []ConditionCase `json:"cases"`
 	ElseCaseID string          `json:"else_case_id,omitempty"`
+	Loop       LoopConfig      `json:"loop,omitempty"`
+}
+
+// LoopConfig turns one If/Else branch into a bounded back edge. All other
+// branches leave the loop and continue through the graph.
+type LoopConfig struct {
+	Enabled        bool   `json:"enabled,omitempty"`
+	ContinueCaseID string `json:"continue_case_id,omitempty"`
+	MaxIterations  int    `json:"max_iterations,omitempty"`
 }
 
 // Subgraph is the body executed once for every item of a For node.

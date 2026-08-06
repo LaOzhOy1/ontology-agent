@@ -397,6 +397,7 @@ func (s *Service) driveGraph(
 	outputs := cloneAnyMap(seed.outputs)
 	routeHandles := cloneStringMap(seed.routeHandles)
 	errorsByNode := map[string]string{}
+	loopIterations := map[string]int{}
 	for _, node := range definition.Nodes {
 		if !completed[node.ID] && !skipped[node.ID] {
 			pending[node.ID] = true
@@ -431,6 +432,20 @@ func (s *Service) driveGraph(
 				outputs[result.node.ID] = result.output
 				if result.routeHandle != "" {
 					routeHandles[result.node.ID] = result.routeHandle
+				}
+				if loop, ok := graph.loopBack[result.node.ID]; ok && result.routeHandle == result.node.IfElseConfig.Loop.ContinueCaseID {
+					loopIterations[result.node.ID]++
+					if loopIterations[result.node.ID] > loop.maxIterations {
+						s.emitGraphFailure(ctx, run, input, fmt.Errorf("loop at node %q exceeded %d iterations", result.node.ID, loop.maxIterations), events)
+						return
+					}
+					for _, id := range loop.resetNodes {
+						delete(completed, id)
+						delete(skipped, id)
+						delete(failed, id)
+						delete(errorsByNode, id)
+						pending[id] = true
+					}
 				}
 				continue
 			}
@@ -1194,13 +1209,20 @@ type executionGraph struct {
 	incoming     map[string][]agentdsldto.Edge
 	outgoing     map[string][]agentdsldto.Edge
 	predecessors map[string][]string
+	loopBack     map[string]loopBackEdge
+}
+
+type loopBackEdge struct {
+	source, target string
+	maxIterations  int
+	resetNodes     []string
 }
 
 func newExecutionGraph(definition *agentdsldto.AgentDefinition) (executionGraph, error) {
 	graph := executionGraph{
 		nodes: definition.Nodes, nodeByID: map[string]agentdsldto.Node{},
 		incoming: map[string][]agentdsldto.Edge{}, outgoing: map[string][]agentdsldto.Edge{},
-		predecessors: map[string][]string{},
+		predecessors: map[string][]string{}, loopBack: map[string]loopBackEdge{},
 	}
 	for _, node := range definition.Nodes {
 		graph.nodeByID[node.ID] = node
@@ -1212,6 +1234,10 @@ func newExecutionGraph(definition *agentdsldto.AgentDefinition) (executionGraph,
 		if _, ok := graph.nodeByID[edge.To]; !ok {
 			return executionGraph{}, fmt.Errorf("edge to node %q not found", edge.To)
 		}
+		if graph.isLoopBackEdge(edge) {
+			graph.loopBack[edge.From] = loopBackEdge{source: edge.From, target: edge.To, maxIterations: graph.nodeByID[edge.From].IfElseConfig.Loop.MaxIterations}
+			continue
+		}
 		graph.outgoing[edge.From] = append(graph.outgoing[edge.From], edge)
 		graph.incoming[edge.To] = append(graph.incoming[edge.To], edge)
 		graph.predecessors[edge.To] = append(graph.predecessors[edge.To], edge.From)
@@ -1219,7 +1245,70 @@ func newExecutionGraph(definition *agentdsldto.AgentDefinition) (executionGraph,
 	if err := graph.validateAcyclic(); err != nil {
 		return executionGraph{}, err
 	}
+	for source, loop := range graph.loopBack {
+		reset := graph.loopResetNodes(loop.target, source)
+		if len(reset) == 0 {
+			return executionGraph{}, fmt.Errorf("loop back edge %q -> %q has no forward path", source, loop.target)
+		}
+		graph.loopBack[source] = loopBackEdge{source: source, target: loop.target, maxIterations: loop.maxIterations, resetNodes: reset}
+	}
 	return graph, nil
+}
+
+func (g executionGraph) isLoopBackEdge(edge agentdsldto.Edge) bool {
+	node := g.nodeByID[edge.From]
+	return node.Type == agentdsldto.NodeTypeIfElse && node.IfElseConfig != nil && node.IfElseConfig.Loop.Enabled && edge.SourceHandle == node.IfElseConfig.Loop.ContinueCaseID
+}
+
+func (g executionGraph) loopResetNodes(start, end string) []string {
+	forward := g.reachable(start, g.outgoing)
+	reverse := map[string][]agentdsldto.Edge{}
+	for from, edges := range g.outgoing {
+		for _, edge := range edges {
+			reverse[edge.To] = append(reverse[edge.To], agentdsldto.Edge{From: edge.To, To: from})
+		}
+	}
+	backward := g.reachable(end, reverse)
+	result := []string{}
+	for id := range forward {
+		if backward[id] {
+			result = append(result, id)
+		}
+	}
+	if !containsString(result, start) || !containsString(result, end) {
+		return nil
+	}
+	for id := range g.reachable(end, g.outgoing) {
+		if !containsString(result, id) {
+			result = append(result, id)
+		}
+	}
+	return result
+}
+
+func (g executionGraph) reachable(start string, adjacency map[string][]agentdsldto.Edge) map[string]bool {
+	seen := map[string]bool{start: true}
+	queue := []string{start}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, edge := range adjacency[id] {
+			if !seen[edge.To] {
+				seen[edge.To] = true
+				queue = append(queue, edge.To)
+			}
+		}
+	}
+	return seen
+}
+
+func containsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 // readyNodes returns runnable nodes plus nodes proven unreachable by branch routing.

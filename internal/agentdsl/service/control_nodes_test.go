@@ -39,7 +39,7 @@ func TestDefinitionValidatesCodeAndIfElseNodes(t *testing.T) {
 	}
 }
 
-func TestDefinitionValidatesForSubgraph(t *testing.T) {
+func TestDefinitionRejectsRemovedForNode(t *testing.T) {
 	definition := &model.AgentDefinition{
 		ID: "iteration",
 		Nodes: []model.Node{
@@ -61,12 +61,31 @@ func TestDefinitionValidatesForSubgraph(t *testing.T) {
 		Edges: []model.Edge{{From: "trigger", To: "each"}, {From: "each", To: "end"}},
 	}
 	service := New(staticDefinitionRepo{definition: definition})
-	result, err := service.GetDefinition(context.Background(), definition.ID)
-	if err != nil {
-		t.Fatalf("GetDefinition() error = %v", err)
+	if _, err := service.GetDefinition(context.Background(), definition.ID); err == nil {
+		t.Fatal("GetDefinition() error = nil, want unsupported For node")
 	}
-	if result.Nodes[1].ForConfig.Parallelism != 1 || result.Nodes[1].ForConfig.ErrorMode != "terminated" {
-		t.Fatalf("For defaults were not normalized: %#v", result.Nodes[1].ForConfig)
+}
+
+func TestDefinitionAllowsBoundedIfElseLoop(t *testing.T) {
+	definition := &model.AgentDefinition{
+		ID: "bounded-loop",
+		Nodes: []model.Node{
+			{ID: "trigger", Type: model.NodeTypeTrigger},
+			{ID: "work", Type: model.NodeTypeCode, CodeConfig: validModelCode()},
+			{ID: "route", Type: model.NodeTypeIfElse, IfElseConfig: &model.IfElseConfig{
+				Cases:      []model.ConditionCase{{ID: "again", Conditions: []model.Condition{{Selector: model.Selector{"sys", "input"}, Operator: "not empty"}}}},
+				ElseCaseID: "done",
+				Loop:       model.LoopConfig{Enabled: true, ContinueCaseID: "again", MaxIterations: 3},
+			}},
+			{ID: "end", Type: model.NodeTypeEnd},
+		},
+		Edges: []model.Edge{
+			{From: "trigger", To: "work"}, {From: "work", To: "route"},
+			{From: "route", To: "work", SourceHandle: "again"}, {From: "route", To: "end", SourceHandle: "done"},
+		},
+	}
+	if _, err := New(staticDefinitionRepo{definition: definition}).GetDefinition(context.Background(), definition.ID); err != nil {
+		t.Fatalf("GetDefinition() error = %v", err)
 	}
 }
 

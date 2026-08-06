@@ -129,6 +129,13 @@ type ConditionCase struct {
 type IfElseConfig struct {
 	Cases      []ConditionCase `json:"cases"`
 	ElseCaseID string          `json:"else_case_id,omitempty"`
+	Loop       LoopConfig      `json:"loop,omitempty"`
+}
+
+type LoopConfig struct {
+	Enabled        bool   `json:"enabled,omitempty"`
+	ContinueCaseID string `json:"continue_case_id,omitempty"`
+	MaxIterations  int    `json:"max_iterations,omitempty"`
 }
 
 type Subgraph struct {

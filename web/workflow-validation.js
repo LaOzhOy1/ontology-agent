@@ -1,9 +1,8 @@
 import { conditionOperatorNeedsValue, isSupportedConditionOperator, canonicalizeConditionOperator } from "./if-else-config.js";
 import { upstreamNodeIDs } from "./variable-selectors.js";
 
-const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "for", "end"]);
+const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "end"]);
 const VALUE_TYPES = new Set(["any", "null", "boolean", "number", "string", "list", "map"]);
-const ERROR_MODES = new Set(["terminated", "continue-on-error", "remove-abnormal-output"]);
 
 export function validateWorkflow(state, options = {}) {
   const issues = [];
@@ -105,7 +104,16 @@ function validateGraph(nodes, edges, issues, context) {
     }
   }
 
-  const cycleNodes = findCycleNodes(nodeByID, normalizedEdges);
+  for (const edge of normalizedEdges) {
+    const source = nodeByID.get(edge.source);
+    if (!isLoopBackEdge(source, edge)) continue;
+    const nonLoopEdges = normalizedEdges.filter((candidate) => candidate !== edge && !isLoopBackEdge(nodeByID.get(candidate.source), candidate));
+    if (!traverse(edge.target, adjacency(nonLoopEdges, "source", "target")).has(edge.source)) {
+      addIssue(issues, "config.ifElse.loop", context.ownerNodeId || edge.source, {}, edge.id);
+    }
+  }
+
+  const cycleNodes = findCycleNodes(nodeByID, normalizedEdges.filter((edge) => !isLoopBackEdge(nodeByID.get(edge.source), edge)));
   for (const nodeID of cycleNodes) addIssue(issues, "graph.cycle", context.ownerNodeId || nodeID);
 
   const triggers = nodes.filter((node) => node.type === "trigger");
@@ -133,7 +141,6 @@ function validateNode(node, issues, context) {
   if (node.type === "agent") validateAgent(nodeID, config, issues, context);
   if (node.type === "code") validateCode(nodeID, config, issues);
   if (node.type === "if_else") validateIfElse(nodeID, config, issues, context);
-  if (node.type === "for") validateFor(nodeID, config, issues, context);
 }
 
 function validateAgent(nodeID, config, issues, context) {
@@ -253,35 +260,18 @@ function validateIfElse(nodeID, config, issues, context = {}) {
       }
     }
   }
+  if (config.loop?.enabled) {
+    const continueCase = String(config.loop.continue_case_id ?? "").trim();
+    const maximum = Number(config.loop.max_iterations ?? 10);
+    if (!ids.has(continueCase) || !Number.isInteger(maximum) || maximum < 1 || maximum > 100) {
+      addIssue(issues, "config.ifElse.loop", nodeID);
+    }
+  }
 }
 
-function validateFor(nodeID, config, issues, context) {
-  if (!config) {
-    addIssue(issues, "config.for.required", nodeID);
-    return;
-  }
-  if (!Array.isArray(config.iterator_selector) || config.iterator_selector.length === 0 ||
-      !Array.isArray(config.output_selector) || config.output_selector.length === 0) {
-    addIssue(issues, "config.for.selectors", nodeID);
-  }
-  const parallelism = Number(config.parallelism ?? 1);
-  if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 32) {
-    addIssue(issues, "config.for.parallelism", nodeID);
-  }
-  const maxIterations = Number(config.max_iterations ?? 1000);
-  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 10000) {
-    addIssue(issues, "config.for.maxIterations", nodeID);
-  }
-  if (!ERROR_MODES.has(config.error_mode ?? "terminated")) addIssue(issues, "config.for.errorMode", nodeID);
-  if (!config.body || !Array.isArray(config.body.nodes) || !Array.isArray(config.body.edges)) {
-    addIssue(issues, "config.for.body", nodeID);
-    return;
-  }
-  validateGraph(config.body.nodes, config.body.edges, issues, {
-    nested: true,
-    ownerNodeId: nodeID,
-    modelProviders: context.modelProviders ?? [],
-  });
+function isLoopBackEdge(source, edge) {
+  return source?.type === "if_else" && Boolean(source.config?.loop?.enabled)
+    && String(source.config.loop.continue_case_id ?? "") === String(edge.sourceHandle ?? "");
 }
 
 function validateHITLPlacement(nodes, edges, issues) {
@@ -303,7 +293,6 @@ function configOf(node) {
   if (node.type === "agent") return node.agent_config ?? node.config;
   if (node.type === "code") return node.code_config;
   if (node.type === "if_else") return node.if_else_config;
-  if (node.type === "for") return node.for_config;
   return {};
 }
 

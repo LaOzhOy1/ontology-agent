@@ -44,12 +44,13 @@ Three views, no left sidebar (minimal dark B2B tool theme with a restrained blue
 
 ## Scope
 
-- Supports `Trigger`, `Agent`, `Code`, `If / Else`, `For Each`, and `End` nodes. Node configs are stored in typed DSL fields (`agent_config`, `code_config`, `if_else_config`, and `for_config`).
-- Code/If/Else/For share structured variable selectors. Selectors suggest only `sys.input` and transitively upstream outputs. Code output schemas keep map/list/string/number/boolean/null values intact, If/Else edges persist `source_handle`, and For bodies are editable as nested DSL.
-- The inspector exposes a Variable Pool for the selected node; the same grouped, searchable picker is used by Code, If/Else, and For selector fields.
+- Supports `Trigger`, `Agent`, `Code`, `If / Else`, and `End` nodes. Node configs are stored in typed DSL fields (`trigger_config`, `agent_config`, `code_config`, and `if_else_config`).
+- Trigger stores the user message in `#query` by default (runtime aliases: `sys.input` and `sys.query`). Code and If/Else share structured variable selectors, which suggest only system input and transitively upstream outputs. Code output schemas keep map/list/string/number/boolean/null values intact.
+- An If/Else node can be marked as a bounded loop exit condition. Its configured continue branch is the only branch allowed to connect back upstream; every other branch exits the loop. The editor and backend both enforce a maximum of 100 iterations.
+- The inspector exposes a Variable Pool for the selected node; the same grouped, searchable picker is used by Code and If/Else selector fields.
 - If/Else uses a visual variable/operator/value editor. Operators are filtered by variable type, values can be typed constants or upstream `value_selector` references, and renaming branch IDs updates connected edge handles.
-- Connections can be dragged between input/output ports in either direction. If/Else exposes one output port per branch. Edges have a wide hit target, selected/delete states, inspector actions, and keyboard deletion; duplicate, self, invalid-direction, and cyclic links are rejected before draft mutation.
-- Incomplete drafts can still be saved. Workflow debug and publish run a frontend preflight first; invalid node configuration, missing paths, unreachable nodes, cycles, branch errors, Provider/model errors, and nested For graph errors are shown in the issue panel and block the action before an API request is sent.
+- Connections can be dragged between input/output ports in either direction. If/Else exposes one output port per branch. Edges have a wide hit target, selected/delete states, inspector actions, and keyboard deletion; duplicate, self, invalid-direction, and unbounded cyclic links are rejected before draft mutation.
+- Incomplete drafts can still be saved. Workflow debug and publish run a frontend preflight first; invalid node configuration, missing paths, unreachable nodes, unbounded cycles, branch errors, and Provider/model errors are shown in the issue panel and block the action before an API request is sent.
 - Agent config editing covers `provider`, `model_id`, `system_prompt`, and model-supported parameters. Provider/model metadata comes only from `GET /model-providers`; `model-providers.js` converts the backend Schema into generic fields.
 - Agent Skill binding covers `current_time` and `simple_calculator` as string IDs in `skill_ids`.
 - The toolbar exposes Agent ID, Session ID, and Debug Input so the same page can test `demo-agent`, `parallel-agent`, and session memory.
