@@ -68,6 +68,17 @@ export function providerFields(providerID, modelID) {
       default: numberOr(temperature.default, 0.3),
     });
   }
+  for (const [parameterKey, rule] of Object.entries(selectedModel?.parameters ?? {})) {
+    if (parameterKey === "temperature" || !rule?.supported) continue;
+    fields.push({
+      key: `parameters.${parameterKey}`,
+      parameterKey,
+      label: parameterKey,
+      type: rule.type || "number",
+      min: numberOr(rule.min, 0), max: numberOr(rule.max, 8192),
+      step: numberOr(rule.step, 1), default: numberOr(rule.default, 0),
+    });
+  }
   return fields;
 }
 
@@ -88,6 +99,11 @@ export function reconcileAgentModelConfig(config) {
   const temperature = fields.find((field) => field.key === "temperature");
   if (temperature && typeof config.temperature !== "number") config.temperature = temperature.default;
   if (typeof config.system_prompt !== "string") config.system_prompt = "";
+  if (!config.parameters || typeof config.parameters !== "object") config.parameters = {};
+  for (const field of fields) {
+    if (!field.parameterKey) continue;
+    if (typeof config.parameters[field.parameterKey] !== "number") config.parameters[field.parameterKey] = field.default ?? field.min ?? 0;
+  }
   return config;
 }
 

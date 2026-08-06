@@ -206,3 +206,11 @@ Body 禁止 HITL。原因是并行迭代中暂停任意一轮需要单独的子�
 所有新节点复用节点级 SSE 生命周期：`started`、`completed`、`failed`。Code Trace 记录解析后的输入、stdout 和结构化输出；If/Else 记录条件过程和 selected case；For 记录每轮索引、Body 节点输入输出、错误和耗时。
 
 单节点运行只注入调试请求为 `sys.input`，不会自动执行上游节点。完整工作流运行使用真实变量上下文、分支跳过和迭代隔离语义。
+
+# 节点输入输出映射与模型结构化输出
+
+Agent 节点使用 `input_mappings` 将工作流变量或常量组装为 JSON 对象后传给模型。变量来源用结构化 `selector` 表示，常量保存在 `value` 中；未配置映射时继续使用前驱节点输出，保证旧 DSL 兼容。
+
+模型响应本质上是文本。`output_mappings` 明确声明输出变量名和解析器，运行时将结果转换为 Go 内存中的真实值并写入节点输出上下文。支持 `text`、`json`、`json_object`、`json_array`、`number`、`boolean` 和 `null`。结构化解析失败或类型不匹配时节点必须失败，禁止退化成字符串继续传递。
+
+模型参数由 `configs/model_providers/*.yaml` 的模型级 `parameters` 统一声明。前端通过 `/model-providers` 生成控件，DSL 存入 `agent_config.parameters`；适配器只发送 manifest 明确支持的字段，后端在运行前校验参数范围。
