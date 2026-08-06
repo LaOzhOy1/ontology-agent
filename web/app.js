@@ -174,7 +174,10 @@ const els = {
   validationButtonLabel: document.querySelector("#validationButtonLabel"),
   validationCount: document.querySelector("#validationCount"),
   validationPanel: document.querySelector("#validationPanel"),
+  variablePoolButton: document.querySelector("#variablePoolButton"),
   variablePoolPanel: document.querySelector("#variablePoolPanel"),
+  variablePoolContent: document.querySelector("#variablePoolContent"),
+  closeVariablePool: document.querySelector("#closeVariablePool"),
   validationPanelCount: document.querySelector("#validationPanelCount"),
   validationPanelSummary: document.querySelector("#validationPanelSummary"),
   validationIssueList: document.querySelector("#validationIssueList"),
@@ -232,6 +235,7 @@ let selectedNodeId = state.nodes[1]?.id ?? null;
 let selectedEdgeId = null;
 let validationResult = validateWorkflow(state, { modelProviders: listModelProviders() });
 let validationPanelOpen = false;
+let variablePoolOpen = false;
 let hasSuccessfulWorkflowRun = false;
 let lastSyncedHash = storedDraft?.syncedHash
   ?? (storedDraft?.saveHistory?.at(-1)?.source === "backend" ? storedDraft.hash : null);
@@ -998,6 +1002,15 @@ function bindEvents() {
     renderValidationUI();
     renderCanvasVariablePool();
   });
+  els.variablePoolButton.addEventListener("click", () => {
+    variablePoolOpen = !variablePoolOpen;
+    renderCanvasVariablePool();
+  });
+  els.closeVariablePool.addEventListener("click", () => {
+    variablePoolOpen = false;
+    renderCanvasVariablePool();
+    els.variablePoolButton.focus({ preventScroll: true });
+  });
 
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerEnd);
@@ -1536,10 +1549,13 @@ function renderEdges() {
 
 function renderCanvasVariablePool() {
   const selected = getSelectedNode();
-  els.variablePoolPanel.innerHTML = "";
-  els.variablePoolPanel.hidden = !selected || validationPanelOpen;
-  if (!selected || validationPanelOpen) return;
-  els.variablePoolPanel.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t }));
+  const available = Boolean(selected) && !validationPanelOpen;
+  els.variablePoolButton.hidden = !available;
+  els.variablePoolButton.setAttribute("aria-expanded", String(available && variablePoolOpen));
+  els.variablePoolPanel.hidden = !available || !variablePoolOpen;
+  if (!available || !variablePoolOpen) return;
+  els.variablePoolContent.innerHTML = "";
+  els.variablePoolContent.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t }));
 }
 
 function appendEdgeDeleteControl(edge, sourcePoint, targetPoint) {

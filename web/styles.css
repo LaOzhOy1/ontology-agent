@@ -1936,30 +1936,83 @@ select {
   backdrop-filter: blur(10px);
 }
 
-.canvas-variable-pool {
+.canvas-variable-pool-button {
   position: absolute;
   top: 14px;
   right: 14px;
   z-index: 5;
-  width: min(270px, calc(100% - 28px));
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(91, 126, 255, 0.38);
+  border-radius: 9px;
+  background: rgba(30, 40, 74, 0.9);
+  color: #aabaff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(10px);
+}
+
+.canvas-variable-pool-button:hover,
+.canvas-variable-pool-button[aria-expanded="true"] {
+  border-color: #718cff;
+  background: rgba(51, 68, 128, 0.96);
+  color: #f0f3ff;
+}
+
+.canvas-variable-pool-button svg,
+.canvas-variable-pool-close svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.canvas-variable-pool {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 6;
+  width: min(360px, calc(100% - 28px));
   max-height: calc(100% - 72px);
-  overflow: auto;
-  border: 1px solid rgba(91, 126, 255, 0.24);
-  border-radius: 11px;
-  background: rgba(20, 24, 33, 0.94);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.32);
-  backdrop-filter: blur(12px);
+  overflow: hidden;
+  border: 1px solid rgba(103, 132, 255, 0.28);
+  border-radius: 14px;
+  background: rgba(18, 22, 31, 0.98);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(16px);
 }
 
 .canvas-variable-pool .variable-pool {
   margin: 0;
   border: 0;
-  border-radius: 10px;
-  background: linear-gradient(145deg, rgba(51, 70, 128, 0.16), rgba(255, 255, 255, 0.018));
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(56, 75, 143, 0.18), rgba(255, 255, 255, 0.012));
 }
 
-.canvas-variable-pool .variable-pool-group {
-  max-height: 150px;
+.canvas-variable-pool-close {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  z-index: 2;
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  color: #8f9ab0;
+}
+
+.canvas-variable-pool-close:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #e6ebf8;
 }
 
 .validation-panel-header {
@@ -2823,7 +2876,7 @@ select {
 
 .variable-picker-type,
 .variable-picker-option > span:last-child,
-.variable-pool-item > span,
+.variable-pool-item > span:last-child,
 .variable-pool-header > span {
   flex: 0 0 auto;
   padding: 3px 5px;
@@ -2936,10 +2989,10 @@ select {
 }
 
 .variable-pool {
-  margin: 2px 0 10px;
-  padding: 10px;
+  margin: 0;
+  padding: 17px;
   border: 1px solid rgba(91, 126, 255, 0.15);
-  border-radius: 10px;
+  border-radius: 14px;
   background: linear-gradient(145deg, rgba(51, 70, 128, 0.12), rgba(255, 255, 255, 0.018));
 }
 
@@ -2951,39 +3004,146 @@ select {
 
 .variable-pool-header strong {
   color: #dfe6fa;
-  font-size: 10px;
+  font-size: 13px;
 }
 
-.variable-pool > p {
-  margin: 4px 0 8px;
+.variable-pool-title {
+  display: grid;
+  grid-template-columns: 22px auto;
+  align-items: center;
+  column-gap: 7px;
+}
+
+.variable-pool-title small {
+  grid-column: 2;
+  overflow: hidden;
+  max-width: 210px;
+  color: #7f8ba2;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.variable-pool-title-icon {
+  display: grid;
+  grid-row: span 2;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid rgba(115, 142, 255, 0.35);
+  border-radius: 7px;
+  background: rgba(91, 126, 255, 0.13);
+  color: #afbeff;
+  font-size: 15px;
+}
+
+.variable-pool-hint {
+  margin: 11px 0 10px;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1.45;
 }
 
-.variable-pool-group {
-  max-height: 126px;
+.variable-pool-search {
+  width: 100% !important;
+  min-height: 33px !important;
+  margin-bottom: 11px;
+  padding: 7px 9px !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 9px !important;
+}
+
+.variable-pool-content {
+  max-height: min(430px, calc(100vh - 250px));
   overflow: auto;
 }
 
 .variable-pool-group + .variable-pool-group {
-  margin-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  margin-top: 9px;
+}
+
+.variable-pool-group {
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.variable-pool-group-header {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+}
+
+.variable-pool-source-icon {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 5px;
+  background: rgba(91, 126, 255, 0.13);
+  color: #9eb1ff;
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.variable-pool-group-header small {
+  min-width: 17px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #818ca1;
+  font-size: 8px;
+  text-align: center;
+}
+
+.variable-pool-source {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  color: #bac4d9;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
 }
 
 .variable-pool-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  min-height: 24px;
+  min-height: 29px;
   gap: 7px;
-  padding: 2px 7px;
+  padding: 4px 8px;
+}
+
+.variable-pool-item + .variable-pool-item {
+  border-top: 1px solid rgba(255, 255, 255, 0.035);
+}
+
+.variable-pool-item:hover {
+  background: rgba(91, 126, 255, 0.07);
+}
+
+.variable-pool-item-icon {
+  color: #6e84e8;
+  font-size: 15px;
+  line-height: 1;
 }
 
 .variable-pool-item code {
   overflow: hidden;
-  color: #b9c3d7;
-  font-size: 8px;
+  color: #cad3e8;
+  font-size: 9px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
