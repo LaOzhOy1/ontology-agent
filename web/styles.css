@@ -1598,6 +1598,64 @@ select {
   gap: 8px;
 }
 
+.node-more-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.node-more-button {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  padding: 0 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #7b8497;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.node-more-button:hover,
+.node-more-button[aria-expanded="true"] {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e1e7f5;
+}
+
+.node-more-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 90px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  background: #20242d;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+}
+
+.node-menu-delete {
+  width: 100%;
+  min-height: 26px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #eb858d;
+  font-size: 9px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.node-menu-delete:hover {
+  background: rgba(236, 109, 118, 0.12);
+  color: #ffb0b6;
+}
+
 .node-running-indicator {
   display: none;
   width: 18px;
