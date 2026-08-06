@@ -1701,9 +1701,12 @@ function renderModelConfigSection(node) {
   header.className = "config-group-header";
   const title = document.createElement("div");
   title.className = "config-group-title";
-  const label = document.createElement("strong");
-  label.textContent = t("inspector.modelConfig");
-  const meta = document.createElement("span");
+  const label = document.createElement("div");
+  label.className = "config-group-label";
+  const translatedTitle = t("inspector.modelConfig");
+  label.textContent = translatedTitle === "inspector.modelConfig" ? t("model.model") : translatedTitle;
+  const meta = document.createElement("div");
+  meta.className = "config-group-meta";
   const providerLabel = listModelProviders().find((provider) => provider.id === node.config.provider)?.label ?? node.config.provider ?? t("model.unconfigured");
   const modelLabel = node.config.model_id || t("model.unconfigured");
   meta.textContent = `${providerLabel} · ${modelLabel}`;

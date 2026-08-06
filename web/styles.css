@@ -2839,13 +2839,13 @@ select {
   gap: 4px;
 }
 
-.config-group-title strong {
+.config-group-label {
   color: var(--text);
   font-size: 11px;
   font-weight: 680;
 }
 
-.config-group-title span {
+.config-group-meta {
   overflow: hidden;
   color: var(--muted);
   font-size: 9px;
