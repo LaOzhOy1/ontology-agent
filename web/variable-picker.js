@@ -120,41 +120,73 @@ export function renderVariablePool({ node, nodes, edges, t }) {
   section.className = "variable-pool";
   const header = document.createElement("div");
   header.className = "variable-pool-header";
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "variable-pool-title";
+  const icon = document.createElement("span");
+  icon.className = "variable-pool-title-icon";
+  icon.textContent = "◇";
   const title = document.createElement("strong");
   title.textContent = t("variables.pool");
+  const context = document.createElement("small");
+  context.textContent = node.name;
   const count = document.createElement("span");
   count.textContent = String(suggestions.length);
-  header.append(title, count);
+  titleWrap.append(icon, title, context);
+  header.append(titleWrap, count);
   const hint = document.createElement("p");
+  hint.className = "variable-pool-hint";
   hint.textContent = t("variables.poolHint");
-  section.append(header, hint);
-  const groups = groupSuggestions(nodes, suggestions, "", t("variables.systemInput"));
-  if (!groups.length) {
-    const empty = document.createElement("div");
-    empty.className = "variable-pool-empty";
-    empty.textContent = t("variables.emptyPool");
-    section.append(empty);
-    return section;
-  }
-  for (const group of groups) {
-    const groupElement = document.createElement("div");
-    groupElement.className = "variable-pool-group";
-    const label = document.createElement("span");
-    label.className = "variable-pool-source";
-    label.textContent = group.label;
-    groupElement.append(label);
-    for (const item of group.items) {
-      const row = document.createElement("div");
-      row.className = "variable-pool-item";
-      const name = document.createElement("code");
-      name.textContent = formatSelector(item.selector);
-      const badge = document.createElement("span");
-      badge.textContent = normalizeVariableType(item.type);
-      row.append(name, badge);
-      groupElement.append(row);
+  const search = document.createElement("input");
+  search.className = "variable-pool-search";
+  search.type = "search";
+  search.placeholder = t("variables.searchPlaceholder");
+  search.setAttribute("aria-label", t("variables.search"));
+  const content = document.createElement("div");
+  content.className = "variable-pool-content";
+  const renderGroups = (query = "") => {
+    content.innerHTML = "";
+    const groups = groupSuggestions(nodes, suggestions, query.trim().toLowerCase(), t("variables.systemInput"));
+    if (!groups.length) {
+      const empty = document.createElement("div");
+      empty.className = "variable-pool-empty";
+      empty.textContent = query ? t("variables.noMatching") : t("variables.emptyPool");
+      content.append(empty);
+      return;
     }
-    section.append(groupElement);
-  }
+    for (const group of groups) {
+      const groupElement = document.createElement("section");
+      groupElement.className = "variable-pool-group";
+      const groupHeader = document.createElement("div");
+      groupHeader.className = "variable-pool-group-header";
+      const sourceIcon = document.createElement("span");
+      sourceIcon.className = "variable-pool-source-icon";
+      sourceIcon.textContent = group.label === t("variables.systemInput") ? "S" : "N";
+      const label = document.createElement("span");
+      label.className = "variable-pool-source";
+      label.textContent = group.label;
+      const groupCount = document.createElement("small");
+      groupCount.textContent = String(group.items.length);
+      groupHeader.append(sourceIcon, label, groupCount);
+      groupElement.append(groupHeader);
+      for (const item of group.items) {
+        const row = document.createElement("div");
+        row.className = "variable-pool-item";
+        const itemIcon = document.createElement("span");
+        itemIcon.className = "variable-pool-item-icon";
+        itemIcon.textContent = "·";
+        const name = document.createElement("code");
+        name.textContent = formatSelector(item.selector);
+        const badge = document.createElement("span");
+        badge.textContent = normalizeVariableType(item.type);
+        row.append(itemIcon, name, badge);
+        groupElement.append(row);
+      }
+      content.append(groupElement);
+    }
+  };
+  search.addEventListener("input", () => renderGroups(search.value));
+  section.append(header, hint, search, content);
+  renderGroups();
   return section;
 }
 

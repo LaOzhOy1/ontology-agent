@@ -362,7 +362,15 @@
               <p id="validationPanelSummary"></p>
               <div id="validationIssueList" class="validation-issue-list"></div>
             </aside>
-            <aside id="variablePoolPanel" class="canvas-variable-pool" data-canvas-control aria-label="变量池" data-i18n-aria-label="variables.pool" hidden="hidden"></aside>
+            <button id="variablePoolButton" class="canvas-variable-pool-button" data-canvas-control type="button" aria-label="变量池" aria-expanded="false" data-i18n-aria-label="variables.openPool" data-i18n-title="variables.openPool" title="变量池" hidden="hidden">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h4v4H5zM11 12.5h4v4h-4zM9 5.5h2a2 2 0 0 1 2 2v5M7 7.5v5a2 2 0 0 0 2 2h2" /></svg>
+            </button>
+            <aside id="variablePoolPanel" class="canvas-variable-pool" data-canvas-control aria-label="变量池" data-i18n-aria-label="variables.pool" hidden="hidden">
+              <button id="closeVariablePool" class="canvas-variable-pool-close" type="button" aria-label="关闭变量池" data-i18n-aria-label="variables.closePool" data-i18n-title="variables.closePool" title="关闭变量池">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8" /></svg>
+              </button>
+              <div id="variablePoolContent"></div>
+            </aside>
             <div class="canvas-interaction-toolbar" data-canvas-control>
               <button id="zoomOutButton" class="canvas-control-button" type="button" aria-label="缩小" title="缩小" data-i18n-aria-label="canvas.zoomOut" data-i18n-title="canvas.zoomOut">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10" /></svg>
