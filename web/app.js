@@ -174,6 +174,7 @@ const els = {
   validationButtonLabel: document.querySelector("#validationButtonLabel"),
   validationCount: document.querySelector("#validationCount"),
   validationPanel: document.querySelector("#validationPanel"),
+  variablePoolPanel: document.querySelector("#variablePoolPanel"),
   validationPanelCount: document.querySelector("#validationPanelCount"),
   validationPanelSummary: document.querySelector("#validationPanelSummary"),
   validationIssueList: document.querySelector("#validationIssueList"),
@@ -990,10 +991,12 @@ function bindEvents() {
   els.validationButton.addEventListener("click", () => {
     validationPanelOpen = !validationPanelOpen;
     renderValidationUI();
+    renderCanvasVariablePool();
   });
   els.closeValidationPanel.addEventListener("click", () => {
     validationPanelOpen = false;
     renderValidationUI();
+    renderCanvasVariablePool();
   });
 
   window.addEventListener("pointermove", onPointerMove);
@@ -1142,6 +1145,7 @@ function render() {
   renderViewport();
   renderNodes();
   renderEdges();
+  renderCanvasVariablePool();
   renderInspector();
   renderTimeline();
   els.nodeCount.textContent = t("canvas.nodeCount", { count: state.nodes.length });
@@ -1530,6 +1534,14 @@ function renderEdges() {
   }
 }
 
+function renderCanvasVariablePool() {
+  const selected = getSelectedNode();
+  els.variablePoolPanel.innerHTML = "";
+  els.variablePoolPanel.hidden = !selected || validationPanelOpen;
+  if (!selected || validationPanelOpen) return;
+  els.variablePoolPanel.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t }));
+}
+
 function appendEdgeDeleteControl(edge, sourcePoint, targetPoint) {
   const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
   group.setAttribute("class", "edge-delete-control");
@@ -1623,7 +1635,6 @@ function renderInspector() {
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
   els.configContent.append(renderNodeDeleteAction(selected));
-  els.configContent.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t }));
   if (selected.type !== "end") els.configContent.append(renderEdgeEditor(selected));
 
   if (selected.type === "code") {
