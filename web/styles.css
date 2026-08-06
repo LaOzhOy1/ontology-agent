@@ -1873,6 +1873,21 @@ select {
   color: #ec9292;
 }
 
+.node-delete-action {
+  display: flex;
+  justify-content: flex-end;
+  margin: -2px 0 8px;
+}
+
+.destructive-button {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent) !important;
+  color: var(--danger) !important;
+}
+
+.destructive-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent) !important;
+}
+
 .canvas-shortcuts {
   position: absolute;
   left: 14px;

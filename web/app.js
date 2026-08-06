@@ -37,6 +37,7 @@ import {
   toDslNode,
 } from "./workflow-state.js";
 import { formatSelector, parseSelector, variableSuggestions } from "./variable-selectors.js";
+import { removeNodeFromWorkflow } from "./workflow-node-actions.js";
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -1619,6 +1620,7 @@ function renderInspector() {
   els.configPanelTitle.textContent = t("inspector.config");
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
+  els.configContent.append(renderNodeDeleteAction(selected));
   if (selected.type !== "end") els.configContent.append(renderEdgeEditor(selected));
 
   if (selected.type === "code") {
@@ -3430,6 +3432,35 @@ function deleteEdge(edgeId) {
   render();
 }
 
+function renderNodeDeleteAction(node) {
+  const actions = document.createElement("div");
+  actions.className = "node-delete-action";
+  const button = document.createElement("button");
+  button.className = "button ghost destructive-button";
+  button.type = "button";
+  button.textContent = t("canvas.deleteNode");
+  button.disabled = Boolean(activeRunMode);
+  button.title = t("canvas.deleteNodeHint");
+  button.addEventListener("click", () => deleteNode(node.id));
+  actions.append(button);
+  return actions;
+}
+
+function deleteNode(nodeId) {
+  if (activeRunMode) return;
+  const result = removeNodeFromWorkflow(state.nodes, state.edges, nodeId);
+  if (!result.removed) return;
+  state.nodes = result.nodes;
+  state.edges = result.edges;
+  delete nodeRunMap[nodeId];
+  selectedNodeId = result.nextSelectedNodeId;
+  selectedEdgeId = null;
+  nodePanelMode = "settings";
+  markDirty();
+  showToast(t("canvas.nodeDeleted", { name: result.removed.name, count: result.removedEdgeCount }));
+  render();
+}
+
 function onCanvasWheel(event) {
   if (event.target.closest("[data-canvas-control]")) return;
   event.preventDefault();
@@ -3481,6 +3512,11 @@ function onCanvasKeyDown(event) {
   if (["Delete", "Backspace"].includes(event.key) && selectedEdgeId) {
     event.preventDefault();
     deleteEdge(selectedEdgeId);
+    return;
+  }
+  if (["Delete", "Backspace"].includes(event.key) && selectedNodeId) {
+    event.preventDefault();
+    deleteNode(selectedNodeId);
     return;
   }
   if (event.code === "Space") {
