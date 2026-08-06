@@ -8,8 +8,12 @@ export function normalizeAgentConfig(config) {
     model_id: config.model_id ?? "",
     system_prompt: config.system_prompt ?? "",
     temperature: typeof config.temperature === "number" ? config.temperature : 0.3,
+    parameters: normalizeNumericMap(config.parameters),
+    input_mappings: normalizeInputMappings(config.input_mappings),
+    output_mappings: normalizeOutputMappings(config.output_mappings),
     skill_ids: Array.isArray(config.skill_ids) ? config.skill_ids : [],
     mcp_server_ids: Array.isArray(config.mcp_server_ids) ? config.mcp_server_ids : [],
+    mcp_tool_whitelist: Array.isArray(config.mcp_tool_whitelist) ? config.mcp_tool_whitelist.map(String).filter(Boolean) : [],
     hitl: Boolean(config.hitl),
   };
   return reconcileAgentModelConfig(normalized);
@@ -134,7 +138,11 @@ export function toDslNode(node) {
       temperature: node.config.temperature,
       skill_ids: node.config.skill_ids ?? [],
     };
+    if (node.config.parameters && Object.keys(node.config.parameters).length) config.parameters = structuredClone(node.config.parameters);
+    if ((node.config.input_mappings ?? []).length) config.input_mappings = structuredClone(node.config.input_mappings);
+    if ((node.config.output_mappings ?? []).length) config.output_mappings = structuredClone(node.config.output_mappings);
     if ((node.config.mcp_server_ids ?? []).length) config.mcp_server_ids = node.config.mcp_server_ids;
+    if ((node.config.mcp_tool_whitelist ?? []).length) config.mcp_tool_whitelist = node.config.mcp_tool_whitelist;
     if (node.config.hitl) config.hitl = true;
     result.agent_config = config;
   } else if (node.type === "code") {
@@ -179,6 +187,40 @@ export function normalizeState(nextState) {
 
 function normalizeSelector(selector) {
   return Array.isArray(selector) ? selector.map((segment) => String(segment)).filter(Boolean) : [];
+}
+
+function normalizeNumericMap(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, number]) => typeof number === "number" && Number.isFinite(number))
+      .map(([key, number]) => [String(key), number]),
+  );
+}
+
+function normalizeInputMappings(mappings) {
+  if (!Array.isArray(mappings)) return [];
+  return mappings.map((mapping) => {
+    const source = mapping?.source === "constant" ? "constant" : "variable";
+    const normalized = {
+      name: String(mapping?.name ?? ""),
+      source,
+    };
+    if (source === "constant") {
+      normalized.value = structuredClone(mapping?.value);
+    } else {
+      normalized.selector = normalizeSelector(mapping?.selector);
+    }
+    return normalized;
+  });
+}
+
+function normalizeOutputMappings(mappings) {
+  if (!Array.isArray(mappings)) return [];
+  return mappings.map((mapping) => ({
+    name: String(mapping?.name ?? ""),
+    parser: String(mapping?.parser ?? "text"),
+  }));
 }
 
 function stableStringify(value) {

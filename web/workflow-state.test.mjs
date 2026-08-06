@@ -14,14 +14,26 @@ test("restoring a draft preserves its provider before the catalog loads", () => 
       model_id: "deepseek-v4-flash",
       system_prompt: "",
       temperature: 0.3,
+      parameters: { top_p: 0.8 },
+      input_mappings: [{ name: "query", source: "variable", selector: ["start", "text"] }],
+      output_mappings: [{ name: "answer", parser: "json_object" }],
+      mcp_tool_whitelist: ["search"],
     },
   });
   assert.equal(restored.provider, "deepseek");
   assert.equal(restored.model_id, "deepseek-v4-flash");
+  assert.deepEqual(restored.parameters, { top_p: 0.8 });
+  assert.deepEqual(restored.input_mappings, [{ name: "query", source: "variable", selector: ["start", "text"] }]);
+  assert.deepEqual(restored.output_mappings, [{ name: "answer", parser: "json_object" }]);
+  assert.deepEqual(restored.mcp_tool_whitelist, ["search"]);
 
   const serialized = toDslNode({ id: "agent", type: "agent", x: 10, y: 20, config: restored });
   assert.equal(serialized.agent_config.provider, "deepseek");
   assert.equal(serialized.agent_config.model_id, "deepseek-v4-flash");
+  assert.deepEqual(serialized.agent_config.parameters, { top_p: 0.8 });
+  assert.deepEqual(serialized.agent_config.input_mappings, [{ name: "query", source: "variable", selector: ["start", "text"] }]);
+  assert.deepEqual(serialized.agent_config.output_mappings, [{ name: "answer", parser: "json_object" }]);
+  assert.deepEqual(serialized.agent_config.mcp_tool_whitelist, ["search"]);
 });
 
 test("a removed provider recovers to the configured DeepSeek provider", () => {
