@@ -29,7 +29,7 @@ type DraftRepository interface {
 // ModelConfigValidator validates provider/model selections against the loaded
 // provider manifests without coupling the DSL package to provider implementations.
 type ModelConfigValidator interface {
-	ValidateSelection(providerID string, modelID string, temperature float64) error
+	ValidateSelection(providerID string, modelID string, temperature float64, parameters map[string]float64) error
 }
 
 // Service provides validated Agent DSL documents to workflow execution.
@@ -611,8 +611,24 @@ func (s *Service) validateAgentConfig(config model.AgentConfig) error {
 	if config.Temperature < 0 {
 		return fmt.Errorf("temperature must not be negative")
 	}
+	seenOutputs := map[string]bool{}
+	for index, mapping := range config.OutputMappings {
+		name := strings.TrimSpace(mapping.Name)
+		if name == "" {
+			return fmt.Errorf("output_mappings[%d].name is required", index)
+		}
+		if seenOutputs[name] {
+			return fmt.Errorf("duplicate output mapping %q", name)
+		}
+		seenOutputs[name] = true
+		switch strings.ToLower(strings.TrimSpace(mapping.Parser)) {
+		case "", "text", "string", "json", "json_object", "json_array", "number", "boolean", "bool", "null":
+		default:
+			return fmt.Errorf("output_mappings[%d] parser %q is unsupported", index, mapping.Parser)
+		}
+	}
 	if s.modelValidator != nil {
-		if err := s.modelValidator.ValidateSelection(config.Provider, config.ModelID, config.Temperature); err != nil {
+		if err := s.modelValidator.ValidateSelection(config.Provider, config.ModelID, config.Temperature, config.Parameters); err != nil {
 			return err
 		}
 	}

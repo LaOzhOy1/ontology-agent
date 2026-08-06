@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -544,9 +545,29 @@ func (s *Service) runNode(
 		if err != nil {
 			return nodeOutcome{}, err
 		}
+		agentInput := s.inputText(input)
+		if len(config.InputMappings) > 0 {
+			values := make(map[string]any, len(config.InputMappings))
+			for _, binding := range config.InputMappings {
+				if strings.EqualFold(binding.Source, "constant") {
+					values[binding.Name] = binding.Value
+					continue
+				}
+				value, resolveErr := variableContext.Resolve(variables.Selector(binding.Selector))
+				if resolveErr != nil {
+					return nodeOutcome{}, fmt.Errorf("resolve agent input %q: %w", binding.Name, resolveErr)
+				}
+				values[binding.Name] = value
+			}
+			encoded, marshalErr := json.Marshal(values)
+			if marshalErr != nil {
+				return nodeOutcome{}, fmt.Errorf("encode agent inputs: %w", marshalErr)
+			}
+			agentInput = string(encoded)
+		}
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
-			Input: s.inputText(input), Config: toAgentConfig(*config),
+			Input: agentInput, Config: toAgentConfig(*config),
 			OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
 			OnTextReset: s.textResetEmitter(ctx, run, node, events),
 		})
@@ -556,7 +577,19 @@ func (s *Service) runNode(
 		if response.Suspended {
 			return nodeOutcome{invocations: response.Invocations, suspension: response.Suspension}, nil
 		}
-		return nodeOutcome{output: response.Text, invocations: response.Invocations}, nil
+		output := any(response.Text)
+		if len(config.OutputMappings) > 0 {
+			mapped := make(map[string]any, len(config.OutputMappings))
+			for _, mapping := range config.OutputMappings {
+				value, parseErr := parseAgentOutput(response.Text, mapping.Parser)
+				if parseErr != nil {
+					return nodeOutcome{}, fmt.Errorf("parse agent output %q: %w", mapping.Name, parseErr)
+				}
+				mapped[mapping.Name] = value
+			}
+			output = mapped
+		}
+		return nodeOutcome{output: output, invocations: response.Invocations}, nil
 	case agentdsldto.NodeTypeCode:
 		return s.runCodeNode(ctx, node, input, variableContext)
 	case agentdsldto.NodeTypeIfElse:
@@ -975,10 +1008,21 @@ func agentConfig(node agentdsldto.Node) (*agentdsldto.AgentConfig, error) {
 func toAgentConfig(config agentdsldto.AgentConfig) agentrundto.AgentConfig {
 	return agentrundto.AgentConfig{
 		Provider: config.Provider, ModelID: config.ModelID, SystemPrompt: config.SystemPrompt,
-		Temperature: config.Temperature, SkillIDs: append([]string(nil), config.SkillIDs...),
+		Temperature: config.Temperature, Parameters: cloneParameters(config.Parameters), SkillIDs: append([]string(nil), config.SkillIDs...),
 		MCPServerIDs:     append([]string(nil), config.MCPServerIDs...),
 		MCPToolWhitelist: append([]string(nil), config.MCPToolWhitelist...), HITL: config.HITL,
 	}
+}
+
+func cloneParameters(values map[string]float64) map[string]float64 {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make(map[string]float64, len(values))
+	for key, value := range values {
+		result[key] = value
+	}
+	return result
 }
 
 func outcomeProcess(outcome nodeOutcome) any {

@@ -69,17 +69,27 @@ type Selector []string
 type VariableBinding struct {
 	Name     string   `json:"name"`
 	Selector Selector `json:"selector"`
+	Source   string   `json:"source,omitempty"`
+	Value    any      `json:"value,omitempty"`
+}
+
+type OutputMapping struct {
+	Name   string `json:"name"`
+	Parser string `json:"parser"`
 }
 
 type AgentConfig struct {
-	Provider         string   `json:"provider"`
-	ModelID          string   `json:"model_id"`
-	SystemPrompt     string   `json:"system_prompt"`
-	Temperature      float64  `json:"temperature"`
-	SkillIDs         []string `json:"skill_ids,omitempty"`
-	MCPServerIDs     []string `json:"mcp_server_ids,omitempty"`
-	MCPToolWhitelist []string `json:"mcp_tool_whitelist,omitempty"`
-	HITL             bool     `json:"hitl,omitempty"`
+	Provider         string             `json:"provider"`
+	ModelID          string             `json:"model_id"`
+	SystemPrompt     string             `json:"system_prompt"`
+	Temperature      float64            `json:"temperature"`
+	Parameters       map[string]float64 `json:"parameters,omitempty"`
+	InputMappings    []VariableBinding  `json:"input_mappings,omitempty"`
+	OutputMappings   []OutputMapping    `json:"output_mappings,omitempty"`
+	SkillIDs         []string           `json:"skill_ids,omitempty"`
+	MCPServerIDs     []string           `json:"mcp_server_ids,omitempty"`
+	MCPToolWhitelist []string           `json:"mcp_tool_whitelist,omitempty"`
+	HITL             bool               `json:"hitl,omitempty"`
 }
 
 type ValueSchema struct {

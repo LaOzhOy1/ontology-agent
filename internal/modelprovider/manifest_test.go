@@ -83,10 +83,10 @@ func TestRegistryValidatesManifestModelParameters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := registry.ValidateSelection("deepseek", "deepseek-v4-flash", 2.5); err == nil {
+	if err := registry.ValidateSelection("deepseek", "deepseek-v4-flash", 2.5, nil); err == nil {
 		t.Fatal("DeepSeek temperature above manifest max should fail")
 	}
-	if err := registry.ValidateSelection("unknown", "model", 0.3); err == nil {
+	if err := registry.ValidateSelection("unknown", "model", 0.3, nil); err == nil {
 		t.Fatal("unknown provider should fail")
 	}
 }
