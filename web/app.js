@@ -1673,6 +1673,10 @@ function renderInspector() {
   els.configPanelTitle.textContent = t("inspector.config");
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
+  if (selected.type === "trigger") {
+    els.configContent.append(renderTriggerConfig(selected));
+    return;
+  }
   if (selected.type === "code") {
     els.configContent.append(renderCodeConfig(selected));
     return;
@@ -1692,6 +1696,46 @@ function renderInspector() {
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
+}
+
+function renderTriggerConfig(node) {
+  const section = document.createElement("section");
+  section.className = "config-group trigger-config-group";
+  const header = document.createElement("div");
+  header.className = "config-group-header";
+  header.innerHTML = `<div class="config-group-title"><div class="config-group-label"></div><div class="config-group-meta"></div></div>`;
+  header.querySelector(".config-group-label").textContent = t("trigger.inputTitle");
+  header.querySelector(".config-group-meta").textContent = t("trigger.inputHint");
+  section.append(header);
+  const body = document.createElement("div");
+  body.className = "config-group-body trigger-config-body";
+  const variable = document.createElement("div");
+  variable.className = "field";
+  variable.innerHTML = `<label for="triggerInputVariable">${t("trigger.variableLabel")}</label>`;
+  const variableInput = document.createElement("input");
+  variableInput.id = "triggerInputVariable";
+  variableInput.value = node.config.input_variable || "#query";
+  variableInput.placeholder = "#query";
+  variableInput.addEventListener("input", () => {
+    const value = variableInput.value.trim();
+    node.config.input_variable = value || "#query";
+    markDirty();
+  });
+  variable.append(variableInput);
+  const type = document.createElement("div");
+  type.className = "field";
+  type.innerHTML = `<label for="triggerInputType">${t("trigger.typeLabel")}</label>`;
+  const typeSelect = document.createElement("select");
+  typeSelect.id = "triggerInputType";
+  [["string", "trigger.type.string"], ["number", "trigger.type.number"], ["boolean", "trigger.type.boolean"], ["map", "trigger.type.map"], ["list", "trigger.type.list"]].forEach(([value, key]) => {
+    typeSelect.append(new Option(t(key), value));
+  });
+  typeSelect.value = node.config.input_type || "string";
+  typeSelect.addEventListener("change", () => { node.config.input_type = typeSelect.value; markDirty(); });
+  type.append(typeSelect);
+  body.append(variable, type);
+  section.append(body);
+  return section;
 }
 
 function renderModelConfigSection(node) {
@@ -1764,7 +1808,7 @@ function renderAgentMappings(node) {
     add.textContent = "+";
     add.title = t(output ? "mapping.addOutput" : "mapping.addInput");
     add.addEventListener("click", () => {
-      list.push(output ? { name: `result${list.length + 1}`, parser: "text" } : { name: `input${list.length + 1}`, source: "variable", selector: [] });
+      list.push(output ? { name: `result${list.length + 1}`, parser: "text" } : { name: `input${list.length + 1}`, source: "variable", selector: ["sys", "input"] });
       markDirty();
       renderInspector();
     });
@@ -1799,11 +1843,13 @@ function renderAgentMappings(node) {
         source.value = mapping.source || "variable";
         const value = document.createElement("input");
         value.placeholder = mapping.source === "constant" ? t("mapping.constantPlaceholder") : t("mapping.selectorPlaceholder");
-        value.value = mapping.source === "constant" ? (mapping.value ?? "") : (mapping.selector ?? []).join(".");
+        value.value = mapping.source === "constant"
+          ? (mapping.value ?? "")
+          : ((mapping.selector ?? []).join(".") === "sys.input" ? "#query" : (mapping.selector ?? []).join("."));
         source.addEventListener("change", () => { mapping.source = source.value; markDirty(); renderInspector(); });
         value.addEventListener("input", () => {
           if (source.value === "constant") mapping.value = value.value;
-          else mapping.selector = value.value.split(".").filter(Boolean);
+          else mapping.selector = value.value.trim() === "#query" ? ["sys", "input"] : value.value.split(".").filter(Boolean);
           markDirty();
         });
         row.append(source, value);

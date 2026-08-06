@@ -66,6 +66,13 @@ test("typed node configs serialize without a shared flat config", () => {
   assert.equal(serialized.code_config.result_variable, "items");
 });
 
+test("trigger defaults the user message to the #query input variable", () => {
+  const config = normalizeNodeConfig({ type: "trigger", config: {} });
+  assert.deepEqual(config, { input_variable: "#query", input_type: "string" });
+  const serialized = toDslNode({ id: "start", type: "trigger", x: 0, y: 0, config });
+  assert.deepEqual(serialized.trigger_config, config);
+});
+
 test("draft edges preserve If/Else source handles", () => {
   const payload = draftPayload({
     agentId: "conditional",
