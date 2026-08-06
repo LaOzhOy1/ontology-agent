@@ -2927,7 +2927,7 @@ select {
 
 .mapping-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 124px minmax(0, 1fr) 30px;
+  grid-template-columns: minmax(76px, 0.82fr) minmax(106px, 1.08fr) minmax(96px, 1.1fr) 30px;
   gap: 10px;
   align-items: center;
 }
@@ -2936,6 +2936,9 @@ select {
 .mapping-row > select {
   width: 100%;
   min-width: 0;
+  min-height: 34px;
+  box-sizing: border-box;
+  font-size: 11px;
 }
 
 .mapping-row > select {
