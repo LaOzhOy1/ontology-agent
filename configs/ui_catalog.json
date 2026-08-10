@@ -53,6 +53,36 @@
       }
     },
     {
+      "id": "variable_aggregator",
+      "name": { "zh-CN": "变量聚合", "en-US": "Variable Aggregator" },
+      "default_name": { "zh-CN": "变量聚合", "en-US": "Variable Aggregator" },
+      "short_description": { "zh-CN": "多分支汇聚", "en-US": "Merge branches" },
+      "description": {
+        "zh-CN": "把多条互斥分支的输出合并成一个变量，下游引用 output 字段。",
+        "en-US": "Merges outputs from mutually exclusive branches into one variable; downstream references the output field."
+      }
+    },
+    {
+      "id": "assigner",
+      "name": { "zh-CN": "变量赋值", "en-US": "Variable Assigner" },
+      "default_name": { "zh-CN": "变量赋值", "en-US": "Variable Assigner" },
+      "short_description": { "zh-CN": "写入会话变量", "en-US": "Write chat variables" },
+      "description": {
+        "zh-CN": "把上游变量写入已声明的会话变量，跨轮次持久化以复用上下文。",
+        "en-US": "Writes upstream variables into declared conversation variables that persist across turns."
+      }
+    },
+    {
+      "id": "parameter_extractor",
+      "name": { "zh-CN": "参数抽取", "en-US": "Parameter Extractor" },
+      "default_name": { "zh-CN": "参数抽取", "en-US": "Parameter Extractor" },
+      "short_description": { "zh-CN": "LLM 结构化抽取", "en-US": "LLM structured extraction" },
+      "description": {
+        "zh-CN": "用 LLM 从输入中抽取结构化参数，输出各字段及 __is_success/__reason。",
+        "en-US": "Uses an LLM to extract structured parameters from input, outputting each field plus __is_success/__reason."
+      }
+    },
+    {
       "id": "end",
       "name": { "zh-CN": "结束", "en-US": "End" },
       "default_name": { "zh-CN": "结束", "en-US": "End" },

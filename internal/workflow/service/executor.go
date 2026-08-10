@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,13 @@ type SnapshotStore interface {
 	Delete(ctx context.Context, runID string) error
 }
 
+// ChatVariableStore loads and persists conversation variables that survive
+// across runs of the same session.
+type ChatVariableStore interface {
+	Load(ctx context.Context, sessionID string) (map[string]any, error)
+	Save(ctx context.Context, sessionID string, values map[string]any) error
+}
+
 // Service coordinates workflow execution.
 type Service struct {
 	dslReader        DSLReader
@@ -66,6 +74,14 @@ type Service struct {
 	maxParallelNodes int
 	eventSink        EventSink
 	snapshotStore    SnapshotStore
+	chatVarStore     ChatVariableStore
+}
+
+// WithChatVariableStore wires conversation variable persistence. Without it,
+// chat variables are still usable within a single run but not persisted.
+func (s *Service) WithChatVariableStore(store ChatVariableStore) *Service {
+	s.chatVarStore = store
+	return s
 }
 
 func New(dslReader DSLReader, agentRunner AgentRunner, log *logger.Logger) *Service {
@@ -136,14 +152,106 @@ func (s *Service) run(
 	if err != nil {
 		return nil, err
 	}
+	input, err := applyTriggerDefaults(definition, request.Input)
+	if err != nil {
+		events := make(chan observabilitymodel.Event)
+		run := graphRun{runID: runID, agentID: agentID, definitionSource: definitionSource, sessionID: request.SessionID, input: request.Input}
+		go func() {
+			defer close(events)
+			s.emitGraphFailure(withSessionID(ctx, request.SessionID), run, request.Input, err, events)
+		}()
+		return events, nil
+	}
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, request.SessionID)
 	run := graphRun{
 		runID: runID, agentID: agentID, definitionSource: definitionSource,
-		sessionID: request.SessionID, input: request.Input,
+		sessionID: request.SessionID, input: input,
 	}
-	go s.executeGraph(ctx, run, definition, request.Input, events)
+	s.initChatVars(ctx, &run, definition)
+	go s.executeGraph(ctx, run, definition, input, events)
 	return events, nil
+}
+
+// applyTriggerDefaults fills declared trigger input defaults into a map input
+// and rejects runs missing a required field. Non-map inputs and definitions
+// without declared variables pass through unchanged for backward compatibility.
+func applyTriggerDefaults(definition *agentdsldto.AgentDefinition, input any) (any, error) {
+	var trigger *agentdsldto.TriggerConfig
+	for _, node := range definition.Nodes {
+		if node.Type == agentdsldto.NodeTypeTrigger && node.TriggerConfig != nil {
+			trigger = node.TriggerConfig
+			break
+		}
+	}
+	if trigger == nil || len(trigger.Variables) == 0 {
+		return input, nil
+	}
+	inputMap, ok := input.(map[string]any)
+	if !ok {
+		// A single scalar input cannot satisfy named fields; leave it be so
+		// simple single-input workflows keep working.
+		return input, nil
+	}
+	merged := make(map[string]any, len(inputMap)+len(trigger.Variables))
+	for key, value := range inputMap {
+		merged[key] = value
+	}
+	for _, variable := range trigger.Variables {
+		if _, present := merged[variable.Name]; present {
+			continue
+		}
+		if variable.Default != nil {
+			merged[variable.Name] = variable.Default
+			continue
+		}
+		if variable.Required {
+			return nil, fmt.Errorf("required trigger input %q is missing", variable.Name)
+		}
+	}
+	return merged, nil
+}
+
+// initChatVars seeds the run's conversation variable pool from persistent
+// storage and fills in declared defaults for variables not yet stored.
+func (s *Service) initChatVars(ctx context.Context, run *graphRun, definition *agentdsldto.AgentDefinition) {
+	pool := map[string]any{}
+	if s.chatVarStore != nil {
+		if loaded, err := s.chatVarStore.Load(ctx, run.sessionID); err != nil {
+			if s.logger != nil {
+				s.logger.Error(ctx, "load chat variables failed", "session_id", run.sessionID, "error", err)
+			}
+		} else {
+			for name, value := range loaded {
+				pool[name] = value
+			}
+		}
+	}
+	for _, decl := range definition.ChatVariables {
+		if _, ok := pool[decl.Name]; !ok {
+			pool[decl.Name] = decl.Default
+		}
+	}
+	run.chatVars = pool
+	run.chatVarMu = &sync.Mutex{}
+	run.chatVarSet = len(definition.ChatVariables) > 0
+
+	env := make(map[string]any, len(definition.EnvironmentVariables))
+	for _, decl := range definition.EnvironmentVariables {
+		env[decl.Name] = decl.Value
+	}
+	run.envVars = env
+}
+
+// persistChatVars flushes the run's conversation variables back to storage so
+// the next run of the same session reuses them.
+func (s *Service) persistChatVars(ctx context.Context, run graphRun) {
+	if s.chatVarStore == nil || !run.chatVarSet || run.sessionID == "" {
+		return
+	}
+	if err := s.chatVarStore.Save(ctx, run.sessionID, run.chatSnapshot()); err != nil && s.logger != nil {
+		s.logger.Error(ctx, "save chat variables failed", "session_id", run.sessionID, "error", err)
+	}
 }
 
 func (s *Service) Resume(
@@ -175,6 +283,7 @@ func (s *Service) Resume(
 		runID: snapshot.RunID, agentID: snapshot.AgentID, definitionSource: definitionSource,
 		sessionID: snapshot.SessionID, input: snapshot.Input,
 	}
+	s.initChatVars(ctx, &run, definition)
 	go s.resumeGraph(ctx, run, definition, *snapshot, humanInput, events)
 	return events, nil
 }
@@ -220,10 +329,12 @@ func (s *Service) runNodeFromSource(
 	}
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, request.SessionID)
-	go s.executeNodes(ctx, graphRun{
+	run := graphRun{
 		runID: runID, agentID: agentID, definitionSource: definitionSource,
-		sessionID: request.SessionID, input: request.Input,
-	}, []agentdsldto.Node{node}, request.Input, events)
+		sessionID: request.SessionID, input: request.Input, inputOverrides: request.InputOverrides,
+	}
+	s.initChatVars(ctx, &run, definition)
+	go s.executeNodes(ctx, run, []agentdsldto.Node{node}, request.Input, events)
 	return events, nil
 }
 
@@ -251,6 +362,55 @@ type graphRun struct {
 	definitionSource agentrunmodel.DefinitionSource
 	sessionID        string
 	input            any
+	// inputOverrides carries user-supplied values for a node's declared input
+	// variables during single-node debug runs. It is nil for full graph runs.
+	inputOverrides map[string]any
+	// chatVars is the run-scoped, mutable conversation variable pool. It is a
+	// shared reference (never reassigned) so assigner writes in one wave are
+	// visible to later waves. chatVarMu guards concurrent access because a wave
+	// runs its ready nodes in parallel.
+	chatVars   map[string]any
+	chatVarMu  *sync.Mutex
+	chatVarSet bool
+	// envVars is the run-scoped, read-only environment variable pool loaded from
+	// the definition's top-level declarations.
+	envVars map[string]any
+}
+
+// overrideInput returns the override value for a named input binding and whether
+// one was supplied for this run.
+func (r graphRun) overrideInput(name string) (any, bool) {
+	if r.inputOverrides == nil {
+		return nil, false
+	}
+	value, ok := r.inputOverrides[name]
+	return value, ok
+}
+
+// chatSnapshot returns a stable copy of the conversation variables for building
+// a per-wave variable context.
+func (r graphRun) chatSnapshot() map[string]any {
+	if r.chatVarMu != nil {
+		r.chatVarMu.Lock()
+		defer r.chatVarMu.Unlock()
+	}
+	snapshot := make(map[string]any, len(r.chatVars))
+	for key, value := range r.chatVars {
+		snapshot[key] = value
+	}
+	return snapshot
+}
+
+// setChatVar records an assigner write into the shared conversation pool.
+func (r graphRun) setChatVar(name string, value any) {
+	if r.chatVars == nil {
+		return
+	}
+	if r.chatVarMu != nil {
+		r.chatVarMu.Lock()
+		defer r.chatVarMu.Unlock()
+	}
+	r.chatVars[name] = value
 }
 
 func (s *Service) executeNodes(
@@ -265,13 +425,15 @@ func (s *Service) executeNodes(
 	current := input
 	outputs := map[string]any{}
 	for _, node := range nodes {
-		result := s.executeNode(ctx, run, node, current, variables.NewContext(input, outputs), events)
+		context := variables.NewContextWithPools(input, outputs, run.chatSnapshot(), run.envVars)
+		result := s.executeNode(ctx, run, node, current, context, events)
 		if !result.ok {
 			return
 		}
 		current = result.output
 		outputs[node.ID] = result.output
 	}
+	s.persistChatVars(ctx, run)
 }
 
 func (s *Service) recoverExecution(ctx context.Context, runID string) {
@@ -322,9 +484,11 @@ func (s *Service) resumeGraph(
 		s.emitNodeFailure(ctx, run, node, humanInput, fmt.Errorf("agent runner is not configured"), 0, events)
 		return
 	}
+	resolvedConfig := *config
+	resolvedConfig.SystemPrompt = interpolateSystemPrompt(config.SystemPrompt, variables.NewContextWithPools(run.input, snapshot.Outputs, run.chatSnapshot(), run.envVars))
 	response, err := s.agentRunner.ResumeAgent(ctx, agentrundto.ResumeAgentRequest{
 		RunID: run.runID, NodeID: node.ID, SessionID: run.sessionID,
-		Input: s.inputText(snapshot.Input), HumanInput: humanInput, Config: toAgentConfig(*config),
+		Input: s.inputText(snapshot.Input), HumanInput: humanInput, Config: toAgentConfig(resolvedConfig),
 		Messages: fromSnapshotMessages(snapshot.Messages), PendingTool: fromSnapshotToolCall(snapshot.PendingTool),
 		OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
 		OnTextReset: s.textResetEmitter(ctx, run, node, events),
@@ -457,6 +621,7 @@ func (s *Service) driveGraph(
 			}
 		}
 	}
+	s.persistChatVars(ctx, run)
 }
 
 func (s *Service) executeReadyNodes(
@@ -473,7 +638,7 @@ func (s *Service) executeReadyNodes(
 	limit := min(s.maxParallelNodes, len(nodes))
 	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
-	variableSnapshot := variables.NewContext(initialInput, outputs)
+	variableSnapshot := variables.NewContextWithPools(initialInput, outputs, run.chatSnapshot(), run.envVars)
 	for _, node := range nodes {
 		node := node
 		nodeInput := graph.nodeInput(node.ID, initialInput, outputs, errorsByNode)
@@ -550,8 +715,16 @@ func (s *Service) runNode(
 		return nodeOutcome{}, err
 	}
 	switch node.Type {
-	case agentdsldto.NodeTypeTrigger, agentdsldto.NodeTypeEnd:
+	case agentdsldto.NodeTypeTrigger:
 		return nodeOutcome{output: input}, nil
+	case agentdsldto.NodeTypeEnd:
+		return s.runEndNode(node, input, variableContext)
+	case agentdsldto.NodeTypeAggregator:
+		return s.runAggregatorNode(node, variableContext)
+	case agentdsldto.NodeTypeAssigner:
+		return s.runAssignerNode(run, node, variableContext)
+	case agentdsldto.NodeTypeParamExtr:
+		return s.runParameterExtractorNode(ctx, run, node, input, variableContext)
 	case agentdsldto.NodeTypeAgent:
 		if s.agentRunner == nil {
 			return nodeOutcome{}, fmt.Errorf("agent runner is not configured")
@@ -564,6 +737,10 @@ func (s *Service) runNode(
 		if len(config.InputMappings) > 0 {
 			values := make(map[string]any, len(config.InputMappings))
 			for _, binding := range config.InputMappings {
+				if override, ok := run.overrideInput(binding.Name); ok {
+					values[binding.Name] = override
+					continue
+				}
 				if strings.EqualFold(binding.Source, "constant") {
 					values[binding.Name] = binding.Value
 					continue
@@ -580,9 +757,11 @@ func (s *Service) runNode(
 			}
 			agentInput = string(encoded)
 		}
+		resolvedConfig := *config
+		resolvedConfig.SystemPrompt = interpolateSystemPrompt(config.SystemPrompt, variableContext)
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
-			Input: agentInput, Config: toAgentConfig(*config),
+			Input: agentInput, Config: toAgentConfig(resolvedConfig),
 			OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
 			OnTextReset: s.textResetEmitter(ctx, run, node, events),
 		})
@@ -606,7 +785,7 @@ func (s *Service) runNode(
 		}
 		return nodeOutcome{output: output, invocations: response.Invocations}, nil
 	case agentdsldto.NodeTypeCode:
-		return s.runCodeNode(ctx, node, input, variableContext)
+		return s.runCodeNode(ctx, run, node, input, variableContext)
 	case agentdsldto.NodeTypeIfElse:
 		return s.runIfElseNode(node, variableContext)
 	case agentdsldto.NodeTypeFor:
@@ -618,6 +797,7 @@ func (s *Service) runNode(
 
 func (s *Service) runCodeNode(
 	ctx context.Context,
+	run graphRun,
 	node agentdsldto.Node,
 	input any,
 	variableContext *variables.Context,
@@ -630,6 +810,10 @@ func (s *Service) runCodeNode(
 		inputs["input"] = input
 	}
 	for _, binding := range node.CodeConfig.Inputs {
+		if override, ok := run.overrideInput(binding.Name); ok {
+			inputs[binding.Name] = override
+			continue
+		}
 		value, err := variableContext.Resolve(variables.Selector(binding.Selector))
 		if err != nil {
 			return nodeOutcome{}, fmt.Errorf("resolve code input %q: %w", binding.Name, err)
@@ -673,6 +857,231 @@ func (s *Service) runCodeNode(
 			"language": node.CodeConfig.Language, "inputs": inputs, "stdout": result.Stdout,
 		},
 	}, nil
+}
+
+// runEndNode selects upstream variables into the workflow's final output. With
+// no declared outputs it preserves the historical pass-through of the incoming
+// value so older drafts keep working.
+func (s *Service) runEndNode(
+	node agentdsldto.Node,
+	input any,
+	variableContext *variables.Context,
+) (nodeOutcome, error) {
+	if node.EndConfig == nil || len(node.EndConfig.Outputs) == 0 {
+		return nodeOutcome{output: input}, nil
+	}
+	output := make(map[string]any, len(node.EndConfig.Outputs))
+	for _, mapping := range node.EndConfig.Outputs {
+		value, err := variableContext.Resolve(variables.Selector(mapping.Selector))
+		if err != nil {
+			return nodeOutcome{}, fmt.Errorf("resolve end output %q: %w", mapping.Name, err)
+		}
+		output[mapping.Name] = value
+	}
+	return nodeOutcome{output: output}, nil
+}
+
+// runAggregatorNode merges mutually exclusive branch outputs: the first selector
+// that resolves wins. Selectors on branches that were skipped fail to resolve,
+// so only the taken branch contributes a value.
+func (s *Service) runAggregatorNode(
+	node agentdsldto.Node,
+	variableContext *variables.Context,
+) (nodeOutcome, error) {
+	if node.AggregatorConfig == nil || len(node.AggregatorConfig.Variables) == 0 {
+		return nodeOutcome{}, fmt.Errorf("aggregator_config requires at least one variable")
+	}
+	for _, selector := range node.AggregatorConfig.Variables {
+		value, err := variableContext.Resolve(variables.Selector(selector))
+		if err != nil {
+			continue
+		}
+		return nodeOutcome{output: map[string]any{"output": value}}, nil
+	}
+	return nodeOutcome{}, fmt.Errorf("no aggregator variable could be resolved")
+}
+
+// runAssignerNode writes resolved values into the run's conversation variable
+// pool. Writes are visible to downstream nodes in later waves and flushed to
+// storage when the run completes.
+func (s *Service) runAssignerNode(
+	run graphRun,
+	node agentdsldto.Node,
+	variableContext *variables.Context,
+) (nodeOutcome, error) {
+	if node.AssignerConfig == nil || len(node.AssignerConfig.Assignments) == 0 {
+		return nodeOutcome{}, fmt.Errorf("assigner_config requires at least one assignment")
+	}
+	assigned := make(map[string]any, len(node.AssignerConfig.Assignments))
+	for _, assignment := range node.AssignerConfig.Assignments {
+		value, err := variableContext.Resolve(variables.Selector(assignment.Selector))
+		if err != nil {
+			return nodeOutcome{}, fmt.Errorf("resolve assignment %q: %w", assignment.Variable, err)
+		}
+		run.setChatVar(assignment.Variable, value)
+		assigned[assignment.Variable] = value
+	}
+	return nodeOutcome{
+		output:  map[string]any{"assigned_count": len(assigned)},
+		process: map[string]any{"assigned": assigned},
+	}, nil
+}
+
+// runParameterExtractorNode prompts an LLM to pull declared parameters out of a
+// query and returns each as an output variable plus the reserved __is_success
+// (1/0) and __reason markers. Extraction failures degrade gracefully: the node
+// still completes with __is_success=0 so downstream if_else can branch.
+func (s *Service) runParameterExtractorNode(
+	ctx context.Context,
+	run graphRun,
+	node agentdsldto.Node,
+	input any,
+	variableContext *variables.Context,
+) (nodeOutcome, error) {
+	config := node.ParamExtrConfig
+	if config == nil || len(config.Parameters) == 0 {
+		return nodeOutcome{}, fmt.Errorf("parameter_extractor_config requires at least one parameter")
+	}
+	if s.agentRunner == nil {
+		return nodeOutcome{}, fmt.Errorf("agent runner is not configured")
+	}
+
+	query := s.inputText(input)
+	if len(config.QuerySelector) > 0 {
+		value, err := variableContext.Resolve(variables.Selector(config.QuerySelector))
+		if err != nil {
+			return nodeOutcome{}, fmt.Errorf("resolve extractor query: %w", err)
+		}
+		query = s.inputText(value)
+	}
+
+	prompt := buildExtractorPrompt(config)
+	response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
+		RunID: run.runID, NodeID: node.ID, SessionID: "",
+		Input: query,
+		Config: agentrundto.AgentConfig{
+			Provider: config.Provider, ModelID: config.ModelID,
+			SystemPrompt: prompt, Temperature: config.Temperature,
+		},
+	})
+	if err != nil {
+		return nodeOutcome{}, err
+	}
+
+	output, reason := coerceExtraction(config.Parameters, response.Text)
+	output["__is_success"] = 1
+	output["__reason"] = ""
+	if reason != "" {
+		output["__is_success"] = 0
+		output["__reason"] = reason
+	}
+	return nodeOutcome{
+		output:  output,
+		process: map[string]any{"raw": response.Text, "prompt": prompt},
+	}, nil
+}
+
+// buildExtractorPrompt renders the extraction instruction and a JSON schema of
+// the declared parameters into a system prompt that asks for a JSON object.
+func buildExtractorPrompt(config *agentdsldto.ParameterExtractConfig) string {
+	var b strings.Builder
+	if instruction := strings.TrimSpace(config.Instruction); instruction != "" {
+		b.WriteString(instruction)
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Extract the following parameters from the user input and respond with ONLY a JSON object, no prose or code fences.\n")
+	b.WriteString("Fields:\n")
+	for _, param := range config.Parameters {
+		b.WriteString("- ")
+		b.WriteString(param.Name)
+		b.WriteString(" (")
+		b.WriteString(param.Type)
+		if param.Required {
+			b.WriteString(", required")
+		}
+		b.WriteString(")")
+		if len(param.Enum) > 0 {
+			b.WriteString(" one of [")
+			b.WriteString(strings.Join(param.Enum, ", "))
+			b.WriteString("]")
+		}
+		if desc := strings.TrimSpace(param.Description); desc != "" {
+			b.WriteString(": ")
+			b.WriteString(desc)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\nIf a value cannot be determined, use an empty string, empty array, or null as appropriate.")
+	return b.String()
+}
+
+// coerceExtraction parses the model's JSON reply and validates each declared
+// parameter. It returns the output map (declared params only) and a non-empty
+// reason string when extraction should be marked unsuccessful.
+func coerceExtraction(params []agentdsldto.ExtractorParameter, raw string) (map[string]any, string) {
+	output := make(map[string]any, len(params)+2)
+	parsed, err := parseExtractorJSON(raw)
+	if err != nil {
+		for _, param := range params {
+			output[param.Name] = zeroForType(param.Type)
+		}
+		return output, "model did not return valid JSON"
+	}
+	var missing []string
+	for _, param := range params {
+		value, present := parsed[param.Name]
+		if !present || value == nil || value == "" {
+			output[param.Name] = zeroForType(param.Type)
+			if param.Required {
+				missing = append(missing, param.Name)
+			}
+			continue
+		}
+		if len(param.Enum) > 0 {
+			if text, ok := value.(string); ok && !containsString(param.Enum, text) {
+				output[param.Name] = zeroForType(param.Type)
+				if param.Required {
+					missing = append(missing, param.Name)
+				}
+				continue
+			}
+		}
+		output[param.Name] = value
+	}
+	if len(missing) > 0 {
+		return output, fmt.Sprintf("missing required parameters: %s", strings.Join(missing, ", "))
+	}
+	return output, ""
+}
+
+// parseExtractorJSON tolerates markdown code fences around the JSON object.
+func parseExtractorJSON(raw string) (map[string]any, error) {
+	text := strings.TrimSpace(raw)
+	if start := strings.Index(text, "{"); start >= 0 {
+		if end := strings.LastIndex(text, "}"); end >= start {
+			text = text[start : end+1]
+		}
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		return nil, err
+	}
+	return parsed, nil
+}
+
+func zeroForType(t string) any {
+	switch t {
+	case "number":
+		return float64(0)
+	case "boolean":
+		return false
+	case "array":
+		return []any{}
+	case "object":
+		return map[string]any{}
+	default:
+		return ""
+	}
 }
 
 func validateOutputValue(value any, schema agentdsldto.ValueSchema, path string, depth int) error {
@@ -1018,6 +1427,42 @@ func agentConfig(node agentdsldto.Node) (*agentdsldto.AgentConfig, error) {
 		return node.LegacyConfig, nil
 	}
 	return nil, fmt.Errorf("node %q agent_config is required", node.ID)
+}
+
+// systemPromptPlaceholderPattern matches the portai-compatible {{#node.field#}}
+// reference syntax: a namespace/node id followed by dot-separated field path.
+var systemPromptPlaceholderPattern = regexp.MustCompile(`\{\{#([a-zA-Z0-9_]{1,50}(?:\.[a-zA-Z_][a-zA-Z0-9_]{0,29}){0,10})#\}\}`)
+
+// interpolateSystemPrompt substitutes {{#selector.path#}} placeholders in an
+// agent's system prompt with values resolved from the run's variable
+// context. Placeholders that fail to resolve are left untouched so authors
+// can see which reference is broken instead of silently losing the prompt.
+func interpolateSystemPrompt(prompt string, variableContext *variables.Context) string {
+	if prompt == "" || variableContext == nil || !strings.Contains(prompt, "{{") {
+		return prompt
+	}
+	return systemPromptPlaceholderPattern.ReplaceAllStringFunc(prompt, func(match string) string {
+		selector := variables.Selector(strings.Split(systemPromptPlaceholderPattern.FindStringSubmatch(match)[1], "."))
+		value, err := variableContext.Resolve(selector)
+		if err != nil {
+			return match
+		}
+		return stringifyVariable(value)
+	})
+}
+
+func stringifyVariable(value any) string {
+	if value == nil {
+		return ""
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprint(value)
+	}
+	return string(encoded)
 }
 
 func toAgentConfig(config agentdsldto.AgentConfig) agentrundto.AgentConfig {

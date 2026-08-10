@@ -17,6 +17,8 @@ import (
 	agentdslservice "ontofly/internal/agentdsl/service"
 	agentrunrepo "ontofly/internal/agentrun/repo"
 	agentrunservice "ontofly/internal/agentrun/service"
+	chatvarrepo "ontofly/internal/chatvar/repo"
+	chatvarservice "ontofly/internal/chatvar/service"
 	"ontofly/internal/modelprovider"
 	anthropicprovider "ontofly/internal/modelprovider/anthropic"
 	deepseekprovider "ontofly/internal/modelprovider/deepseek"
@@ -42,6 +44,7 @@ type Config struct {
 	AgentDSLPath        string                            `json:"agent_dsl_path"`
 	DefinitionStorePath string                            `json:"definition_store_path"`
 	SessionStorePath    string                            `json:"session_store_path"`
+	ChatVarStorePath    string                            `json:"chat_var_store_path"`
 	TraceStorePath      string                            `json:"trace_store_path"`
 	SnapshotStorePath   string                            `json:"snapshot_store_path"`
 	PostgresDSN         string                            `json:"postgres_dsn"`
@@ -105,6 +108,12 @@ func main() {
 		os.Exit(1)
 	}
 	sessionService := sessionservice.New(sessionRepo)
+	chatVarRepo, err := buildChatVarRepository(ctx, config, log)
+	if err != nil {
+		log.Error(ctx, "build chat variable repository failed", "error", err)
+		return
+	}
+	chatVarService := chatvarservice.New(chatVarRepo)
 	traceRepo := observabilityrepo.NewFileRepository(config.TraceStorePath)
 	traceService := observabilityservice.New(traceRepo)
 	skillService := skillservice.NewDefault()
@@ -139,7 +148,7 @@ func main() {
 		log,
 		config.MaxParallelNodes,
 		traceService,
-	).WithSnapshotStore(snapshotRepo)
+	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService)
 	workflowHandler := workflowhandler.New(workflowService, config.APIKey)
 	resumeHandler := workflowhandler.NewResumeHandler(workflowService, config.APIKey)
 	agentDSLHandler := agentdslhandler.New(dslService, config.APIKey)
@@ -228,6 +237,7 @@ func loadConfig(path string) (Config, error) {
 		AgentDSLPath:        "examples/agent_linear.json",
 		DefinitionStorePath: "/tmp/ontofly-agent-definitions.json",
 		SessionStorePath:    "/tmp/ontofly-session-messages.jsonl",
+		ChatVarStorePath:    "/tmp/ontofly-chat-variables.jsonl",
 		TraceStorePath:      "/tmp/ontofly-trace-events.jsonl",
 		SnapshotStorePath:   "/tmp/ontofly-run-snapshots.json",
 		PostgresDSN:         "",
@@ -365,5 +375,30 @@ func buildSessionRepository(
 		return nil, err
 	}
 	log.Info(ctx, "using postgres session repository")
+	return repo, nil
+}
+
+func buildChatVarRepository(
+	ctx context.Context,
+	config Config,
+	log *logger.Logger,
+) (chatvarservice.Repository, error) {
+	if config.PostgresDSN == "" {
+		log.Info(ctx, "using file chat variable repository", "path", config.ChatVarStorePath)
+		return chatvarrepo.NewFileRepository(config.ChatVarStorePath), nil
+	}
+
+	db, err := postgres.Open(ctx, config.PostgresDSN)
+	if err != nil {
+		return nil, err
+	}
+	repo := chatvarrepo.NewPostgresRepository(db)
+	if err := repo.Migrate(ctx); err != nil {
+		if closeErr := db.Close(); closeErr != nil {
+			_ = closeErr
+		}
+		return nil, err
+	}
+	log.Info(ctx, "using postgres chat variable repository")
 	return repo, nil
 }

@@ -58,12 +58,66 @@ export function normalizeIfElseConfig(config = {}) {
   };
 }
 
+export function normalizeAggregatorConfig(config = {}) {
+  return {
+    variables: Array.isArray(config.variables) ? config.variables.map((selector) => normalizeSelector(selector)) : [],
+    output_type: typeof config.output_type === "string" ? config.output_type : "any",
+  };
+}
+
+export function normalizeEndConfig(config = {}) {
+  return {
+    outputs: Array.isArray(config.outputs)
+      ? config.outputs.map((item) => ({
+          name: typeof item.name === "string" ? item.name : "",
+          selector: normalizeSelector(item.selector),
+        }))
+      : [],
+  };
+}
+
 export function normalizeNodeConfig(node) {
   if (node.type === "trigger") return normalizeTriggerConfig(node.trigger_config ?? node.config ?? {});
   if (node.type === "agent") return normalizeAgentConfig(node.agent_config ?? node.config ?? {});
   if (node.type === "code") return normalizeCodeConfig(node.code_config ?? node.config ?? {});
   if (node.type === "if_else") return normalizeIfElseConfig(node.if_else_config ?? node.config ?? {});
+  if (node.type === "variable_aggregator") return normalizeAggregatorConfig(node.aggregator_config ?? node.config ?? {});
+  if (node.type === "assigner") return normalizeAssignerConfig(node.assigner_config ?? node.config ?? {});
+  if (node.type === "parameter_extractor") return normalizeParameterExtractorConfig(node.parameter_extractor_config ?? node.config ?? {});
+  if (node.type === "end") return normalizeEndConfig(node.end_config ?? node.config ?? {});
   return {};
+}
+
+export function normalizeParameterExtractorConfig(config = {}) {
+  return {
+    provider: config.provider ?? defaultProviderID(),
+    model_id: config.model_id ?? "",
+    temperature: typeof config.temperature === "number" ? config.temperature : 0,
+    instruction: typeof config.instruction === "string" ? config.instruction : "",
+    query_selector: normalizeSelector(config.query_selector ?? ["sys", "input"]),
+    parameters: Array.isArray(config.parameters)
+      ? config.parameters.map((item) => ({
+          name: typeof item.name === "string" ? item.name : "",
+          type: ["string", "number", "boolean", "array", "object"].includes(item.type) ? item.type : "string",
+          required: Boolean(item.required),
+          description: typeof item.description === "string" ? item.description : "",
+          ...(Array.isArray(item.enum) && item.enum.length
+            ? { enum: item.enum.map((value) => String(value)).filter(Boolean) }
+            : {}),
+        }))
+      : [],
+  };
+}
+
+export function normalizeAssignerConfig(config = {}) {
+  return {
+    assignments: Array.isArray(config.assignments)
+      ? config.assignments.map((item) => ({
+          variable: typeof item.variable === "string" ? item.variable : "",
+          selector: normalizeSelector(item.selector),
+        }))
+      : [],
+  };
 }
 
 export function normalizeTriggerConfig(config = {}) {
@@ -113,6 +167,7 @@ export function draftPayload(state) {
       id: state.agentId,
       execution: { failure_strategy: state.failureStrategy ?? "fail_fast" },
       viewport: normalizeViewport(state.viewport),
+      ...((state.chatVariables ?? []).length ? { chat_variables: normalizeChatVariables(state.chatVariables) } : {}),
       nodes: state.nodes.map(toDslNode),
       edges: state.edges.map((edge) => ({
         from: edge.source,
@@ -150,6 +205,14 @@ export function toDslNode(node) {
     result.code_config = structuredClone(node.config);
   } else if (node.type === "if_else") {
     result.if_else_config = structuredClone(node.config);
+  } else if (node.type === "variable_aggregator") {
+    result.aggregator_config = structuredClone(node.config);
+  } else if (node.type === "assigner") {
+    result.assigner_config = structuredClone(node.config);
+  } else if (node.type === "parameter_extractor") {
+    result.parameter_extractor_config = structuredClone(node.config);
+  } else if (node.type === "end") {
+    if ((node.config?.outputs ?? []).length) result.end_config = structuredClone(node.config);
   }
   return result;
 }
@@ -171,6 +234,7 @@ export function normalizeState(nextState) {
   if (!("sessionId" in nextState)) nextState.sessionId = "session-a";
   if (!("debugInput" in nextState)) nextState.debugInput = "hello";
   if (!("failureStrategy" in nextState)) nextState.failureStrategy = "fail_fast";
+  nextState.chatVariables = normalizeChatVariables(nextState.chatVariables);
   nextState.viewport = normalizeViewport(nextState.viewport);
   for (const node of nextState.nodes ?? []) {
     node.config = normalizeNodeConfig(node);
@@ -182,6 +246,17 @@ export function normalizeState(nextState) {
       delete node.config.model;
     }
   }
+}
+
+export function normalizeChatVariables(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => ({
+      name: typeof item?.name === "string" ? item.name.trim() : "",
+      type: ["text", "number", "boolean", "any"].includes(item?.type) ? item.type : "text",
+      ...(item?.default !== undefined ? { default: item.default } : {}),
+    }))
+    .filter((item) => item.name);
 }
 
 function normalizeSelector(selector) {

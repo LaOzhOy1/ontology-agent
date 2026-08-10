@@ -13,24 +13,53 @@ import (
 type Selector []string
 
 // Context is an immutable-at-read view of one workflow run. Each node writes
-// only its own namespace; the scheduler merges completed wave outputs.
+// only its own namespace; the scheduler merges completed wave outputs. The
+// reserved "chat" namespace exposes conversation variables that persist across
+// runs of the same session.
 type Context struct {
 	initialInput any
 	nodeOutputs  map[string]any
+	chatVars     map[string]any
+	envVars      map[string]any
 }
 
 // NewContext clones the namespace map so parallel nodes read a stable snapshot.
 func NewContext(initialInput any, nodeOutputs map[string]any) *Context {
-	cloned := make(map[string]any, len(nodeOutputs))
-	for key, value := range nodeOutputs {
+	return newContext(initialInput, nodeOutputs, nil, nil)
+}
+
+// NewContextWithChat builds a context that also resolves the reserved "chat"
+// namespace against the supplied conversation variables.
+func NewContextWithChat(initialInput any, nodeOutputs map[string]any, chatVars map[string]any) *Context {
+	return newContext(initialInput, nodeOutputs, chatVars, nil)
+}
+
+// NewContextWithPools builds a context resolving the reserved "chat" and "env"
+// namespaces in addition to node outputs and sys.input.
+func NewContextWithPools(initialInput any, nodeOutputs, chatVars, envVars map[string]any) *Context {
+	return newContext(initialInput, nodeOutputs, chatVars, envVars)
+}
+
+func newContext(initialInput any, nodeOutputs, chatVars, envVars map[string]any) *Context {
+	return &Context{
+		initialInput: initialInput,
+		nodeOutputs:  cloneMap(nodeOutputs),
+		chatVars:     cloneMap(chatVars),
+		envVars:      cloneMap(envVars),
+	}
+}
+
+func cloneMap(source map[string]any) map[string]any {
+	cloned := make(map[string]any, len(source))
+	for key, value := range source {
 		cloned[key] = value
 	}
-	return &Context{initialInput: initialInput, nodeOutputs: cloned}
+	return cloned
 }
 
 // WithNamespace returns a copy with one additional or replaced namespace.
 func (c *Context) WithNamespace(name string, value any) *Context {
-	next := NewContext(c.initialInput, c.nodeOutputs)
+	next := newContext(c.initialInput, c.nodeOutputs, c.chatVars, c.envVars)
 	next.nodeOutputs[name] = value
 	return next
 }
@@ -57,6 +86,26 @@ func (c *Context) Resolve(selector Selector) (any, error) {
 			return nil, fmt.Errorf("unsupported system selector %v", []string(selector))
 		}
 		current = c.initialInput
+		path = selector[2:]
+	} else if selector[0] == "chat" {
+		if len(selector) < 2 {
+			return nil, fmt.Errorf("chat selector requires a variable name")
+		}
+		value, ok := c.chatVars[selector[1]]
+		if !ok {
+			return nil, fmt.Errorf("chat variable %q not found", selector[1])
+		}
+		current = value
+		path = selector[2:]
+	} else if selector[0] == "env" {
+		if len(selector) < 2 {
+			return nil, fmt.Errorf("env selector requires a variable name")
+		}
+		value, ok := c.envVars[selector[1]]
+		if !ok {
+			return nil, fmt.Errorf("env variable %q not found", selector[1])
+		}
+		current = value
 		path = selector[2:]
 	} else {
 		var ok bool

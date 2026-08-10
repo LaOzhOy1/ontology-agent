@@ -205,7 +205,15 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 		return fmt.Errorf("unsupported failure_strategy %q", definition.Execution.FailureStrategy)
 	}
 
-	if err := s.validateGraph(definition.Nodes, definition.Edges, false); err != nil {
+	declaredChatVars, err := validateChatVariableDecls(definition.ChatVariables)
+	if err != nil {
+		return err
+	}
+	if err := validateEnvVariableDecls(definition.EnvironmentVariables); err != nil {
+		return err
+	}
+
+	if err := s.validateGraph(definition.Nodes, definition.Edges, false, declaredChatVars); err != nil {
 		return err
 	}
 
@@ -215,7 +223,78 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 	return nil
 }
 
-func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested bool) error {
+// validateTriggerConfig checks declared entry input variables. Names must match
+// ^[a-zA-Z0-9_]+$ and not start with a digit, mirroring portai's start node.
+func validateTriggerConfig(config *model.TriggerConfig) error {
+	if config == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, variable := range config.Variables {
+		name := strings.TrimSpace(variable.Name)
+		if !isValidVariableName(name) {
+			return fmt.Errorf("invalid trigger input variable name %q", variable.Name)
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate trigger input variable %q", name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// isValidVariableName enforces ^[a-zA-Z0-9_]+$ without a leading digit.
+func isValidVariableName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for index, r := range name {
+		isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		isDigit := r >= '0' && r <= '9'
+		if !isLetter && !isDigit && r != '_' {
+			return false
+		}
+		if index == 0 && isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+// validateEnvVariableDecls checks top-level environment variable declarations.
+func validateEnvVariableDecls(decls []model.EnvVariableDecl) error {
+	seen := map[string]bool{}
+	for _, decl := range decls {
+		name := strings.TrimSpace(decl.Name)
+		if name == "" {
+			return fmt.Errorf("environment variable name is required")
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate environment variable %q", name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// validateChatVariableDecls checks top-level conversation variable declarations
+// and returns the set of declared names for reference validation.
+func validateChatVariableDecls(decls []model.ChatVariableDecl) (map[string]bool, error) {
+	declared := map[string]bool{}
+	for _, decl := range decls {
+		name := strings.TrimSpace(decl.Name)
+		if name == "" {
+			return nil, fmt.Errorf("chat variable name is required")
+		}
+		if declared[name] {
+			return nil, fmt.Errorf("duplicate chat variable %q", name)
+		}
+		declared[name] = true
+	}
+	return declared, nil
+}
+
+func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested bool, declaredChatVars map[string]bool) error {
 	if len(nodes) < 2 {
 		return fmt.Errorf("workflow requires at least a trigger and an end node")
 	}
@@ -240,7 +319,16 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 
 		var err error
 		switch node.Type {
-		case model.NodeTypeTrigger, model.NodeTypeEnd:
+		case model.NodeTypeTrigger:
+			err = validateTriggerConfig(node.TriggerConfig)
+		case model.NodeTypeEnd:
+			err = validateEndConfig(node.EndConfig)
+		case model.NodeTypeAggregator:
+			err = validateAggregatorConfig(node.AggregatorConfig)
+		case model.NodeTypeAssigner:
+			err = validateAssignerConfig(node.AssignerConfig, declaredChatVars)
+		case model.NodeTypeParamExtr:
+			err = s.validateParameterExtractConfig(node.ParamExtrConfig)
 		case model.NodeTypeAgent:
 			if node.AgentConfig == nil {
 				err = fmt.Errorf("agent_config is required")
@@ -327,6 +415,95 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 	}
 	if err := validateConnected(nodes, edges); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateEndConfig(config *model.EndConfig) error {
+	if config == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, output := range config.Outputs {
+		name := strings.TrimSpace(output.Name)
+		if name == "" || len(output.Selector) < 2 {
+			return fmt.Errorf("end output name and a two-part selector are required")
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate end output %q", name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+func validateAggregatorConfig(config *model.AggregatorConfig) error {
+	if config == nil || len(config.Variables) == 0 {
+		return fmt.Errorf("aggregator_config requires at least one variable")
+	}
+	for _, selector := range config.Variables {
+		if len(selector) < 2 {
+			return fmt.Errorf("aggregator variable selector must have at least two parts")
+		}
+	}
+	return nil
+}
+
+func (s *Service) validateParameterExtractConfig(config *model.ParameterExtractConfig) error {
+	if config == nil {
+		return fmt.Errorf("parameter_extractor_config is required")
+	}
+	if config.Provider == "" || config.ModelID == "" {
+		return fmt.Errorf("parameter extractor requires provider and model_id")
+	}
+	if strings.TrimSpace(config.Instruction) == "" {
+		return fmt.Errorf("parameter extractor instruction is required")
+	}
+	if len(config.Parameters) == 0 {
+		return fmt.Errorf("parameter extractor requires at least one parameter")
+	}
+	seen := map[string]bool{}
+	for _, param := range config.Parameters {
+		name := strings.TrimSpace(param.Name)
+		if !isValidVariableName(name) {
+			return fmt.Errorf("invalid extractor parameter name %q", param.Name)
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate extractor parameter %q", name)
+		}
+		seen[name] = true
+		switch param.Type {
+		case "string", "number", "boolean", "array", "object":
+		default:
+			return fmt.Errorf("extractor parameter %q has unsupported type %q", name, param.Type)
+		}
+	}
+	if config.Temperature < 0 {
+		return fmt.Errorf("temperature must not be negative")
+	}
+	if s.modelValidator != nil {
+		if err := s.modelValidator.ValidateSelection(config.Provider, config.ModelID, config.Temperature, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAssignerConfig(config *model.AssignerConfig, declaredChatVars map[string]bool) error {
+	if config == nil || len(config.Assignments) == 0 {
+		return fmt.Errorf("assigner_config requires at least one assignment")
+	}
+	for _, assignment := range config.Assignments {
+		name := strings.TrimSpace(assignment.Variable)
+		if name == "" {
+			return fmt.Errorf("assignment variable is required")
+		}
+		if !declaredChatVars[name] {
+			return fmt.Errorf("assignment target %q is not a declared chat variable", name)
+		}
+		if len(assignment.Selector) < 2 {
+			return fmt.Errorf("assignment selector must have at least two parts")
+		}
 	}
 	return nil
 }
@@ -522,7 +699,7 @@ func (s *Service) validateForConfig(config *model.ForConfig) error {
 	if config.MaxIterations < 1 || config.MaxIterations > 10000 {
 		return fmt.Errorf("max_iterations must be between 1 and 10000")
 	}
-	return s.validateGraph(config.Body.Nodes, config.Body.Edges, true)
+	return s.validateGraph(config.Body.Nodes, config.Body.Edges, true, map[string]bool{})
 }
 
 func validateAcyclic(nodes []model.Node, edges []model.Edge) error {

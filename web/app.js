@@ -8,6 +8,7 @@ import {
   providerFields,
   reconcileAgentModelConfig,
   setModelProviders,
+  SYSTEM_PROMPT_FIELD,
 } from "./model-providers.js";
 import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
 import { renderIfElseEditor } from "./if-else-editor.js";
@@ -31,11 +32,12 @@ import {
   contentHash,
   draftPayload,
   layeredLayout,
+  normalizeChatVariables,
   normalizeNodeConfig,
   normalizeState,
 } from "./workflow-state.js";
-import { formatSelector } from "./variable-selectors.js";
-import { renderVariablePicker, renderVariablePool } from "./variable-picker.js";
+import { formatSelector, insertPlaceholderAtCursor, nodeOutputSuggestions, variableSuggestions } from "./variable-selectors.js";
+import { renderVariableInserter, renderVariablePicker, renderVariablePool } from "./variable-picker.js";
 import { removeNodeFromWorkflow } from "./workflow-node-actions.js";
 import {
   MAX_ZOOM,
@@ -55,7 +57,7 @@ import { createAutoSaveController } from "./auto-save.js";
 const NODE_DEFS = Object.fromEntries(
   // Keep the legacy For definition only so old drafts can render and be deleted;
   // it is deliberately absent from the palette and rejected by validation.
-  ["trigger", "agent", "code", "if_else", "for", "end"].map((type) => [
+  ["trigger", "agent", "code", "if_else", "for", "variable_aggregator", "assigner", "parameter_extractor", "end"].map((type) => [
     type,
     {
       type,
@@ -92,6 +94,7 @@ const initialState = {
   sessionId: "session-a",
   debugInput: "hello",
   failureStrategy: "fail_fast",
+  chatVariables: [],
   viewport: { x: 0, y: 0, zoom: 1 },
   nodes: [
     {
@@ -223,6 +226,9 @@ const els = {
   nodeRunScopeName: document.querySelector("#nodeRunScopeName"),
   nodeRunScopeType: document.querySelector("#nodeRunScopeType"),
   nodeDebugInput: document.querySelector("#nodeDebugInput"),
+  nodeDebugInputField: document.querySelector("#nodeDebugInputField"),
+  nodeRunVariables: document.querySelector("#nodeRunVariables"),
+  nodeRunVariableList: document.querySelector("#nodeRunVariableList"),
   languageSwitchers: document.querySelectorAll(".language-switcher"),
 };
 
@@ -246,6 +252,9 @@ let suppressNodeClickUntil = 0;
 let pendingResume = null;
 let nodeRunMap = {};
 let nodePanelMode = "settings";
+// Tracks which inspector config cards the user has collapsed. Keyed by a stable
+// card key so the state survives the DOM rebuild on every renderInspector call.
+const collapsedConfigGroups = new Set();
 let activeRunMode = null;
 let activeNodeRunId = null;
 let nodeRunDialogNodeId = null;
@@ -370,9 +379,37 @@ function bindSpaceEvents() {
   els.nodeRunForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const nodeId = nodeRunDialogNodeId;
+    if (!nodeId) return;
+    const node = state.nodes.find((candidate) => candidate.id === nodeId);
+    const variables = node ? nodeInputVariables(node) : [];
+
+    if (variables.length > 0) {
+      const overrides = {};
+      let firstEmpty = null;
+      for (const variable of variables) {
+        const field = els.nodeRunVariableList.querySelector(
+          `textarea[data-variable-name="${CSS.escape(variable.name)}"]`,
+        );
+        const raw = field ? field.value.trim() : "";
+        if (!raw) {
+          firstEmpty = firstEmpty ?? field;
+          continue;
+        }
+        overrides[variable.name] = parseRunInput(field.value);
+      }
+      if (firstEmpty) {
+        showToast(t("nodeRun.variablesRequired"), "error");
+        firstEmpty.focus();
+        return;
+      }
+      closeNodeRunDialog();
+      void runSingleNode(nodeId, "", overrides);
+      return;
+    }
+
     const input = parseRunInput(els.nodeDebugInput.value);
     closeNodeRunDialog();
-    if (nodeId) void runSingleNode(nodeId, input);
+    void runSingleNode(nodeId, input);
   });
   document.querySelectorAll("[data-create-action]").forEach((button) => {
     button.addEventListener("click", () => void handleCreateAction(button.dataset.createAction));
@@ -690,6 +727,30 @@ function toggleWorkflowDebugMaximize() {
   els.maximizeWorkflowRunDialog.title = t(key);
 }
 
+// nodeInputVariables returns the input variables the user must supply before a
+// single-node run. Code nodes expose config.inputs; agent nodes expose
+// config.input_mappings whose source is a variable (constant bindings already
+// carry a fixed value and need no input). Selectors reference upstream node
+// outputs that do not exist in isolation, so the values are collected here and
+// sent as input_overrides.
+function nodeInputVariables(node) {
+  if (node.type === "code") {
+    return (node.config.inputs ?? [])
+      .filter((binding) => binding.name)
+      .map((binding) => ({ name: binding.name }));
+  }
+  if (node.type === "agent") {
+    return (node.config.input_mappings ?? [])
+      .filter((binding) => binding.name && !isConstantSource(binding.source))
+      .map((binding) => ({ name: binding.name }));
+  }
+  return [];
+}
+
+function isConstantSource(source) {
+  return String(source ?? "").toLowerCase() === "constant";
+}
+
 function openNodeRunDialog() {
   const node = getSelectedNode();
   if (!node || node.type === "end" || activeRunMode || !ensureNodeValid(node)) return;
@@ -699,10 +760,45 @@ function openNodeRunDialog() {
   els.nodeRunScopeName.textContent = node.name;
   els.nodeRunScopeType.textContent = NODE_DEFS[node.type].label;
   els.nodeRunDialogSubtitle.textContent = t("nodeRun.namedSubtitle", { name: node.name });
-  els.nodeDebugInput.value = formatEditableRunInput(inferNodeRunInput(node));
+
+  const variables = nodeInputVariables(node);
+  renderNodeRunVariables(variables);
+  const hasVariables = variables.length > 0;
+  els.nodeRunVariables.hidden = !hasVariables;
+  els.nodeDebugInputField.hidden = hasVariables;
+  if (!hasVariables) {
+    els.nodeDebugInput.value = formatEditableRunInput(inferNodeRunInput(node));
+  }
+
   els.nodeRunDialog.hidden = false;
   syncDialogBodyState();
-  window.setTimeout(() => els.nodeDebugInput.focus(), 0);
+  window.setTimeout(() => {
+    const firstField = hasVariables ? els.nodeRunVariableList.querySelector("textarea") : els.nodeDebugInput;
+    firstField?.focus();
+  }, 0);
+}
+
+function renderNodeRunVariables(variables) {
+  els.nodeRunVariableList.innerHTML = "";
+  for (const variable of variables) {
+    const field = document.createElement("label");
+    field.className = "run-variable-field";
+    field.dataset.variableName = variable.name;
+
+    const name = document.createElement("span");
+    name.className = "run-variable-name";
+    name.textContent = variable.name;
+
+    const input = document.createElement("textarea");
+    input.rows = 2;
+    input.className = "run-variable-input";
+    input.dataset.variableName = variable.name;
+    input.placeholder = t("nodeRun.variablePlaceholder", { name: variable.name });
+    input.setAttribute("aria-label", variable.name);
+
+    field.append(name, input);
+    els.nodeRunVariableList.append(field);
+  }
 }
 
 function closeNodeRunDialog() {
@@ -1114,6 +1210,25 @@ function defaultNodeConfig(type, nodeId) {
       }],
       else_case_id: "else",
     };
+  }
+  if (type === "variable_aggregator") {
+    return { variables: [], output_type: "any" };
+  }
+  if (type === "assigner") {
+    return { assignments: [] };
+  }
+  if (type === "parameter_extractor") {
+    return {
+      provider: defaultProviderID(),
+      model_id: defaultModelID(defaultProviderID()),
+      temperature: 0,
+      instruction: "",
+      query_selector: ["sys", "input"],
+      parameters: [{ name: "param_1", type: "string", required: false, description: "" }],
+    };
+  }
+  if (type === "end") {
+    return { outputs: [] };
   }
   return {};
 }
@@ -1548,7 +1663,7 @@ function renderCanvasVariablePool() {
   els.variablePoolPanel.hidden = !available || !variablePoolOpen;
   if (!available || !variablePoolOpen) return;
   els.variablePoolContent.innerHTML = "";
-  els.variablePoolContent.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t }));
+  els.variablePoolContent.append(renderVariablePool({ node: selected, nodes: state.nodes, edges: state.edges, t, chatVariables: state.chatVariables }));
 }
 
 function appendEdgeDeleteControl(edge, sourcePoint, targetPoint) {
@@ -1643,16 +1758,50 @@ function renderInspector() {
   els.configPanelTitle.textContent = t("inspector.config");
   els.configSubtitle.textContent = t("inspector.nodeSubtitle", { type: NODE_DEFS[selected.type].label });
   els.configContent.append(renderNameField(selected));
+  const appendOutputs = () => {
+    const outputs = renderNodeOutputs(selected);
+    if (outputs) els.configContent.append(outputs);
+  };
   if (selected.type === "trigger") {
     els.configContent.append(renderTriggerConfig(selected));
+    els.configContent.append(renderChatVariablesConfig());
+    appendOutputs();
+    applyCollapsibleConfigGroups();
     return;
   }
   if (selected.type === "code") {
     els.configContent.append(renderCodeConfig(selected));
+    appendOutputs();
+    applyCollapsibleConfigGroups();
     return;
   }
   if (selected.type === "if_else") {
     els.configContent.append(renderIfElseConfig(selected));
+    appendOutputs();
+    applyCollapsibleConfigGroups();
+    return;
+  }
+  if (selected.type === "variable_aggregator") {
+    els.configContent.append(renderAggregatorConfig(selected));
+    appendOutputs();
+    applyCollapsibleConfigGroups();
+    return;
+  }
+  if (selected.type === "assigner") {
+    els.configContent.append(renderAssignerConfig(selected));
+    appendOutputs();
+    applyCollapsibleConfigGroups();
+    return;
+  }
+  if (selected.type === "parameter_extractor") {
+    renderParameterExtractorConfig(selected).forEach((section) => els.configContent.append(section));
+    appendOutputs();
+    applyCollapsibleConfigGroups();
+    return;
+  }
+  if (selected.type === "end") {
+    els.configContent.append(renderEndConfig(selected));
+    applyCollapsibleConfigGroups();
     return;
   }
   if (selected.type !== "agent") return;
@@ -1662,6 +1811,54 @@ function renderInspector() {
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
+  appendOutputs();
+  applyCollapsibleConfigGroups();
+}
+
+// applyCollapsibleConfigGroups turns every config-group card in the inspector
+// into a collapsible panel. The header becomes a toggle that hides the body,
+// while interactive controls already in the header (e.g. the loop switch) keep
+// working because their clicks are excluded from the toggle.
+function applyCollapsibleConfigGroups() {
+  const groups = els.configContent.querySelectorAll(".config-group");
+  groups.forEach((group, index) => {
+    const header = group.querySelector(".config-group-header");
+    const body = group.querySelector(".config-group-body");
+    if (!header || !body || header.dataset.collapsible === "true") return;
+
+    const labelText = header.querySelector(".config-group-label")?.textContent?.trim();
+    const key = labelText ? `label:${labelText}` : `index:${index}`;
+    header.dataset.collapsible = "true";
+    group.classList.add("is-collapsible");
+
+    const chevron = document.createElement("button");
+    chevron.type = "button";
+    chevron.className = "config-group-toggle";
+    chevron.setAttribute("aria-label", t("inspector.toggleSection"));
+    chevron.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    header.append(chevron);
+
+    const applyState = () => {
+      const collapsed = collapsedConfigGroups.has(key);
+      group.classList.toggle("is-collapsed", collapsed);
+      body.hidden = collapsed;
+      header.setAttribute("aria-expanded", String(!collapsed));
+    };
+    applyState();
+
+    header.addEventListener("click", (event) => {
+      // Leave real controls (switches, inputs, buttons) to their own handlers.
+      if (event.target.closest("input, select, textarea, .switch") && !event.target.closest(".config-group-toggle")) {
+        return;
+      }
+      if (collapsedConfigGroups.has(key)) {
+        collapsedConfigGroups.delete(key);
+      } else {
+        collapsedConfigGroups.add(key);
+      }
+      applyState();
+    });
+  });
 }
 
 function renderTriggerConfig(node) {
@@ -1704,6 +1901,62 @@ function renderTriggerConfig(node) {
   return section;
 }
 
+function renderChatVariablesConfig() {
+  const { section, body } = renderConfigGroup("chatVars.title", "chatVars.hint");
+  state.chatVariables ??= [];
+  const list = document.createElement("div");
+  list.className = "binding-list";
+  const renderRows = () => {
+    list.innerHTML = "";
+    state.chatVariables.forEach((variable, index) => {
+      const row = document.createElement("div");
+      row.className = "binding-row";
+      const name = document.createElement("input");
+      name.placeholder = t("chatVars.namePlaceholder");
+      name.value = variable.name ?? "";
+      name.addEventListener("input", () => { variable.name = name.value.trim(); markDirty(); });
+      const type = document.createElement("select");
+      [["text", "chatVars.type.text"], ["number", "chatVars.type.number"], ["boolean", "chatVars.type.boolean"], ["any", "chatVars.type.any"]].forEach(([value, key]) => {
+        type.append(new Option(t(key), value));
+      });
+      type.value = ["text", "number", "boolean", "any"].includes(variable.type) ? variable.type : "text";
+      type.addEventListener("change", () => { variable.type = type.value; markDirty(); });
+      const dflt = document.createElement("input");
+      dflt.placeholder = t("chatVars.defaultPlaceholder");
+      dflt.value = variable.default === undefined ? "" : (typeof variable.default === "string" ? variable.default : JSON.stringify(variable.default));
+      dflt.addEventListener("input", () => {
+        const raw = dflt.value.trim();
+        if (!raw) { delete variable.default; } else { variable.default = parseRunInput(dflt.value); }
+        markDirty();
+      });
+      const remove = document.createElement("button");
+      remove.className = "icon-button compact";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = t("chatVars.remove");
+      remove.addEventListener("click", () => {
+        state.chatVariables.splice(index, 1);
+        markDirty();
+        renderInspector();
+      });
+      row.append(name, type, dflt, remove);
+      list.append(row);
+    });
+  };
+  renderRows();
+  const add = document.createElement("button");
+  add.className = "button ghost compact-button";
+  add.type = "button";
+  add.textContent = t("chatVars.add");
+  add.addEventListener("click", () => {
+    state.chatVariables.push({ name: `chat_var_${state.chatVariables.length + 1}`, type: "text" });
+    markDirty();
+    renderInspector();
+  });
+  body.append(list, add);
+  return section;
+}
+
 function renderModelConfigSection(node) {
   const section = document.createElement("section");
   section.className = "config-group model-config-group";
@@ -1734,6 +1987,9 @@ function renderModelConfigSection(node) {
   for (const field of fields) {
     body.append(renderSchemaField(node, field));
   }
+  // The system prompt is a core agent setting, not a provider-derived field, so
+  // render it unconditionally even when the catalog has not loaded.
+  body.append(renderSchemaField(node, SYSTEM_PROMPT_FIELD));
   section.append(body);
   return section;
 }
@@ -1807,18 +2063,18 @@ function renderAgentMappings(node) {
           source.append(option);
         });
         source.value = mapping.source || "variable";
-        const value = document.createElement("input");
-        value.placeholder = mapping.source === "constant" ? t("mapping.constantPlaceholder") : t("mapping.selectorPlaceholder");
-        value.value = mapping.source === "constant"
-          ? (mapping.value ?? "")
-          : ((mapping.selector ?? []).join(".") === "sys.input" ? "#query" : (mapping.selector ?? []).join("."));
         source.addEventListener("change", () => { mapping.source = source.value; markDirty(); renderInspector(); });
-        value.addEventListener("input", () => {
-          if (source.value === "constant") mapping.value = value.value;
-          else mapping.selector = value.value.trim() === "#query" ? ["sys", "input"] : value.value.split(".").filter(Boolean);
-          markDirty();
-        });
-        row.append(source, value);
+        row.append(source);
+        if (source.value === "constant") {
+          const value = document.createElement("input");
+          value.placeholder = t("mapping.constantPlaceholder");
+          value.value = mapping.value ?? "";
+          value.addEventListener("input", () => { mapping.value = value.value; markDirty(); });
+          row.append(value);
+        } else {
+          const selector = mapping.selector ?? ["sys", "input"];
+          row.append(createSelectorInput(node, selector, (next) => { mapping.selector = next; markDirty(); }));
+        }
       }
       const remove = document.createElement("button");
       remove.type = "button";
@@ -2191,6 +2447,337 @@ function renderCodeConfig(node) {
   return fragment;
 }
 
+function renderConfigGroup(labelKey, metaKey) {
+  const section = document.createElement("section");
+  section.className = "config-group";
+  const header = document.createElement("div");
+  header.className = "config-group-header";
+  header.innerHTML = `<div class="config-group-title"><div class="config-group-label"></div><div class="config-group-meta"></div></div>`;
+  header.querySelector(".config-group-label").textContent = t(labelKey);
+  header.querySelector(".config-group-meta").textContent = t(metaKey);
+  section.append(header);
+  const body = document.createElement("div");
+  body.className = "config-group-body";
+  section.append(body);
+  return { section, body };
+}
+
+// renderNodeOutputs shows the read-only variables a node exposes downstream,
+// covering both explicit (code outputs, agent mappings) and implicit outputs
+// (agent text, if_else result, aggregator output, assigner assigned_count) so
+// every producible variable is visible in the node's own inspector.
+function renderNodeOutputs(node) {
+  const outputs = nodeOutputSuggestions(node);
+  if (outputs.length === 0) return null;
+  const { section, body } = renderConfigGroup("outputs.title", "outputs.hint");
+  const list = document.createElement("div");
+  list.className = "output-var-list";
+  for (const output of outputs) {
+    const reference = formatSelector(output.selector);
+    const row = document.createElement("div");
+    row.className = "output-var-row";
+    const name = document.createElement("code");
+    name.className = "output-var-ref";
+    name.textContent = reference;
+    const type = document.createElement("span");
+    type.className = "output-var-type";
+    type.textContent = output.type ?? "any";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "icon-button compact output-var-copy";
+    copy.title = t("outputs.copy");
+    copy.textContent = "⧉";
+    copy.addEventListener("click", () => {
+      navigator.clipboard?.writeText(reference).then(
+        () => showToast(t("outputs.copied", { ref: reference })),
+        () => {},
+      );
+    });
+    row.append(name, type, copy);
+    list.append(row);
+  }
+  body.append(list);
+  return section;
+}
+
+function renderAggregatorConfig(node) {
+  const { section, body } = renderConfigGroup("aggregator.title", "aggregator.hint");
+  node.config.variables ??= [];
+  const list = document.createElement("div");
+  list.className = "binding-list";
+  const renderRows = () => {
+    list.innerHTML = "";
+    node.config.variables.forEach((selector, index) => {
+      const row = document.createElement("div");
+      row.className = "binding-row";
+      const picker = createSelectorInput(node, selector, (value) => {
+        node.config.variables[index] = value;
+        markDirty();
+      });
+      const remove = document.createElement("button");
+      remove.className = "icon-button compact";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = t("aggregator.removeVariable");
+      remove.addEventListener("click", () => {
+        node.config.variables.splice(index, 1);
+        markDirty();
+        renderInspector();
+      });
+      row.append(picker, remove);
+      list.append(row);
+    });
+  };
+  renderRows();
+  const add = document.createElement("button");
+  add.className = "button ghost compact-button";
+  add.type = "button";
+  add.textContent = t("aggregator.addVariable");
+  add.addEventListener("click", () => {
+    node.config.variables.push(["sys", "input"]);
+    markDirty();
+    renderInspector();
+  });
+  body.append(list, add, hint(t("aggregator.orderHint")));
+  return section;
+}
+
+function renderEndConfig(node) {
+  const { section, body } = renderConfigGroup("end.outputsTitle", "end.outputsHint");
+  node.config.outputs ??= [];
+  const list = document.createElement("div");
+  list.className = "binding-list";
+  const renderRows = () => {
+    list.innerHTML = "";
+    node.config.outputs.forEach((output, index) => {
+      const row = document.createElement("div");
+      row.className = "binding-row";
+      const name = document.createElement("input");
+      name.placeholder = t("end.outputNamePlaceholder");
+      name.value = output.name ?? "";
+      name.addEventListener("input", () => {
+        output.name = name.value.trim();
+        markDirty();
+      });
+      const picker = createSelectorInput(node, output.selector, (value) => {
+        output.selector = value;
+        markDirty();
+      });
+      const remove = document.createElement("button");
+      remove.className = "icon-button compact";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = t("end.removeOutput");
+      remove.addEventListener("click", () => {
+        node.config.outputs.splice(index, 1);
+        markDirty();
+        renderInspector();
+      });
+      row.append(name, picker, remove);
+      list.append(row);
+    });
+  };
+  renderRows();
+  const add = document.createElement("button");
+  add.className = "button ghost compact-button";
+  add.type = "button";
+  add.textContent = t("end.addOutput");
+  add.addEventListener("click", () => {
+    node.config.outputs.push({ name: `output_${node.config.outputs.length + 1}`, selector: ["sys", "input"] });
+    markDirty();
+    renderInspector();
+  });
+  body.append(list, add, hint(t("end.passthroughHint")));
+  return section;
+}
+
+// renderParameterExtractorConfig returns [model section, extract section]. The
+// model section reuses the provider picker; the extract section holds the
+// instruction, query selector, and the declared parameter list.
+function renderParameterExtractorConfig(node) {
+  const sections = [];
+
+  // Model section (provider + model + temperature), self-contained so it does
+  // not pull in the agent-only system prompt field.
+  const model = renderConfigGroup("paramExtr.modelTitle", "paramExtr.modelHint");
+  model.body.append(renderProviderField(node));
+  const modelFields = providerFields(node.config.provider, node.config.model_id);
+  if (modelFields.length === 0) {
+    model.body.append(hint(t("model.catalogLoading"), "warning"));
+  }
+  for (const field of modelFields) {
+    model.body.append(renderSchemaField(node, field));
+  }
+  sections.push(model.section);
+
+  // Extract section.
+  const { section, body } = renderConfigGroup("paramExtr.title", "paramExtr.hint");
+
+  const instruction = document.createElement("div");
+  instruction.className = "field";
+  instruction.innerHTML = `<label>${t("paramExtr.instruction")}</label>`;
+  const instructionInput = document.createElement("textarea");
+  instructionInput.rows = 3;
+  instructionInput.value = node.config.instruction ?? "";
+  instructionInput.placeholder = t("paramExtr.instructionPlaceholder");
+  instructionInput.addEventListener("input", () => { node.config.instruction = instructionInput.value; markDirty(); });
+  instruction.append(instructionInput);
+  body.append(instruction);
+
+  const query = document.createElement("div");
+  query.className = "field";
+  query.innerHTML = `<label>${t("paramExtr.query")}</label>`;
+  node.config.query_selector ??= ["sys", "input"];
+  query.append(createSelectorInput(node, node.config.query_selector, (value) => {
+    node.config.query_selector = value;
+    markDirty();
+  }));
+  body.append(query);
+
+  node.config.parameters ??= [];
+  const paramsLabel = document.createElement("div");
+  paramsLabel.className = "field-label-row";
+  paramsLabel.innerHTML = `<label>${t("paramExtr.params")}</label>`;
+  body.append(paramsLabel);
+
+  const list = document.createElement("div");
+  list.className = "binding-list";
+  const renderRows = () => {
+    list.innerHTML = "";
+    node.config.parameters.forEach((param, index) => {
+      const card = document.createElement("div");
+      card.className = "param-extract-row";
+
+      const top = document.createElement("div");
+      top.className = "binding-row";
+      const name = document.createElement("input");
+      name.placeholder = t("paramExtr.namePlaceholder");
+      name.value = param.name ?? "";
+      name.addEventListener("input", () => { param.name = name.value.trim(); markDirty(); });
+      const type = document.createElement("select");
+      ["string", "number", "boolean", "array", "object"].forEach((value) => {
+        type.append(new Option(t(`paramExtr.type.${value}`), value));
+      });
+      type.value = param.type ?? "string";
+      type.addEventListener("change", () => { param.type = type.value; markDirty(); });
+      const remove = document.createElement("button");
+      remove.className = "icon-button compact";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = t("paramExtr.removeParam");
+      remove.addEventListener("click", () => {
+        node.config.parameters.splice(index, 1);
+        markDirty();
+        renderInspector();
+      });
+      top.append(name, type, remove);
+
+      const desc = document.createElement("textarea");
+      desc.rows = 2;
+      desc.className = "param-extract-desc";
+      desc.placeholder = t("paramExtr.descriptionPlaceholder");
+      desc.value = param.description ?? "";
+      desc.addEventListener("input", () => { param.description = desc.value; markDirty(); });
+
+      const requiredRow = document.createElement("label");
+      requiredRow.className = "param-extract-required";
+      const required = document.createElement("input");
+      required.type = "checkbox";
+      required.checked = Boolean(param.required);
+      required.addEventListener("change", () => { param.required = required.checked; markDirty(); });
+      const requiredText = document.createElement("span");
+      requiredText.textContent = t("paramExtr.required");
+      requiredRow.append(required, requiredText);
+
+      const enumInput = document.createElement("input");
+      enumInput.className = "param-extract-enum";
+      enumInput.placeholder = t("paramExtr.enumPlaceholder");
+      enumInput.value = Array.isArray(param.enum) ? param.enum.join(", ") : "";
+      enumInput.addEventListener("input", () => {
+        const values = enumInput.value.split(",").map((v) => v.trim()).filter(Boolean);
+        if (values.length) param.enum = values; else delete param.enum;
+        markDirty();
+      });
+
+      card.append(top, desc, requiredRow, enumInput);
+      list.append(card);
+    });
+  };
+  renderRows();
+  const add = document.createElement("button");
+  add.className = "button ghost compact-button";
+  add.type = "button";
+  add.textContent = t("paramExtr.addParam");
+  add.addEventListener("click", () => {
+    node.config.parameters.push({ name: `param_${node.config.parameters.length + 1}`, type: "string", required: false, description: "" });
+    markDirty();
+    renderInspector();
+  });
+  body.append(list, add);
+  sections.push(section);
+
+  return sections;
+}
+
+function renderAssignerConfig(node) {
+  const { section, body } = renderConfigGroup("assigner.title", "assigner.hint");
+  node.config.assignments ??= [];
+  const declared = (state.chatVariables ?? []).map((variable) => variable.name).filter(Boolean);
+
+  if (declared.length === 0) {
+    body.append(hint(t("assigner.noChatVars")));
+    return section;
+  }
+
+  const list = document.createElement("div");
+  list.className = "binding-list";
+  const renderRows = () => {
+    list.innerHTML = "";
+    node.config.assignments.forEach((assignment, index) => {
+      const row = document.createElement("div");
+      row.className = "binding-row";
+      const target = document.createElement("select");
+      for (const name of declared) target.append(new Option(name, name));
+      target.value = declared.includes(assignment.variable) ? assignment.variable : declared[0];
+      if (assignment.variable !== target.value) {
+        assignment.variable = target.value;
+      }
+      target.addEventListener("change", () => {
+        assignment.variable = target.value;
+        markDirty();
+      });
+      const picker = createSelectorInput(node, assignment.selector, (value) => {
+        assignment.selector = value;
+        markDirty();
+      });
+      const remove = document.createElement("button");
+      remove.className = "icon-button compact";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = t("assigner.removeAssignment");
+      remove.addEventListener("click", () => {
+        node.config.assignments.splice(index, 1);
+        markDirty();
+        renderInspector();
+      });
+      row.append(target, picker, remove);
+      list.append(row);
+    });
+  };
+  renderRows();
+  const add = document.createElement("button");
+  add.className = "button ghost compact-button";
+  add.type = "button";
+  add.textContent = t("assigner.addAssignment");
+  add.addEventListener("click", () => {
+    node.config.assignments.push({ variable: declared[0], selector: ["sys", "input"] });
+    markDirty();
+    renderInspector();
+  });
+  body.append(list, add);
+  return section;
+}
+
 function renderIfElseConfig(node) {
   const fragment = document.createDocumentFragment();
   fragment.append(renderIfElseEditor({
@@ -2259,7 +2846,7 @@ function renderSelectorConfigField(node, key, label, helpText) {
 }
 
 function createSelectorInput(node, selector, onChange) {
-  return renderVariablePicker({ node, nodes: state.nodes, edges: state.edges, selector, onChange, t });
+  return renderVariablePicker({ node, nodes: state.nodes, edges: state.edges, selector, onChange, t, chatVariables: state.chatVariables });
 }
 
 function renderJSONConfigField(node, key, label, helpText, className = "") {
@@ -2387,6 +2974,55 @@ function renderSchemaField(node, field) {
     textarea.id = id;
     textarea.placeholder = field.placeholderKey ? t(field.placeholderKey) : "";
     textarea.value = node.config[field.key] ?? "";
+    if (field.key === "system_prompt") {
+      const toolbar = document.createElement("div");
+      toolbar.className = "field-toolbar";
+      toolbar.append(renderVariableInserter({
+        node, nodes: state.nodes, edges: state.edges, t, chatVariables: state.chatVariables,
+        onInsert: (selector) => {
+          const { text, cursor } = insertPlaceholderAtCursor(
+            textarea.value, textarea.selectionStart, textarea.selectionEnd, selector,
+          );
+          textarea.value = text;
+          updateAgentConfig(node, field.key, text);
+          textarea.focus();
+          textarea.setSelectionRange(cursor, cursor);
+          syncHighlight();
+        },
+      }));
+      wrapper.append(toolbar);
+      // Wrap the textarea in a highlight overlay so {{selector.path}} tokens
+      // stand out. The textarea keeps a transparent text fill and sits above a
+      // backdrop that mirrors its content with the tokens marked.
+      const editor = document.createElement("div");
+      editor.className = "prompt-editor";
+      const backdrop = document.createElement("div");
+      backdrop.className = "prompt-editor-backdrop";
+      backdrop.setAttribute("aria-hidden", "true");
+      textarea.classList.add("prompt-editor-input");
+      // Selectors this node can resolve at run time, used to flag unknown
+      // placeholders. Only trust it once the catalog has loaded.
+      const knownSelectors = hasUICatalog()
+        ? new Set(variableSuggestions(state.nodes, node.id, state.edges).map((item) => formatSelector(item.selector)))
+        : null;
+      const syncHighlight = () => {
+        backdrop.innerHTML = highlightPromptTokens(textarea.value, knownSelectors);
+        backdrop.scrollTop = textarea.scrollTop;
+        backdrop.scrollLeft = textarea.scrollLeft;
+      };
+      textarea.addEventListener("input", () => {
+        updateAgentConfig(node, field.key, textarea.value);
+        syncHighlight();
+      });
+      textarea.addEventListener("scroll", () => {
+        backdrop.scrollTop = textarea.scrollTop;
+        backdrop.scrollLeft = textarea.scrollLeft;
+      });
+      syncHighlight();
+      editor.append(backdrop, textarea);
+      wrapper.append(editor);
+      return wrapper;
+    }
     textarea.addEventListener("input", () => updateAgentConfig(node, field.key, textarea.value));
     wrapper.append(textarea);
     return wrapper;
@@ -2425,99 +3061,296 @@ function renderSchemaField(node, field) {
 }
 
 function renderSkillBindings(node) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field";
-  wrapper.innerHTML = `<label>${t("inspector.skills")}</label>`;
-  const list = document.createElement("div");
-  list.className = "checkbox-list";
-  const selected = new Set(node.config.skill_ids ?? []);
-
-  for (const skill of listSkills()) {
-    const row = document.createElement("label");
-    row.className = "checkbox-row";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.checked = selected.has(skill.id);
-    input.addEventListener("change", () => {
-      if (input.checked) {
-        selected.add(skill.id);
-      } else {
-        selected.delete(skill.id);
-      }
-      node.config.skill_ids = [...selected];
-      markDirty();
-      renderInspector();
-    });
-
-    const text = document.createElement("span");
-    text.innerHTML = `<strong></strong><small></small>`;
-    text.querySelector("strong").textContent = skill.label;
-    text.querySelector("small").textContent = skill.detail;
-    row.append(input, text);
-    list.append(row);
-  }
-
-  if (!hasUICatalog()) list.append(hint(t("inspector.catalogUnavailable"), "warning"));
-
-  wrapper.append(list);
-  return wrapper;
+  return renderCapabilityBindings(node, {
+    labelKey: "inspector.skills",
+    configKey: "skill_ids",
+    options: listSkills(),
+    emptyKey: "inspector.skillsEmpty",
+    addKey: "inspector.addSkill",
+    removeKey: "inspector.removeSkill",
+    pickerTitleKey: "inspector.selectSkill",
+    selectedCountKey: "inspector.selectedSkillCount",
+  });
 }
 
 function renderMCPBindings(node) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field";
-  wrapper.innerHTML = `<label>${t("inspector.mcpServers")}</label>`;
-  const list = document.createElement("div");
-  list.className = "checkbox-list";
-  const selected = new Set(node.config.mcp_server_ids ?? []);
+  return renderCapabilityBindings(node, {
+    labelKey: "inspector.mcpServers",
+    configKey: "mcp_server_ids",
+    options: listMCPServers(),
+    emptyKey: "inspector.mcpEmpty",
+    addKey: "inspector.addMcp",
+    removeKey: "inspector.removeMcp",
+    pickerTitleKey: "inspector.selectMcp",
+    selectedCountKey: "inspector.selectedMcpCount",
+    footerHintKey: "inspector.mcpHint",
+    describe: (server) => {
+      const toolSummary = server.tools.map((tool) => `${tool.label}: ${tool.detail}`).join(" · ");
+      return [server.detail, toolSummary].filter(Boolean).join(" · ");
+    },
+  });
+}
 
-  for (const server of listMCPServers()) {
-    const row = document.createElement("label");
-    row.className = "checkbox-row";
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.checked = selected.has(server.id);
-    input.addEventListener("change", () => {
-      if (input.checked) {
-        selected.add(server.id);
-      } else {
-        selected.delete(server.id);
-      }
-      node.config.mcp_server_ids = [...selected];
-      markDirty();
-      renderInspector();
+// renderCapabilityBindings shows a guided empty state until the user adds a
+// skill or MCP server, then switches to a list of the added items (each
+// removable) with a picker to add more. Skills and MCP servers share this
+// layout; only labels, the config key, and the detail line differ.
+function renderCapabilityBindings(node, opts) {
+  const describe = opts.describe ?? ((item) => item.detail);
+  const wrapper = document.createElement("div");
+  wrapper.className = "field capability-field";
+
+  const options = opts.options;
+  const optionsByID = new Map(options.map((item) => [item.id, item]));
+  const selectedIDs = (node.config[opts.configKey] ??= []).filter((id) => optionsByID.has(id));
+
+  const commit = (next) => {
+    node.config[opts.configKey] = next;
+    markDirty();
+    renderInspector();
+  };
+
+  // Header: label on the left, a small "+" icon on the right that opens the
+  // card-style picker modal (mirrors the reference editor's section header).
+  const header = document.createElement("div");
+  header.className = "capability-field-header";
+  const label = document.createElement("label");
+  label.textContent = t(opts.labelKey);
+  header.append(label);
+  if (hasUICatalog()) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "icon-button compact capability-header-add";
+    add.title = t(opts.addKey);
+    add.setAttribute("aria-label", t(opts.addKey));
+    add.textContent = "+";
+    add.addEventListener("click", () => {
+      openCapabilityPicker({
+        titleKey: opts.pickerTitleKey,
+        options,
+        selectedIDs,
+        describe,
+        emptyKey: opts.pickerEmptyKey ?? opts.emptyKey,
+        countKey: opts.selectedCountKey,
+        onConfirm: (next) => commit(next),
+      });
     });
+    header.append(add);
+  }
+  wrapper.append(header);
+
+  if (!hasUICatalog()) {
+    wrapper.append(hint(t("inspector.catalogUnavailable"), "warning"));
+    return wrapper;
+  }
+
+  if (selectedIDs.length === 0) {
+    wrapper.append(emptyState(t(opts.emptyKey)));
+  } else {
+    wrapper.append(renderCapabilityList(selectedIDs, optionsByID, describe, opts.removeKey, (id) => {
+      commit(selectedIDs.filter((value) => value !== id));
+    }));
+  }
+
+  if (opts.footerHintKey) wrapper.append(hint(t(opts.footerHintKey)));
+  return wrapper;
+}
+
+// renderCapabilityList builds the vertical list of added capability cards.
+// Each card reveals its delete button on hover; long lists scroll inside the
+// card and show a bottom fade while more content sits below the fold.
+function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onRemove) {
+  const container = document.createElement("div");
+  container.className = "capability-list-wrapper";
+  const list = document.createElement("div");
+  list.className = "capability-list";
+  for (const id of selectedIDs) {
+    const item = optionsByID.get(id);
+    if (!item) continue;
+    const row = document.createElement("div");
+    row.className = "capability-row";
     const text = document.createElement("span");
+    text.className = "capability-text";
     text.innerHTML = `<strong></strong><small></small>`;
-    text.querySelector("strong").textContent = server.label;
-    const toolSummary = server.tools.map((tool) => `${tool.label}: ${tool.detail}`).join(" · ");
-    text.querySelector("small").textContent = [server.detail, toolSummary].filter(Boolean).join(" · ");
-    row.append(input, text);
+    text.querySelector("strong").textContent = item.label;
+    text.querySelector("small").textContent = describe(item);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-button compact capability-remove";
+    remove.textContent = "×";
+    remove.title = t(removeKey);
+    remove.setAttribute("aria-label", t(removeKey));
+    remove.addEventListener("click", () => onRemove(id));
+    row.append(text, remove);
     list.append(row);
   }
-  if (!hasUICatalog()) list.append(hint(t("inspector.catalogUnavailable"), "warning"));
-  wrapper.append(list, hint(t("inspector.mcpHint")));
-  return wrapper;
+  const fade = document.createElement("div");
+  fade.className = "capability-scroll-fade";
+  fade.hidden = true;
+  const syncFade = () => {
+    fade.hidden = !(list.scrollHeight > list.clientHeight
+      && list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  };
+  list.addEventListener("scroll", syncFade);
+  // Defer the first measurement until the list is in the DOM and laid out.
+  requestAnimationFrame(syncFade);
+  container.append(list, fade);
+  return container;
+}
+
+// openCapabilityPicker shows a modal where each option is a clickable card.
+// Selection is expressed as an accented card (no checkbox glyph) and staged
+// locally; nothing is committed until the user confirms. Mirrors the
+// reference editor's add-skills / add-knowledge modal.
+function openCapabilityPicker({ titleKey, options, selectedIDs, describe, emptyKey, countKey, onConfirm }) {
+  const staged = new Set(selectedIDs);
+  const backdrop = document.createElement("div");
+  backdrop.className = "dialog-backdrop capability-picker-backdrop";
+
+  const dialog = document.createElement("section");
+  dialog.className = "capability-picker";
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+
+  const header = document.createElement("div");
+  header.className = "capability-picker-header";
+  const title = document.createElement("h2");
+  title.textContent = t(titleKey);
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "icon-button dialog-close";
+  close.setAttribute("aria-label", t("common.close"));
+  close.innerHTML = `<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>`;
+  header.append(title, close);
+
+  const body = document.createElement("div");
+  body.className = "capability-picker-body";
+  const cardList = document.createElement("div");
+  cardList.className = "capability-picker-list";
+
+  const footer = document.createElement("div");
+  footer.className = "capability-picker-footer";
+  const count = document.createElement("div");
+  count.className = "capability-picker-count";
+  const actions = document.createElement("div");
+  actions.className = "capability-picker-actions";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "button secondary";
+  cancel.textContent = t("common.cancel");
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "button primary";
+  confirm.textContent = t("common.save");
+  actions.append(cancel, confirm);
+  footer.append(count, actions);
+
+  const teardown = () => {
+    document.removeEventListener("keydown", onKey);
+    backdrop.remove();
+  };
+  const onKey = (event) => { if (event.key === "Escape") teardown(); };
+
+  const syncCount = () => {
+    count.textContent = countKey ? t(countKey, { count: staged.size }) : "";
+    count.hidden = staged.size === 0;
+  };
+
+  const renderCards = () => {
+    cardList.innerHTML = "";
+    if (options.length === 0) {
+      cardList.append(emptyState(t(emptyKey)));
+      return;
+    }
+    for (const item of options) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "capability-picker-card";
+      card.classList.toggle("selected", staged.has(item.id));
+      card.setAttribute("aria-pressed", String(staged.has(item.id)));
+      const text = document.createElement("span");
+      text.className = "capability-text";
+      text.innerHTML = `<strong></strong><small></small>`;
+      text.querySelector("strong").textContent = item.label;
+      text.querySelector("small").textContent = describe(item);
+      const mark = document.createElement("span");
+      mark.className = "capability-picker-check";
+      mark.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.5 3.5L13 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      card.append(text, mark);
+      card.addEventListener("click", () => {
+        if (staged.has(item.id)) staged.delete(item.id);
+        else staged.add(item.id);
+        card.classList.toggle("selected", staged.has(item.id));
+        card.setAttribute("aria-pressed", String(staged.has(item.id)));
+        syncCount();
+      });
+      cardList.append(card);
+    }
+  };
+
+  renderCards();
+  syncCount();
+
+  body.append(cardList);
+  dialog.append(header, body, footer);
+  backdrop.append(dialog);
+  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) teardown(); });
+  close.addEventListener("click", teardown);
+  cancel.addEventListener("click", teardown);
+  confirm.addEventListener("click", () => {
+    // Preserve original order for still-selected items, then append new picks.
+    const next = [...selectedIDs.filter((id) => staged.has(id)),
+      ...options.map((item) => item.id).filter((id) => staged.has(id) && !selectedIDs.includes(id))];
+    teardown();
+    onConfirm(next);
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.append(backdrop);
+  confirm.focus();
 }
 
 function renderHITLToggle(node) {
   const wrapper = document.createElement("div");
   wrapper.className = "field";
   wrapper.innerHTML = `<label>${t("inspector.hitl")}</label>`;
-  const row = document.createElement("label");
-  row.className = "checkbox-row";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.checked = Boolean(node.config.hitl);
-  input.addEventListener("change", () => {
-    node.config.hitl = input.checked;
+  const setEnabled = (enabled) => {
+    node.config.hitl = enabled;
     markDirty();
     renderInspector();
-  });
+  };
+
+  if (!node.config.hitl) {
+    wrapper.append(emptyState(t("inspector.hitlEmpty")));
+    const adder = document.createElement("div");
+    adder.className = "capability-adder";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "button ghost capability-add-button";
+    add.textContent = t("inspector.enableHITL");
+    add.addEventListener("click", () => setEnabled(true));
+    adder.append(add);
+    wrapper.append(adder);
+    return wrapper;
+  }
+
+  const list = document.createElement("div");
+  list.className = "capability-list";
+  const row = document.createElement("div");
+  row.className = "capability-row";
   const text = document.createElement("span");
-  text.innerHTML = `<strong>${t("inspector.enableHITL")}</strong><small>${t("inspector.hitlHint")}</small>`;
-  row.append(input, text);
-  wrapper.append(row);
+  text.className = "capability-text";
+  text.innerHTML = `<strong></strong><small></small>`;
+  text.querySelector("strong").textContent = t("inspector.hitlActiveTitle");
+  text.querySelector("small").textContent = t("inspector.hitlHint");
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "icon-button compact";
+  remove.textContent = "×";
+  remove.title = t("inspector.removeHITL");
+  remove.addEventListener("click", () => setEnabled(false));
+  row.append(text, remove);
+  list.append(row);
+  wrapper.append(list);
   return wrapper;
 }
 
@@ -2596,6 +3429,7 @@ function applyDSLToEditor(dsl) {
   }));
   state.edges = edges;
   state.failureStrategy = dsl.execution?.failure_strategy ?? "fail_fast";
+  state.chatVariables = normalizeChatVariables(dsl.chat_variables);
   state.viewport = normalizeViewport(dsl.viewport);
   state.timeline = [];
   nodeRunMap = {};
@@ -2799,7 +3633,7 @@ async function runDebug() {
   }
 }
 
-async function runSingleNode(nodeId, input) {
+async function runSingleNode(nodeId, input, inputOverrides = null) {
   const node = state.nodes.find((candidate) => candidate.id === nodeId);
   if (!node || node.type === "end" || activeRunMode || !ensureNodeValid(node)) return;
 
@@ -2812,12 +3646,13 @@ async function runSingleNode(nodeId, input) {
   render();
   showToast(t("run.nodeRunning", { name: node.name }));
 
+  const displayInput = inputOverrides ?? input;
   try {
     const draftSave = await saveDraft("run");
     if (!draftSave.synced) {
       throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
     }
-    await streamBackendSse({ nodeId: node.id, input });
+    await streamBackendSse({ nodeId: node.id, input, inputOverrides });
     const result = nodeRunMap[node.id];
     if (result?.status === "success") showToast(t("run.nodeCompletedToast", { name: node.name }));
     if (result?.status === "failed") showToast(t("run.nodeFailed", { error: result.error || t("run.backendReportedFailure") }), "error");
@@ -2825,9 +3660,9 @@ async function runSingleNode(nodeId, input) {
     const message = error.message ?? String(error);
     if (DEMO_MODE) {
       showToast(t("run.nodeFallback"), "error");
-      await simulateSingleNodeRun(node, input);
+      await simulateSingleNodeRun(node, displayInput);
     } else {
-      applyClientRunFailure(node.id, input, message, node.type);
+      applyClientRunFailure(node.id, displayInput, message, node.type);
       showToast(t("run.nodeFailed", { error: message }), "error");
     }
   } finally {
@@ -2850,8 +3685,8 @@ function setRunBusy(mode, isBusy, nodeId = null) {
   syncActionAvailability();
 }
 
-async function streamBackendSse({ nodeId = "", input = state.debugInput } = {}) {
-  const response = await api.streamDraftRun(state.agentId, nodeId, input, state.sessionId);
+async function streamBackendSse({ nodeId = "", input = state.debugInput, inputOverrides = null } = {}) {
+  const response = await api.streamDraftRun(state.agentId, nodeId, input, state.sessionId, inputOverrides);
   await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
 }
 
@@ -3135,6 +3970,7 @@ function loadStoredDraft() {
           sessionId: stored.payload.session_id ?? "session-a",
           debugInput: "hello",
           failureStrategy: dsl.execution?.failure_strategy ?? "fail_fast",
+          chatVariables: normalizeChatVariables(dsl.chat_variables),
           nodes: (dsl.nodes ?? []).map((node) => ({
             id: node.id,
             type: node.type,
@@ -3303,6 +4139,10 @@ function nodeDetail(node) {
   }
   if (node.type === "code") return `${node.config.language} · ${Object.keys(node.config.outputs ?? {}).length} ${t("code.outputCount")}`;
   if (node.type === "if_else") return t("ifElse.caseCount", { count: node.config.cases?.length ?? 0 });
+  if (node.type === "variable_aggregator") return t("aggregator.variableCount", { count: node.config.variables?.length ?? 0 });
+  if (node.type === "assigner") return t("assigner.assignmentCount", { count: node.config.assignments?.length ?? 0 });
+  if (node.type === "parameter_extractor") return `${node.config.model_id || t("model.unconfigured")} · ${t("paramExtr.paramCount", { count: node.config.parameters?.length ?? 0 })}`;
+  if (node.type === "end") return t("end.outputCount", { count: node.config.outputs?.length ?? 0 });
   return NODE_DEFS[node.type].detail;
 }
 
@@ -3712,6 +4552,39 @@ function escapeHTML(value) {
     '"': "&quot;",
     "'": "&#39;",
   })[character]);
+}
+
+// highlightPromptTokens escapes free text and wraps every {{selector.path}}
+// placeholder in a mark so the backdrop overlay can accent variables. Tokens
+// are color-coded by kind: system inputs (sys.*), resolvable node outputs, and
+// unknown selectors that won't resolve at run time. A trailing newline gets an
+// extra break so the backdrop height tracks the textarea's scroll height.
+function highlightPromptTokens(value, knownSelectors = null) {
+  const text = String(value ?? "");
+  let html = "";
+  let lastIndex = 0;
+  const pattern = /\{\{\s*([^{}]+?)\s*\}\}/g;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    html += escapeHTML(text.slice(lastIndex, match.index));
+    const kind = classifyPromptToken(match[1], knownSelectors);
+    html += `<mark class="prompt-token ${kind}">${escapeHTML(match[0])}</mark>`;
+    lastIndex = match.index + match[0].length;
+  }
+  html += escapeHTML(text.slice(lastIndex));
+  if (text.endsWith("\n")) html += "\n";
+  return html;
+}
+
+// classifyPromptToken maps a placeholder's inner selector to a highlight kind.
+// A null knownSelectors set means the catalog is unavailable, so we don't flag
+// anything as invalid — every well-formed token is treated as a plain variable.
+function classifyPromptToken(inner, knownSelectors) {
+  const normalized = formatSelector(inner.split("."));
+  if (!normalized) return "is-invalid";
+  if (normalized === "sys.input" || normalized.startsWith("sys.")) return "is-system";
+  if (!knownSelectors) return "is-variable";
+  return knownSelectors.has(normalized) ? "is-variable" : "is-invalid";
 }
 
 function delay(ms) {

@@ -10,6 +10,7 @@ import (
 
 	agentdsldto "ontofly/internal/agentdsl/dto"
 	agentrundto "ontofly/internal/agentrun/dto"
+	agentrunmodel "ontofly/internal/agentrun/model"
 	observabilitymodel "ontofly/internal/observability/model"
 	workflowdto "ontofly/internal/workflow/dto"
 )
@@ -242,6 +243,198 @@ func TestRunNodeExecutesSingleAgentNode(t *testing.T) {
 	}
 }
 
+func codeNodeWithUpstreamBindingDefinition() *agentdsldto.AgentDefinition {
+	return &agentdsldto.AgentDefinition{
+		ID: "code-agent",
+		Nodes: []agentdsldto.Node{
+			{ID: "trigger", Type: agentdsldto.NodeTypeTrigger},
+			{
+				ID:   "code",
+				Type: agentdsldto.NodeTypeCode,
+				CodeConfig: &agentdsldto.CodeConfig{
+					Language: "javascript",
+					Code:     "function main(inputs){ return { result: inputs.text }; }",
+					Inputs: []agentdsldto.VariableBinding{
+						// Selector points at an upstream node that does not exist in
+						// single-node isolation, so resolution fails unless overridden.
+						{Name: "text", Selector: agentdsldto.Selector{"upstream", "value"}},
+					},
+				},
+			},
+			{ID: "end", Type: agentdsldto.NodeTypeEnd},
+		},
+		Edges: []agentdsldto.Edge{{From: "trigger", To: "code"}, {From: "code", To: "end"}},
+	}
+}
+
+func TestRunNodeFailsWhenInputSelectorHasNoUpstream(t *testing.T) {
+	dslReader := staticDSLReader{definition: codeNodeWithUpstreamBindingDefinition()}
+	service := New(dslReader, &recordingAgentRunner{}, nil)
+
+	events, err := service.RunNode(
+		context.Background(),
+		"code-agent",
+		"code",
+		workflowdto.RunRequest{Input: "hello"},
+	)
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	if len(collected) != 2 {
+		t.Fatalf("event count = %d, want 2", len(collected))
+	}
+	if collected[1].Status != observabilitymodel.EventStatusFailed {
+		t.Fatalf("status = %q, want failed", collected[1].Status)
+	}
+}
+
+func TestRunNodeUsesInputOverridesForDeclaredVariables(t *testing.T) {
+	dslReader := staticDSLReader{definition: codeNodeWithUpstreamBindingDefinition()}
+	service := New(dslReader, &recordingAgentRunner{}, nil)
+
+	events, err := service.RunNode(
+		context.Background(),
+		"code-agent",
+		"code",
+		workflowdto.RunRequest{
+			Input:          "hello",
+			InputOverrides: map[string]any{"text": "overridden"},
+		},
+	)
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	if len(collected) != 2 {
+		t.Fatalf("event count = %d, want 2", len(collected))
+	}
+	assertEvent(t, collected[1], "code", "code", observabilitymodel.EventStatusCompleted)
+	output, ok := collected[1].Output.(map[string]any)
+	if !ok {
+		t.Fatalf("output type = %T, want map[string]any", collected[1].Output)
+	}
+	if output["result"] != "overridden" {
+		t.Fatalf("output result = %#v, want overridden", output["result"])
+	}
+}
+
+func TestRunInterpolatesSystemPromptPlaceholders(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[1].AgentConfig.SystemPrompt = "Hello {{#sys.input.name#}}, unresolved stays as {{#missing.value#}}."
+	dslReader := staticDSLReader{definition: definition}
+	agentRunner := &recordingAgentRunner{responseText: "agent:hi"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{
+		Input: map[string]any{"name": "Ada"},
+	})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	_ = collectEvents(events)
+
+	want := "Hello Ada, unresolved stays as {{#missing.value#}}."
+	if agentRunner.lastRequest.Config.SystemPrompt != want {
+		t.Fatalf("system prompt = %q, want %q", agentRunner.lastRequest.Config.SystemPrompt, want)
+	}
+	if definition.Nodes[1].AgentConfig.SystemPrompt == want {
+		t.Fatal("interpolation mutated the original agent config")
+	}
+}
+
+func TestRunAppliesTriggerInputDefaults(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[0].TriggerConfig = &agentdsldto.TriggerConfig{
+		Variables: []agentdsldto.TriggerVariable{
+			{Name: "market", Default: "HK"},
+			{Name: "symbol", Required: true},
+		},
+	}
+	definition.Nodes[1].AgentConfig.SystemPrompt = "{{#sys.input.market#}}/{{#sys.input.symbol#}}"
+	agentRunner := &recordingAgentRunner{responseText: "ok"}
+	service := New(staticDSLReader{definition: definition}, agentRunner, nil)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{
+		Input: map[string]any{"symbol": "00700"},
+	})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	_ = collectEvents(events)
+	if got := agentRunner.lastRequest.Config.SystemPrompt; got != "HK/00700" {
+		t.Fatalf("system prompt = %q, want HK/00700", got)
+	}
+}
+
+func TestRunRejectsMissingRequiredTriggerInput(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[0].TriggerConfig = &agentdsldto.TriggerConfig{
+		Variables: []agentdsldto.TriggerVariable{{Name: "symbol", Required: true}},
+	}
+	service := New(staticDSLReader{definition: definition}, &recordingAgentRunner{}, nil)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{
+		Input: map[string]any{"other": "x"},
+	})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	if len(collected) == 0 || collected[len(collected)-1].Status != observabilitymodel.EventStatusFailed {
+		t.Fatalf("expected a failed event for missing required input, got %#v", collected)
+	}
+}
+
+func TestRunInterpolatesEnvAndIgnoresLegacySyntax(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.EnvironmentVariables = []agentdsldto.EnvVariableDecl{{Name: "region", Value: "HK"}}
+	// New #...# syntax resolves; legacy {{sys.input.name}} is left untouched.
+	definition.Nodes[1].AgentConfig.SystemPrompt = "env={{#env.region#}} legacy={{sys.input.name}}"
+	agentRunner := &recordingAgentRunner{responseText: "ok"}
+	service := New(staticDSLReader{definition: definition}, agentRunner, nil)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{
+		Input: map[string]any{"name": "Ada"},
+	})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	_ = collectEvents(events)
+
+	want := "env=HK legacy={{sys.input.name}}"
+	if agentRunner.lastRequest.Config.SystemPrompt != want {
+		t.Fatalf("system prompt = %q, want %q", agentRunner.lastRequest.Config.SystemPrompt, want)
+	}
+}
+
+func TestResumeInterpolatesSystemPromptPlaceholders(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[1].AgentConfig.SystemPrompt = "Continue for {{#sys.input.name#}} using {{#agent.draft#}}."
+	dslReader := staticDSLReader{definition: definition}
+	agentRunner := &recordingAgentRunner{responseText: "agent:resumed"}
+	store := &staticSnapshotStore{snapshot: &agentrunmodel.RunSnapshot{
+		RunID:         "run-1",
+		AgentID:       "demo-agent",
+		State:         agentrunmodel.RunStateWaitingHuman,
+		SuspendedNode: "agent",
+		Input:         map[string]any{"name": "Ada"},
+		Outputs:       map[string]any{"agent": map[string]any{"draft": "outline"}},
+	}}
+	service := New(dslReader, agentRunner, nil).WithSnapshotStore(store)
+
+	events, err := service.Resume(context.Background(), "run-1", "looks good")
+	if err != nil {
+		t.Fatalf("Resume returned error: %v", err)
+	}
+	_ = collectEvents(events)
+
+	want := "Continue for Ada using outline."
+	if agentRunner.lastResumeRequest.Config.SystemPrompt != want {
+		t.Fatalf("resumed system prompt = %q, want %q", agentRunner.lastResumeRequest.Config.SystemPrompt, want)
+	}
+}
+
 func TestDraftDebugRunsUseDraftDefinition(t *testing.T) {
 	published := validWorkflowDefinition()
 	draft := validWorkflowDefinition()
@@ -381,9 +574,24 @@ func (r staticDSLReader) GetDraft(ctx context.Context, agentID string) (*agentds
 type recordingAgentRunner struct {
 	responseText      string
 	lastRequest       agentrundto.RunAgentRequest
+	lastResumeRequest agentrundto.ResumeAgentRequest
 	deltas            []string
 	resetBeforeDeltas bool
 }
+
+type staticSnapshotStore struct {
+	snapshot *agentrunmodel.RunSnapshot
+}
+
+func (s *staticSnapshotStore) Save(context.Context, agentrunmodel.RunSnapshot) error { return nil }
+
+func (s *staticSnapshotStore) Get(ctx context.Context, runID string) (*agentrunmodel.RunSnapshot, error) {
+	_ = ctx
+	_ = runID
+	return s.snapshot, nil
+}
+
+func (s *staticSnapshotStore) Delete(context.Context, string) error { return nil }
 
 type recordingEventSink struct {
 	events []observabilitymodel.Event
@@ -417,6 +625,7 @@ func (r *recordingAgentRunner) ResumeAgent(
 	request agentrundto.ResumeAgentRequest,
 ) (*agentrundto.RunAgentResponse, error) {
 	_ = ctx
+	r.lastResumeRequest = request
 	if r.resetBeforeDeltas && request.OnTextReset != nil {
 		request.OnTextReset()
 	}

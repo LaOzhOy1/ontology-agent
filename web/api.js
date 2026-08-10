@@ -18,29 +18,41 @@ export function createAPI(baseURL, apiKey) {
       }),
     publishAgent: (agentID) =>
       requestJSON(`${baseURL}/agents/${encodeURIComponent(agentID)}/publish`, { method: "POST", headers: jsonHeaders }),
-    streamRun(agentID, nodeID, input, sessionID) {
+    streamRun(agentID, nodeID, input, sessionID, inputOverrides) {
       const path = nodeID
         ? `/agents/${encodeURIComponent(agentID)}/nodes/${encodeURIComponent(nodeID)}/run`
         : `/agents/${encodeURIComponent(agentID)}/run`;
       return requestEventStream(
         `${baseURL}${path}`,
-        { input: input === "" ? "debug" : input, session_id: sessionID || undefined },
+        {
+          input: input === "" ? "debug" : input,
+          session_id: sessionID || undefined,
+          input_overrides: hasOverrides(inputOverrides) ? inputOverrides : undefined,
+        },
         apiKey,
       );
     },
-    streamDraftRun(agentID, nodeID, input, sessionID) {
+    streamDraftRun(agentID, nodeID, input, sessionID, inputOverrides) {
       const path = nodeID
         ? `/agents/${encodeURIComponent(agentID)}/draft/nodes/${encodeURIComponent(nodeID)}/run`
         : `/agents/${encodeURIComponent(agentID)}/draft/run`;
       return requestEventStream(
         `${baseURL}${path}`,
-        { input: input === "" ? "debug" : input, session_id: sessionID || undefined },
+        {
+          input: input === "" ? "debug" : input,
+          session_id: sessionID || undefined,
+          input_overrides: hasOverrides(inputOverrides) ? inputOverrides : undefined,
+        },
         apiKey,
       );
     },
     resumeRun: (runID, humanInput) =>
       requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput }, apiKey),
   };
+}
+
+function hasOverrides(overrides) {
+  return Boolean(overrides) && Object.keys(overrides).length > 0;
 }
 
 export async function consumeEventStream(response, onEvent) {

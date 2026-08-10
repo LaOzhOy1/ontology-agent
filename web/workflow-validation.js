@@ -1,7 +1,7 @@
 import { conditionOperatorNeedsValue, isSupportedConditionOperator, canonicalizeConditionOperator } from "./if-else-config.js";
 import { upstreamNodeIDs } from "./variable-selectors.js";
 
-const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "end"]);
+const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "variable_aggregator", "assigner", "parameter_extractor", "end"]);
 const VALUE_TYPES = new Set(["any", "null", "boolean", "number", "string", "list", "map"]);
 
 export function validateWorkflow(state, options = {}) {
@@ -9,10 +9,16 @@ export function validateWorkflow(state, options = {}) {
   if (!["fail_fast", "best_effort"].includes(state.failureStrategy ?? "fail_fast")) {
     addIssue(issues, "execution.failureStrategy");
   }
+  const declaredChatVars = new Set(
+    (Array.isArray(state.chatVariables) ? state.chatVariables : [])
+      .map((variable) => String(variable?.name ?? "").trim())
+      .filter(Boolean),
+  );
   validateGraph(state.nodes ?? [], state.edges ?? [], issues, {
     nested: false,
     ownerNodeId: "",
     modelProviders: options.modelProviders ?? [],
+    declaredChatVars,
   });
   validateHITLPlacement(state.nodes ?? [], state.edges ?? [], issues);
   return buildResult(issues);
@@ -141,6 +147,95 @@ function validateNode(node, issues, context) {
   if (node.type === "agent") validateAgent(nodeID, config, issues, context);
   if (node.type === "code") validateCode(nodeID, config, issues);
   if (node.type === "if_else") validateIfElse(nodeID, config, issues, context);
+  if (node.type === "variable_aggregator") validateAggregator(nodeID, config, issues, context);
+  if (node.type === "assigner") validateAssigner(nodeID, config, issues, context);
+  if (node.type === "parameter_extractor") validateParameterExtractor(nodeID, config, issues);
+  if (node.type === "end") validateEnd(nodeID, config, issues, context);
+}
+
+function validateParameterExtractor(nodeID, config, issues) {
+  if (!config) {
+    addIssue(issues, "config.paramExtr.required", nodeID);
+    return;
+  }
+  if (!String(config.provider ?? "").trim() || !String(config.model_id ?? "").trim()) {
+    addIssue(issues, "config.paramExtr.model", nodeID);
+  }
+  if (!String(config.instruction ?? "").trim()) {
+    addIssue(issues, "config.paramExtr.instruction", nodeID);
+  }
+  const params = Array.isArray(config.parameters) ? config.parameters : [];
+  if (params.length === 0) {
+    addIssue(issues, "config.paramExtr.empty", nodeID);
+    return;
+  }
+  const seen = new Set();
+  for (const param of params) {
+    const name = String(param?.name ?? "").trim();
+    const validName = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name);
+    const validType = ["string", "number", "boolean", "array", "object"].includes(param?.type);
+    if (!validName || !validType) {
+      addIssue(issues, "config.paramExtr.param", nodeID);
+    } else if (seen.has(name)) {
+      addIssue(issues, "config.paramExtr.duplicate", nodeID, { name });
+    }
+    if (name) seen.add(name);
+  }
+}
+
+function validateAssigner(nodeID, config, issues, context) {
+  const assignments = Array.isArray(config?.assignments) ? config.assignments : [];
+  if (assignments.length === 0) {
+    addIssue(issues, "config.assigner.empty", nodeID);
+    return;
+  }
+  const declared = context.declaredChatVars instanceof Set ? context.declaredChatVars : null;
+  const upstream = Array.isArray(context.edges) ? upstreamNodeIDs(context.edges, nodeID) : null;
+  for (const assignment of assignments) {
+    const name = String(assignment?.variable ?? "").trim();
+    const selector = assignment?.selector;
+    const root = selector?.[0];
+    const visible = root === "sys" || root === "chat" || !upstream || upstream.has(root);
+    if (!name || !Array.isArray(selector) || selector.length < 2 || !visible) {
+      addIssue(issues, "config.assigner.assignment", nodeID);
+    } else if (declared && !declared.has(name)) {
+      addIssue(issues, "config.assigner.undeclared", nodeID, { name });
+    }
+  }
+}
+
+function validateAggregator(nodeID, config, issues, context) {
+  const variables = Array.isArray(config?.variables) ? config.variables : [];
+  if (variables.length === 0) {
+    addIssue(issues, "config.aggregator.empty", nodeID);
+    return;
+  }
+  const upstream = Array.isArray(context.edges) ? upstreamNodeIDs(context.edges, nodeID) : null;
+  for (const selector of variables) {
+    const root = selector?.[0];
+    const visible = root === "sys" || !upstream || upstream.has(root);
+    if (!Array.isArray(selector) || selector.length < 2 || !visible) {
+      addIssue(issues, "config.aggregator.selector", nodeID);
+    }
+  }
+}
+
+function validateEnd(nodeID, config, issues, context) {
+  const outputs = Array.isArray(config?.outputs) ? config.outputs : [];
+  const seen = new Set();
+  const upstream = Array.isArray(context.edges) ? upstreamNodeIDs(context.edges, nodeID) : null;
+  for (const output of outputs) {
+    const name = String(output?.name ?? "").trim();
+    const selector = output?.selector;
+    const root = selector?.[0];
+    const visible = root === "sys" || !upstream || upstream.has(root);
+    if (!name || !Array.isArray(selector) || selector.length < 2 || !visible) {
+      addIssue(issues, "config.end.output", nodeID);
+    } else if (seen.has(name)) {
+      addIssue(issues, "config.end.duplicate", nodeID, { name });
+    }
+    if (name) seen.add(name);
+  }
 }
 
 function validateAgent(nodeID, config, issues, context) {
@@ -293,6 +388,10 @@ function configOf(node) {
   if (node.type === "agent") return node.agent_config ?? node.config;
   if (node.type === "code") return node.code_config;
   if (node.type === "if_else") return node.if_else_config;
+  if (node.type === "variable_aggregator") return node.aggregator_config;
+  if (node.type === "assigner") return node.assigner_config;
+  if (node.type === "parameter_extractor") return node.parameter_extractor_config;
+  if (node.type === "end") return node.end_config;
   return {};
 }
 

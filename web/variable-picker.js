@@ -1,8 +1,8 @@
 import { normalizeVariableType } from "./if-else-config.js";
 import { formatSelector, parseSelector, variableSuggestions } from "./variable-selectors.js";
 
-export function renderVariablePicker({ node, nodes, edges, selector, onChange, t }) {
-  const suggestions = variableSuggestions(nodes, node.id, edges);
+export function renderVariablePicker({ node, nodes, edges, selector, onChange, t, chatVariables = null }) {
+  const suggestions = variableSuggestions(nodes, node.id, edges, chatVariables);
   const wrapper = document.createElement("div");
   wrapper.className = "variable-picker";
   const trigger = document.createElement("button");
@@ -114,8 +114,96 @@ export function renderVariablePicker({ node, nodes, edges, selector, onChange, t
   return wrapper;
 }
 
-export function renderVariablePool({ node, nodes, edges, t }) {
-  const suggestions = variableSuggestions(nodes, node.id, edges);
+// renderVariableInserter renders a trigger button that opens a searchable
+// variable list; picking an item calls onInsert(selector) instead of
+// replacing a bound value, so callers can splice a placeholder token into
+// free text (e.g. the Agent system prompt) at the current cursor position.
+export function renderVariableInserter({ node, nodes, edges, t, onInsert, chatVariables = null }) {
+  const suggestions = variableSuggestions(nodes, node.id, edges, chatVariables);
+  const wrapper = document.createElement("div");
+  wrapper.className = "variable-picker variable-inserter";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "variable-inserter-trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.textContent = t("variables.insertVariable");
+
+  const panel = document.createElement("div");
+  panel.className = "variable-picker-panel";
+  panel.hidden = true;
+  const search = document.createElement("input");
+  search.className = "variable-picker-search";
+  search.type = "search";
+  search.placeholder = t("variables.searchPlaceholder");
+  search.setAttribute("aria-label", t("variables.search"));
+  const options = document.createElement("div");
+  options.className = "variable-picker-options";
+  panel.append(search, options);
+  wrapper.append(trigger, panel);
+
+  const close = () => {
+    panel.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+  const renderOptions = (query = "") => {
+    options.innerHTML = "";
+    const needle = query.trim().toLowerCase();
+    const groups = groupSuggestions(nodes, suggestions, needle, t("variables.systemInput"));
+    if (groups.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "variable-picker-empty";
+      empty.textContent = t("variables.noMatching");
+      options.append(empty);
+      return;
+    }
+    for (const group of groups) {
+      const section = document.createElement("section");
+      section.className = "variable-picker-group";
+      const label = document.createElement("div");
+      label.className = "variable-picker-group-label";
+      label.textContent = group.label;
+      section.append(label);
+      for (const item of group.items) {
+        const option = document.createElement("button");
+        option.className = "variable-picker-option";
+        option.type = "button";
+        option.setAttribute("role", "option");
+        const name = document.createElement("span");
+        name.textContent = formatSelector(item.selector);
+        const badge = document.createElement("span");
+        badge.textContent = normalizeVariableType(item.type);
+        option.append(name, badge);
+        option.addEventListener("click", () => {
+          onInsert(item.selector);
+          close();
+        });
+        section.append(option);
+      }
+      options.append(section);
+    }
+  };
+  trigger.addEventListener("click", () => {
+    panel.hidden = !panel.hidden;
+    trigger.setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) {
+      renderOptions(search.value);
+      search.focus({ preventScroll: true });
+    }
+  });
+  search.addEventListener("input", () => renderOptions(search.value));
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    close();
+    trigger.focus({ preventScroll: true });
+  });
+  renderOptions();
+  return wrapper;
+}
+
+export function renderVariablePool({ node, nodes, edges, t, chatVariables = null }) {
+  const suggestions = variableSuggestions(nodes, node.id, edges, chatVariables);
   const section = document.createElement("section");
   section.className = "variable-pool";
   const header = document.createElement("div");

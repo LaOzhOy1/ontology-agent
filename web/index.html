@@ -335,6 +335,18 @@
               <span class="node-icon"><svg viewBox="0 0 24 24"><path d="M6 4v5c0 2 2 3 4 3h4M6 20v-5c0-2 2-3 4-3M14 8l4 4-4 4" /></svg></span>
               <span><strong data-node-catalog="name">条件分支</strong><small data-node-catalog="short">If / Else</small></span>
             </button>
+            <button class="node-palette variable_aggregator" draggable="true" data-node-type="variable_aggregator" type="button">
+              <span class="node-icon"><svg viewBox="0 0 24 24"><path d="M4 6h6l4 6M4 18h6l4-6M14 12h6" /></svg></span>
+              <span><strong data-node-catalog="name">变量聚合</strong><small data-node-catalog="short">多分支汇聚</small></span>
+            </button>
+            <button class="node-palette assigner" draggable="true" data-node-type="assigner" type="button">
+              <span class="node-icon"><svg viewBox="0 0 24 24"><path d="M5 12h9M11 8l4 4-4 4M17 5v14" /></svg></span>
+              <span><strong data-node-catalog="name">变量赋值</strong><small data-node-catalog="short">写入会话变量</small></span>
+            </button>
+            <button class="node-palette parameter_extractor" draggable="true" data-node-type="parameter_extractor" type="button">
+              <span class="node-icon"><svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4" /></svg></span>
+              <span><strong data-node-catalog="name">参数抽取</strong><small data-node-catalog="short">LLM 结构化抽取</small></span>
+            </button>
             <button class="node-palette end" draggable="true" data-node-type="end" type="button">
               <span class="node-icon"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M10 10h4v4h-4z" /></svg></span>
               <span><strong data-node-catalog="name">结束</strong><small data-node-catalog="short">结果输出</small></span>
@@ -549,7 +561,14 @@
             <span class="run-scope-copy"><strong id="nodeRunScopeName" data-i18n="nodeRun.current">当前节点</strong><small data-i18n="nodeRun.scopeDescription">独立运行后，结果会写入该节点的“上次运行”。</small></span>
             <span id="nodeRunScopeType" class="run-scope-tag" data-i18n="common.node">节点</span>
           </div>
-          <label class="run-input-field" for="nodeDebugInput">
+          <div id="nodeRunVariables" class="run-variable-fields" hidden="hidden">
+            <div class="run-variable-fields-head">
+              <span data-i18n="nodeRun.variables">输入变量</span>
+              <small data-i18n="nodeRun.variablesHint">该节点声明了输入变量，请先填写每个变量的值再运行。</small>
+            </div>
+            <div id="nodeRunVariableList" class="run-variable-list"></div>
+          </div>
+          <label id="nodeDebugInputField" class="run-input-field" for="nodeDebugInput">
             <span data-i18n="nodeRun.input">节点输入</span>
             <textarea id="nodeDebugInput" rows="5" placeholder="输入节点所需内容，支持文本或 JSON" aria-label="节点调试输入" data-i18n-placeholder="nodeRun.inputPlaceholder" data-i18n-aria-label="nodeRun.input"></textarea>
             <small data-i18n="nodeRun.inputHint">优先带入上游节点的上次输出，也可以手动修改。</small>

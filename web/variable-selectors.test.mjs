@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatSelector, parseSelector, upstreamNodeIDs, variableSuggestions } from "./variable-selectors.js";
+import {
+  formatPlaceholder,
+  formatSelector,
+  insertPlaceholderAtCursor,
+  parseSelector,
+  upstreamNodeIDs,
+  nodeOutputSuggestions,
+  variableSuggestions,
+} from "./variable-selectors.js";
 
 test("selector parser preserves a structured path", () => {
   assert.deepEqual(parseSelector("code_1.profile.name"), ["code_1", "profile", "name"]);
@@ -49,4 +57,77 @@ test("suggestions recursively expose typed map and list paths", () => {
   ]);
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.profile.score" && item.type === "number"));
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.tags.0" && item.type === "string"));
+});
+
+test("suggestions expose agent output_mappings by name with parser-derived types", () => {
+  const suggestions = variableSuggestions([
+    {
+      id: "agent_1",
+      type: "agent",
+      config: {
+        output_mappings: [
+          { name: "model_result", parser: "text" },
+          { name: "score", parser: "number" },
+          { name: "payload", parser: "json_object" },
+        ],
+      },
+    },
+  ]);
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.model_result" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.score" && item.type === "number"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.payload" && item.type === "map"));
+  assert.ok(!suggestions.some((item) => formatSelector(item.selector) === "agent_1"));
+});
+
+test("formatPlaceholder wraps a selector in the backend's {{#...#}} interpolation syntax", () => {
+  assert.equal(formatPlaceholder(["sys", "input", "name"]), "{{#sys.input.name#}}");
+  assert.equal(formatPlaceholder("agent_1.model_result"), "{{#agent_1.model_result#}}");
+});
+
+test("insertPlaceholderAtCursor splices a token at the cursor and reports the new cursor position", () => {
+  const result = insertPlaceholderAtCursor("Hello , welcome", 6, 6, ["sys", "input", "name"]);
+  assert.equal(result.text, "Hello {{#sys.input.name#}}, welcome");
+  assert.equal(result.cursor, 6 + "{{#sys.input.name#}}".length);
+});
+
+test("insertPlaceholderAtCursor replaces a selected range instead of inserting at both ends", () => {
+  const result = insertPlaceholderAtCursor("Hello OLD text", 6, 9, ["agent_1", "model_result"]);
+  assert.equal(result.text, "Hello {{#agent_1.model_result#}} text");
+});
+
+test("insertPlaceholderAtCursor clamps out-of-range offsets to the text length", () => {
+  const result = insertPlaceholderAtCursor("hi", 50, 50, ["sys", "input"]);
+  assert.equal(result.text, "hi{{#sys.input#}}");
+  assert.equal(result.cursor, 2 + "{{#sys.input#}}".length);
+});
+
+test("variableSuggestions includes declared chat variables under the chat namespace", () => {
+  const suggestions = variableSuggestions(
+    [{ id: "trigger", type: "trigger" }],
+    "code_1",
+    [],
+    [{ name: "current_symbol", type: "text" }, { name: "market" }, { name: "" }],
+  );
+  const chat = suggestions.filter((item) => item.selector[0] === "chat");
+  assert.equal(chat.length, 2);
+  assert.deepEqual(chat[0].selector, ["chat", "current_symbol"]);
+  assert.equal(chat[0].type, "text");
+  assert.deepEqual(chat[1].selector, ["chat", "market"]);
+});
+
+test("nodeOutputSuggestions surfaces implicit outputs per node type", () => {
+  assert.deepEqual(nodeOutputSuggestions({ id: "route", type: "if_else", config: {} }).map((o) => o.selector), [
+    ["route", "result"],
+    ["route", "selected_case_id"],
+  ]);
+  assert.deepEqual(nodeOutputSuggestions({ id: "merge", type: "variable_aggregator", config: {} }).map((o) => o.selector), [
+    ["merge", "output"],
+  ]);
+  assert.deepEqual(nodeOutputSuggestions({ id: "save", type: "assigner", config: {} }).map((o) => o.selector), [
+    ["save", "assigned_count"],
+  ]);
+  // Agent with no mappings exposes the node itself (raw text string).
+  assert.deepEqual(nodeOutputSuggestions({ id: "a", type: "agent", config: {} }).map((o) => o.selector), [["a"]]);
+  // End node produces nothing referenceable.
+  assert.deepEqual(nodeOutputSuggestions({ id: "end", type: "end", config: {} }), []);
 });

@@ -191,3 +191,76 @@ test("every dynamically generated validation issue has Chinese and English copy"
     assert.equal(hasMessage("en-US", `validation.${code}`), true, `missing en-US validation.${code}`);
   }
 });
+
+test("assigner writing an undeclared chat variable is rejected", () => {
+  const state = validState();
+  state.chatVariables = [{ name: "current_symbol", type: "text" }];
+  state.nodes.splice(2, 0, {
+    id: "remember",
+    type: "assigner",
+    config: { assignments: [{ variable: "unknown_var", selector: ["sys", "input"] }] },
+  });
+  state.edges = [
+    { source: "start", target: "agent" },
+    { source: "agent", target: "remember" },
+    { source: "remember", target: "end" },
+  ];
+  const result = validateWorkflow(state);
+  assert.ok(result.issues.some((issue) => issue.code === "config.assigner.undeclared" && issue.nodeId === "remember"));
+});
+
+test("assigner writing a declared chat variable passes", () => {
+  const state = validState();
+  state.chatVariables = [{ name: "current_symbol", type: "text" }];
+  state.nodes.splice(2, 0, {
+    id: "remember",
+    type: "assigner",
+    config: { assignments: [{ variable: "current_symbol", selector: ["sys", "input"] }] },
+  });
+  state.edges = [
+    { source: "start", target: "agent" },
+    { source: "agent", target: "remember" },
+    { source: "remember", target: "end" },
+  ];
+  assert.deepEqual(validateWorkflow(state).issues, []);
+});
+
+test("parameter_extractor requires model, instruction, and valid parameters", () => {
+  const state = validState();
+  state.nodes.splice(2, 0, {
+    id: "extract",
+    type: "parameter_extractor",
+    config: { provider: "", model_id: "", instruction: "", parameters: [] },
+  });
+  state.edges = [
+    { source: "start", target: "agent" },
+    { source: "agent", target: "extract" },
+    { source: "extract", target: "end" },
+  ];
+  const result = validateWorkflow(state);
+  const codes = result.issues.map((i) => i.code);
+  assert.ok(codes.includes("config.paramExtr.model"));
+  assert.ok(codes.includes("config.paramExtr.instruction"));
+  assert.ok(codes.includes("config.paramExtr.empty"));
+});
+
+test("a valid parameter_extractor passes preflight", () => {
+  const state = validState();
+  state.nodes.splice(2, 0, {
+    id: "extract",
+    type: "parameter_extractor",
+    config: {
+      provider: "anthropic",
+      model_id: "claude",
+      instruction: "Extract the stock symbol.",
+      query_selector: ["sys", "input"],
+      parameters: [{ name: "symbol", type: "string", required: true, description: "" }],
+    },
+  });
+  state.edges = [
+    { source: "start", target: "agent" },
+    { source: "agent", target: "extract" },
+    { source: "extract", target: "end" },
+  ];
+  assert.deepEqual(validateWorkflow(state).issues, []);
+});
