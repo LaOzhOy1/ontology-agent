@@ -82,9 +82,13 @@ type RunAgentRequest struct {
 
 // RunAgentResponse contains the adapter text output.
 type RunAgentResponse struct {
-	Text        string
-	ToolCalls   []ToolCall
-	Invocations []Invocation
+	Text string
+	// Think holds provider reasoning content when the model returns it.
+	Think string
+	// FinishReason is the provider's completion reason (e.g. "stop").
+	FinishReason string
+	ToolCalls    []ToolCall
+	Invocations  []Invocation
 	// Suspended is true when the agent paused mid tool loop for human input.
 	Suspended  bool
 	Suspension *Suspension

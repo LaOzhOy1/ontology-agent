@@ -79,7 +79,11 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 	if strings.TrimSpace(message.Content) == "" {
 		return nil, fmt.Errorf("deepseek response did not contain text")
 	}
-	return &dto.RunAgentResponse{Text: message.Content}, nil
+	return &dto.RunAgentResponse{
+		Text:         message.Content,
+		Think:        message.ReasoningContent,
+		FinishReason: response.Choices[0].FinishReason,
+	}, nil
 }
 
 func (a *Adapter) doChat(
@@ -159,6 +163,8 @@ func decodeDeepSeekHTTPError(response *http.Response) error {
 
 func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) (*openAIChatResponse, error) {
 	var content strings.Builder
+	var reasoning strings.Builder
+	finishReason := ""
 	toolCalls := map[int]*openAIToolCall{}
 	sawChoice := false
 	completed := false
@@ -191,12 +197,16 @@ func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) 
 			case "", "null":
 			case "stop", "tool_calls":
 				completed = true
+				finishReason = choice.FinishReason
 			case "length":
 				return nil, fmt.Errorf("deepseek stream stopped because the token limit was reached")
 			case "content_filter":
 				return nil, fmt.Errorf("deepseek stream stopped by the provider content filter")
 			default:
 				return nil, fmt.Errorf("deepseek stream stopped with unsupported finish reason %q", choice.FinishReason)
+			}
+			if choice.Delta.ReasoningContent != "" {
+				reasoning.WriteString(choice.Delta.ReasoningContent)
 			}
 			if choice.Delta.Content != "" {
 				content.WriteString(choice.Delta.Content)
@@ -234,11 +244,11 @@ func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) 
 		indices = append(indices, index)
 	}
 	sort.Ints(indices)
-	message := openAIChatMessage{Role: "assistant", Content: content.String()}
+	message := openAIChatMessage{Role: "assistant", Content: content.String(), ReasoningContent: reasoning.String()}
 	for _, index := range indices {
 		message.ToolCalls = append(message.ToolCalls, *toolCalls[index])
 	}
-	return &openAIChatResponse{Choices: []openAIChatChoice{{Message: message}}}, nil
+	return &openAIChatResponse{Choices: []openAIChatChoice{{Message: message, FinishReason: finishReason}}}, nil
 }
 
 // ListModels discovers model IDs exposed by the configured provider.
@@ -340,11 +350,12 @@ type openAIThinkingOptions struct {
 }
 
 type openAIChatMessage struct {
-	Role       string           `json:"role"`
-	Content    string           `json:"content,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"`
-	Name       string           `json:"name,omitempty"`
-	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
+	Role             string           `json:"role"`
+	Content          string           `json:"content,omitempty"`
+	ReasoningContent string           `json:"reasoning_content,omitempty"`
+	ToolCallID       string           `json:"tool_call_id,omitempty"`
+	Name             string           `json:"name,omitempty"`
+	ToolCalls        []openAIToolCall `json:"tool_calls,omitempty"`
 }
 
 type openAITool struct {
@@ -389,8 +400,9 @@ type openAIChatStreamChunk struct {
 }
 
 type openAIChatStreamDelta struct {
-	Content   string                     `json:"content"`
-	ToolCalls []openAIChatStreamToolCall `json:"tool_calls"`
+	Content          string                     `json:"content"`
+	ReasoningContent string                     `json:"reasoning_content"`
+	ToolCalls        []openAIChatStreamToolCall `json:"tool_calls"`
 }
 
 type openAIChatStreamToolCall struct {

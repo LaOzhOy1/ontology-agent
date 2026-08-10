@@ -53,6 +53,41 @@ func TestDeepSeekAdapterStreamsTextDeltas(t *testing.T) {
 	}
 }
 
+func TestDeepSeekAdapterCapturesReasoningAndFinishReason(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		for _, data := range []string{
+			`{"choices":[{"delta":{"role":"assistant","reasoning_content":"let me think"}}]}`,
+			`{"choices":[{"delta":{"content":"answer"}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+		} {
+			_, _ = w.Write([]byte("data: " + data + "\n\n"))
+			flusher.Flush()
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	response, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+	if response.Text != "answer" {
+		t.Fatalf("text = %q, want answer", response.Text)
+	}
+	if response.Think != "let me think" {
+		t.Fatalf("think = %q, want 'let me think'", response.Think)
+	}
+	if response.FinishReason != "stop" {
+		t.Fatalf("finish_reason = %q, want stop", response.FinishReason)
+	}
+}
+
 func TestDeepSeekAdapterAssemblesStreamedToolCall(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

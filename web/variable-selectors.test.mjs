@@ -39,7 +39,7 @@ test("suggestions expose typed node outputs", () => {
     { id: "agent", type: "agent", config: {} },
   ]);
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.profile" && item.type === "map"));
-  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent.text" && item.type === "string"));
 });
 
 test("suggestions recursively expose typed map and list paths", () => {
@@ -126,8 +126,12 @@ test("nodeOutputSuggestions surfaces implicit outputs per node type", () => {
   assert.deepEqual(nodeOutputSuggestions({ id: "save", type: "assigner", config: {} }).map((o) => o.selector), [
     ["save", "assigned_count"],
   ]);
-  // Agent with no mappings exposes the node itself (raw text string).
-  assert.deepEqual(nodeOutputSuggestions({ id: "a", type: "agent", config: {} }).map((o) => o.selector), [["a"]]);
+  // Agent with no mappings exposes portai-aligned text/finish_reason/think.
+  assert.deepEqual(nodeOutputSuggestions({ id: "a", type: "agent", config: {} }).map((o) => o.selector), [
+    ["a", "text"],
+    ["a", "finish_reason"],
+    ["a", "think"],
+  ]);
   // End node produces nothing referenceable.
   assert.deepEqual(nodeOutputSuggestions({ id: "end", type: "end", config: {} }), []);
 });

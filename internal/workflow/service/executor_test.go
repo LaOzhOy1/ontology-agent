@@ -36,8 +36,10 @@ func TestRunExecutesLinearChain(t *testing.T) {
 	assertEvent(t, collected[4], "end", "end", observabilitymodel.EventStatusStarted)
 	assertEvent(t, collected[5], "end", "end", observabilitymodel.EventStatusCompleted)
 
-	if collected[5].Output != "agent:hello" {
-		t.Fatalf("end output = %#v, want agent:hello", collected[5].Output)
+	// End passes through the agent's default output map {text: ...}.
+	endOutput, ok := collected[5].Output.(map[string]any)
+	if !ok || endOutput["text"] != "agent:hello" {
+		t.Fatalf("end output = %#v, want map with text=agent:hello", collected[5].Output)
 	}
 	if agentRunner.lastRequest.Input != "hello" {
 		t.Fatalf("agent input = %q, want hello", agentRunner.lastRequest.Input)
@@ -235,11 +237,32 @@ func TestRunNodeExecutesSingleAgentNode(t *testing.T) {
 	}
 	assertEvent(t, collected[0], "agent", "agent", observabilitymodel.EventStatusStarted)
 	assertEvent(t, collected[1], "agent", "agent", observabilitymodel.EventStatusCompleted)
-	if collected[1].Output != "single:hello" {
-		t.Fatalf("agent output = %#v, want single:hello", collected[1].Output)
+	// Default agent output (no mappings) is a portai-aligned {text: ...} map.
+	output, ok := collected[1].Output.(map[string]any)
+	if !ok || output["text"] != "single:hello" {
+		t.Fatalf("agent output = %#v, want map with text=single:hello", collected[1].Output)
 	}
 	if agentRunner.lastRequest.NodeID != "agent" {
 		t.Fatalf("agent node id = %q, want agent", agentRunner.lastRequest.NodeID)
+	}
+}
+
+func TestRunNodeAgentDefaultOutputIncludesFinishReasonAndThink(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "hello", think: "reasoning", finishReason: "stop"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.RunNode(context.Background(), "demo-agent", "agent", workflowdto.RunRequest{Input: "x"})
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	output, ok := collected[len(collected)-1].Output.(map[string]any)
+	if !ok {
+		t.Fatalf("output type = %T", collected[len(collected)-1].Output)
+	}
+	if output["text"] != "hello" || output["finish_reason"] != "stop" || output["think"] != "reasoning" {
+		t.Fatalf("agent default output = %#v", output)
 	}
 }
 
@@ -573,6 +596,8 @@ func (r staticDSLReader) GetDraft(ctx context.Context, agentID string) (*agentds
 
 type recordingAgentRunner struct {
 	responseText      string
+	think             string
+	finishReason      string
 	lastRequest       agentrundto.RunAgentRequest
 	lastResumeRequest agentrundto.ResumeAgentRequest
 	deltas            []string
@@ -617,7 +642,7 @@ func (r *recordingAgentRunner) RunAgent(
 			request.OnTextDelta(delta)
 		}
 	}
-	return &agentrundto.RunAgentResponse{Text: r.responseText}, nil
+	return &agentrundto.RunAgentResponse{Text: r.responseText, Think: r.think, FinishReason: r.finishReason}, nil
 }
 
 func (r *recordingAgentRunner) ResumeAgent(

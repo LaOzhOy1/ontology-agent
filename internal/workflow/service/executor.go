@@ -771,7 +771,7 @@ func (s *Service) runNode(
 		if response.Suspended {
 			return nodeOutcome{invocations: response.Invocations, suspension: response.Suspension}, nil
 		}
-		output := any(response.Text)
+		var output any
 		if len(config.OutputMappings) > 0 {
 			mapped := make(map[string]any, len(config.OutputMappings))
 			for _, mapping := range config.OutputMappings {
@@ -782,6 +782,17 @@ func (s *Service) runNode(
 				mapped[mapping.Name] = value
 			}
 			output = mapped
+		} else {
+			// Default (no mappings): expose portai-aligned keys so downstream
+			// nodes reference [node, text]/[node, finish_reason]/[node, think].
+			structured := map[string]any{"text": response.Text}
+			if response.FinishReason != "" {
+				structured["finish_reason"] = response.FinishReason
+			}
+			if response.Think != "" {
+				structured["think"] = response.Think
+			}
+			output = structured
 		}
 		return nodeOutcome{output: output, invocations: response.Invocations}, nil
 	case agentdsldto.NodeTypeCode:

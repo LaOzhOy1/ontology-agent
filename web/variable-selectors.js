@@ -56,7 +56,10 @@ export function nodeOutputSuggestions(node) {
         suggestions.push({ selector: [node.id, mapping.name], type: parserValueType(mapping.parser) });
       }
     } else {
-      suggestions.push({ selector: [node.id], type: "string" });
+      // Default agent output is portai-aligned: text + finish_reason (+ think).
+      suggestions.push({ selector: [node.id, "text"], type: "string" });
+      suggestions.push({ selector: [node.id, "finish_reason"], type: "string" });
+      suggestions.push({ selector: [node.id, "think"], type: "string" });
     }
   } else if (node.type !== "end") {
     suggestions.push({ selector: [node.id], type: "any" });
