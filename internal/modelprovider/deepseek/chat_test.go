@@ -209,7 +209,7 @@ func testManifest(baseURL string) modelprovider.Manifest {
 		Discovery: modelprovider.DiscoveryRules{IncludePatterns: []string{"(?i)deepseek"}},
 		Models: []modelprovider.ModelCard{
 			{ID: "deepseek-v4-flash", Parameters: map[string]modelprovider.ParameterRule{"temperature": {Supported: true, Type: "number", Min: &min, Max: &max}}},
-			{ID: "deepseek-chat"},
+			{ID: "deepseek-chat", Capabilities: map[string]bool{"structured_output": true}},
 			{ID: "deepseek-reasoner"},
 		},
 	}
@@ -247,6 +247,62 @@ func TestDeepSeekAdapterInvokesChatCompletionsAndParsesToolCall(t *testing.T) {
 	}
 	if len(response.ToolCalls) != 1 || response.ToolCalls[0].Name != "current_time" {
 		t.Fatalf("tool calls = %#v", response.ToolCalls)
+	}
+}
+
+func TestDeepSeekAdapterSendsResponseFormatForStructuredOutputModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if request.ResponseFormat == nil || request.ResponseFormat.Type != "json_object" {
+			t.Fatalf("response_format = %#v, want json_object", request.ResponseFormat)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"symbol\":\"00700.HK\"}"}}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages: []dto.Message{{Role: "user", Content: "extract"}},
+		ResponseFormat: &dto.ResponseFormat{
+			Type:       "json_schema",
+			JSONSchema: &dto.JSONSchemaFormatSpec{Name: "extract", Strict: true, Schema: map[string]any{"type": "object"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+}
+
+func TestDeepSeekAdapterSkipsResponseFormatWithoutCapability(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if request.ResponseFormat != nil {
+			t.Fatalf("response_format = %#v, want nil", request.ResponseFormat)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"symbol\":\"00700.HK\"}"}}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	_, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-reasoner"},
+		Messages: []dto.Message{{Role: "user", Content: "extract"}},
+		ResponseFormat: &dto.ResponseFormat{
+			Type:       "json_schema",
+			JSONSchema: &dto.JSONSchemaFormatSpec{Name: "extract", Strict: true, Schema: map[string]any{"type": "object"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
 	}
 }
 

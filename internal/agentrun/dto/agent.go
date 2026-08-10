@@ -47,6 +47,20 @@ type ToolDefinition struct {
 	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
+// ResponseFormat requests provider-native structured output when the selected
+// model supports it. Callers must still validate the returned text.
+type ResponseFormat struct {
+	Type       string                `json:"type"`
+	JSONSchema *JSONSchemaFormatSpec `json:"json_schema,omitempty"`
+}
+
+// JSONSchemaFormatSpec mirrors OpenAI-compatible json_schema response formats.
+type JSONSchemaFormatSpec struct {
+	Name   string         `json:"name"`
+	Strict bool           `json:"strict"`
+	Schema map[string]any `json:"schema"`
+}
+
 // ToolCall asks the runtime to execute one tool.
 type ToolCall struct {
 	ID        string         `json:"id,omitempty"`
@@ -71,13 +85,14 @@ type Suspension struct {
 
 // RunAgentRequest asks the runtime service to execute one agent node.
 type RunAgentRequest struct {
-	RunID       string
-	NodeID      string
-	SessionID   string
-	Input       string
-	Config      AgentConfig
-	OnTextDelta TextDeltaHandler
-	OnTextReset TextResetHandler
+	RunID          string
+	NodeID         string
+	SessionID      string
+	Input          string
+	Config         AgentConfig
+	ResponseFormat *ResponseFormat
+	OnTextDelta    TextDeltaHandler
+	OnTextReset    TextResetHandler
 }
 
 // RunAgentResponse contains the adapter text output.
@@ -96,25 +111,27 @@ type RunAgentResponse struct {
 
 // ResumeAgentRequest continues a suspended agent tool loop with human input.
 type ResumeAgentRequest struct {
-	RunID       string
-	NodeID      string
-	SessionID   string
-	Input       string
-	HumanInput  string
-	Config      AgentConfig
-	Messages    []Message
-	PendingTool ToolCall
-	OnTextDelta TextDeltaHandler
-	OnTextReset TextResetHandler
+	RunID          string
+	NodeID         string
+	SessionID      string
+	Input          string
+	HumanInput     string
+	Config         AgentConfig
+	Messages       []Message
+	PendingTool    ToolCall
+	ResponseFormat *ResponseFormat
+	OnTextDelta    TextDeltaHandler
+	OnTextReset    TextResetHandler
 }
 
 // InvokeRequest is the fully assembled model adapter request.
 type InvokeRequest struct {
-	RunID       string
-	NodeID      string
-	Input       string
-	Config      AgentConfig
-	Messages    []Message
-	Tools       []ToolDefinition
-	OnTextDelta TextDeltaHandler
+	RunID          string
+	NodeID         string
+	Input          string
+	Config         AgentConfig
+	Messages       []Message
+	Tools          []ToolDefinition
+	ResponseFormat *ResponseFormat
+	OnTextDelta    TextDeltaHandler
 }

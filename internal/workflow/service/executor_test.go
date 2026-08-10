@@ -266,6 +266,37 @@ func TestRunNodeAgentDefaultOutputIncludesFinishReasonAndThink(t *testing.T) {
 	}
 }
 
+func TestRunNodeAgentOutputMappingsRequestStructuredFormat(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[1].AgentConfig.OutputMappings = []agentdsldto.OutputMapping{
+		{Name: "answer", Parser: "string"},
+		{Name: "score", Parser: "number"},
+	}
+	dslReader := staticDSLReader{definition: definition}
+	agentRunner := &recordingAgentRunner{responseText: `{"answer":"ok","score":0.9}`}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.RunNode(context.Background(), "demo-agent", "agent", workflowdto.RunRequest{Input: "x"})
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	output, ok := collected[len(collected)-1].Output.(map[string]any)
+	if !ok {
+		t.Fatalf("output type = %T", collected[len(collected)-1].Output)
+	}
+	if output["answer"] != "ok" || output["score"] != 0.9 {
+		t.Fatalf("agent mapped output = %#v", output)
+	}
+	if agentRunner.lastRequest.ResponseFormat == nil || agentRunner.lastRequest.ResponseFormat.JSONSchema == nil {
+		t.Fatal("agent did not request structured response format")
+	}
+	properties, ok := agentRunner.lastRequest.ResponseFormat.JSONSchema.Schema["properties"].(map[string]any)
+	if !ok || len(properties) != 2 {
+		t.Fatalf("response schema properties = %#v", agentRunner.lastRequest.ResponseFormat.JSONSchema.Schema["properties"])
+	}
+}
+
 func codeNodeWithUpstreamBindingDefinition() *agentdsldto.AgentDefinition {
 	return &agentdsldto.AgentDefinition{
 		ID: "code-agent",
@@ -599,6 +630,7 @@ type recordingAgentRunner struct {
 	think             string
 	finishReason      string
 	lastRequest       agentrundto.RunAgentRequest
+	responseFormats   []*agentrundto.ResponseFormat
 	lastResumeRequest agentrundto.ResumeAgentRequest
 	deltas            []string
 	resetBeforeDeltas bool
@@ -634,6 +666,7 @@ func (r *recordingAgentRunner) RunAgent(
 ) (*agentrundto.RunAgentResponse, error) {
 	_ = ctx
 	r.lastRequest = request
+	r.responseFormats = append(r.responseFormats, request.ResponseFormat)
 	if r.resetBeforeDeltas && request.OnTextReset != nil {
 		request.OnTextReset()
 	}

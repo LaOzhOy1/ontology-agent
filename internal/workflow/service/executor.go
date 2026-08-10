@@ -759,9 +759,11 @@ func (s *Service) runNode(
 		}
 		resolvedConfig := *config
 		resolvedConfig.SystemPrompt = interpolateSystemPrompt(config.SystemPrompt, variableContext)
+		responseFormat := agentMappingsResponseFormat(config.OutputMappings)
+		resolvedConfig.SystemPrompt = appendStructuredOutputInstruction(resolvedConfig.SystemPrompt, responseFormat)
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
-			Input: agentInput, Config: toAgentConfig(resolvedConfig),
+			Input: agentInput, Config: toAgentConfig(resolvedConfig), ResponseFormat: responseFormat,
 			OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
 			OnTextReset: s.textResetEmitter(ctx, run, node, events),
 		})
@@ -774,8 +776,19 @@ func (s *Service) runNode(
 		var output any
 		if len(config.OutputMappings) > 0 {
 			mapped := make(map[string]any, len(config.OutputMappings))
+			structured, structuredOK := parseAgentStructuredResponse(response.Text)
 			for _, mapping := range config.OutputMappings {
-				value, parseErr := parseAgentOutput(response.Text, mapping.Parser)
+				var value any
+				var parseErr error
+				if structuredOK {
+					rawValue, exists := structured[mapping.Name]
+					if !exists {
+						return nodeOutcome{}, fmt.Errorf("parse agent output %q: missing structured field", mapping.Name)
+					}
+					value, parseErr = parseAgentStructuredOutput(rawValue, mapping.Parser)
+				} else {
+					value, parseErr = parseAgentOutput(response.Text, mapping.Parser)
+				}
 				if parseErr != nil {
 					return nodeOutcome{}, fmt.Errorf("parse agent output %q: %w", mapping.Name, parseErr)
 				}
@@ -966,7 +979,8 @@ func (s *Service) runParameterExtractorNode(
 		query = s.inputText(value)
 	}
 
-	prompt := buildExtractorPrompt(config)
+	responseFormat := extractorResponseFormat(config.Parameters)
+	prompt := appendStructuredOutputInstruction(buildExtractorPrompt(config), responseFormat)
 	response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 		RunID: run.runID, NodeID: node.ID, SessionID: "",
 		Input: query,
@@ -974,6 +988,7 @@ func (s *Service) runParameterExtractorNode(
 			Provider: config.Provider, ModelID: config.ModelID,
 			SystemPrompt: prompt, Temperature: config.Temperature,
 		},
+		ResponseFormat: responseFormat,
 	})
 	if err != nil {
 		return nodeOutcome{}, err

@@ -106,6 +106,7 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 	}
 	response, err := s.runToolLoop(
 		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
+		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
 	)
 	if err != nil {
@@ -142,6 +143,7 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 
 	response, err := s.runToolLoop(
 		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
+		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
 	)
 	if err != nil {
@@ -213,6 +215,7 @@ func (s *Service) runToolLoop(
 	messages []dto.Message,
 	tools []dto.ToolDefinition,
 	routes map[string]toolRoute,
+	responseFormat *dto.ResponseFormat,
 	onTextDelta dto.TextDeltaHandler,
 	onTextReset dto.TextResetHandler,
 ) (*dto.RunAgentResponse, error) {
@@ -220,12 +223,13 @@ func (s *Service) runToolLoop(
 	for round := 0; round < maxToolRounds; round++ {
 		modelStartedAt := time.Now().UTC()
 		response, err := adapter.Invoke(ctx, dto.InvokeRequest{
-			RunID:       runID,
-			NodeID:      nodeID,
-			Config:      config,
-			Messages:    messages,
-			Tools:       tools,
-			OnTextDelta: onTextDelta,
+			RunID:          runID,
+			NodeID:         nodeID,
+			Config:         config,
+			Messages:       messages,
+			Tools:          tools,
+			ResponseFormat: responseFormatForRound(responseFormat, tools),
+			OnTextDelta:    onTextDelta,
 		})
 		if err != nil {
 			return nil, err
@@ -340,6 +344,13 @@ func (s *Service) runToolLoop(
 		}
 	}
 	return nil, fmt.Errorf("tool loop exceeded %d rounds", maxToolRounds)
+}
+
+func responseFormatForRound(responseFormat *dto.ResponseFormat, tools []dto.ToolDefinition) *dto.ResponseFormat {
+	if responseFormat == nil || len(tools) > 0 {
+		return nil
+	}
+	return responseFormat
 }
 
 func (s *Service) adapterFor(provider string) (Adapter, error) {

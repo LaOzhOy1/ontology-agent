@@ -56,6 +56,9 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 	if len(payload.Tools) > 0 {
 		payload.ToolChoice = "auto"
 	}
+	if request.ResponseFormat != nil && a.SupportsCapability(payload.Model, "structured_output") {
+		payload.ResponseFormat = toDeepSeekResponseFormat(request.ResponseFormat)
+	}
 	if strings.Contains(strings.ToLower(payload.Model), "deepseek-v4") {
 		payload.Thinking = &openAIThinkingOptions{Type: "enabled"}
 		payload.ReasoningEffort = "high"
@@ -327,9 +330,14 @@ type openAIChatRequest struct {
 	MaxTokens       int                    `json:"max_tokens"`
 	Tools           []openAITool           `json:"tools,omitempty"`
 	ToolChoice      string                 `json:"tool_choice,omitempty"`
+	ResponseFormat  *openAIResponseFormat  `json:"response_format,omitempty"`
 	Thinking        *openAIThinkingOptions `json:"thinking,omitempty"`
 	ReasoningEffort string                 `json:"reasoning_effort,omitempty"`
 	Stream          bool                   `json:"stream"`
+}
+
+type openAIResponseFormat struct {
+	Type string `json:"type"`
 }
 
 func parameterFloat(values map[string]float64, key string, fallback float64) float64 {
@@ -343,6 +351,13 @@ func parameterInt(values map[string]float64, key string, fallback int) int {
 		return int(value)
 	}
 	return fallback
+}
+
+func toDeepSeekResponseFormat(format *dto.ResponseFormat) *openAIResponseFormat {
+	if format == nil || format.Type == "" {
+		return nil
+	}
+	return &openAIResponseFormat{Type: "json_object"}
 }
 
 type openAIThinkingOptions struct {

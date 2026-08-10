@@ -54,6 +54,13 @@ func TestParameterExtractorSuccess(t *testing.T) {
 	if runner.lastRequest.Input != "腾讯港股" {
 		t.Fatalf("extractor input = %q", runner.lastRequest.Input)
 	}
+	if runner.lastRequest.ResponseFormat == nil || runner.lastRequest.ResponseFormat.JSONSchema == nil {
+		t.Fatal("extractor did not request structured response format")
+	}
+	schema := runner.lastRequest.ResponseFormat.JSONSchema.Schema
+	if schema["type"] != "object" {
+		t.Fatalf("response schema = %#v", schema)
+	}
 }
 
 func TestParameterExtractorMissingRequiredMarksFailure(t *testing.T) {

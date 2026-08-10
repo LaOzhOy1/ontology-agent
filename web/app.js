@@ -10,7 +10,7 @@ import {
   setModelProviders,
   SYSTEM_PROMPT_FIELD,
 } from "./model-providers.js";
-import { normalizeRunEvent, normalizeStatus } from "./run-events.js";
+import { applyNodeTextDelta, normalizeRunEvent, normalizeStatus, resetNodeTextStream } from "./run-events.js";
 import { renderIfElseEditor } from "./if-else-editor.js";
 import {
   countCompletedWorkflowNodes,
@@ -3771,10 +3771,12 @@ async function simulateSingleNodeRun(node, input) {
 function applyRunEvent(event) {
   if (event.type === "text_delta") {
     appendWorkflowChatDelta(event);
+    updateNodeStreamingRecord(event, applyNodeTextDelta);
     return;
   }
   if (event.type === "text_reset") {
     resetWorkflowChatDelta(event);
+    updateNodeStreamingRecord(event, resetNodeTextStream);
     return;
   }
   const node = state.nodes.find((candidate) => candidate.id === event.node_id);
@@ -3795,6 +3797,20 @@ function applyRunEvent(event) {
   if (event.status === "waiting_human") {
     renderResumePrompt();
   }
+}
+
+function updateNodeStreamingRecord(event, reducer) {
+  if (!event.node_id || event.node_id === "workflow") return;
+  const record = reducer(nodeRunMap[event.node_id], event);
+  if (!record) return;
+  const node = state.nodes.find((candidate) => candidate.id === event.node_id);
+  if (node) node.status = "running";
+  nodeRunMap[event.node_id] = record;
+  if (activeRunMode === "node" && event.node_id === activeNodeRunId) {
+    nodePanelMode = "last-run";
+    setActiveTab("config");
+  }
+  render();
 }
 
 function extractHumanPrompt(event) {

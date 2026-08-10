@@ -17,6 +17,14 @@ export function normalizeRunEvent(event) {
   };
 }
 
+export function applyNodeTextDelta(record, event) {
+  return updateNodeStreamingOutput(record, event, event.delta ?? "", false);
+}
+
+export function resetNodeTextStream(record, event) {
+  return updateNodeStreamingOutput(record, event, "", true);
+}
+
 export function normalizeStatus(value) {
   const text = String(value ?? "").toLowerCase();
   if (text.includes("waiting_human") || text.includes("waiting")) return "waiting_human";
@@ -24,4 +32,42 @@ export function normalizeStatus(value) {
   if (text.includes("fail") || text.includes("error")) return "failed";
   if (text.includes("complete") || text.includes("end") || text.includes("success")) return "success";
   return "running";
+}
+
+function updateNodeStreamingOutput(record, event, delta, reset) {
+  if (!event.node_id || event.node_id === "workflow") return record ?? null;
+  const next = record
+    ? { ...record }
+    : {
+        runId: event.run_id,
+        nodeId: event.node_id,
+        nodeType: event.node_type,
+        status: "running",
+        startedAt: event.timestamp,
+        finishedAt: null,
+        durationMs: 0,
+        input: event.input_json,
+        output: null,
+        error: "",
+        process: null,
+        source: event.source,
+        events: [],
+      };
+  const existingOutput = next.output && typeof next.output === "object" && !Array.isArray(next.output)
+    ? next.output
+    : {};
+  const previousText = reset
+    ? ""
+    : typeof existingOutput.text === "string"
+      ? existingOutput.text
+      : typeof next.output === "string"
+        ? next.output
+        : "";
+  next.runId = event.run_id ?? next.runId;
+  next.nodeType = event.node_type ?? next.nodeType;
+  next.status = "running";
+  next.finishedAt = null;
+  next.source = event.source ?? next.source;
+  next.output = { ...existingOutput, text: `${previousText}${delta}` };
+  return next;
 }

@@ -55,6 +55,15 @@ func (b Base) SupportsParameter(modelID string, parameter string) bool {
 	return ok && rule.Supported
 }
 
+// SupportsCapability reports whether a manifest declares a model capability.
+func (b Base) SupportsCapability(modelID string, capability string) bool {
+	model, ok := b.manifest.Model(modelID)
+	if !ok {
+		return false
+	}
+	return model.Capabilities[strings.TrimSpace(capability)]
+}
+
 // Registry preserves manifest order and provides one lookup point for runtime and HTTP.
 type Registry struct {
 	providers map[string]Provider
