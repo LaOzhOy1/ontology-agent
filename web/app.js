@@ -1806,7 +1806,8 @@ function renderInspector() {
   }
   if (selected.type !== "agent") return;
 
-  els.configContent.append(renderAgentMappings(selected));
+  els.configContent.append(renderAgentInputMappings(selected));
+  els.configContent.append(renderAgentStructuredOutput(selected));
   els.configContent.append(renderModelConfigSection(selected));
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
@@ -1994,7 +1995,7 @@ function renderModelConfigSection(node) {
   return section;
 }
 
-function renderAgentMappings(node) {
+function renderAgentInputMappings(node) {
   const wrapper = document.createElement("section");
   wrapper.className = "config-group mapping-editor";
   const header = document.createElement("div");
@@ -2007,91 +2008,246 @@ function renderAgentMappings(node) {
   const meta = document.createElement("div");
   meta.className = "config-group-meta";
   const inputs = node.config.input_mappings ??= [];
-  const outputs = node.config.output_mappings ??= [];
-  meta.textContent = t("mapping.summary", { inputs: inputs.length, outputs: outputs.length });
+  meta.textContent = t("mapping.summary", { inputs: inputs.length });
   title.append(label, meta);
   header.append(title);
   wrapper.append(header);
 
   const body = document.createElement("div");
   body.className = "config-group-body mapping-editor-body";
-  const section = (titleKey, list, output) => {
-    const block = document.createElement("div");
-    block.className = "mapping-section";
-    const sectionHeader = document.createElement("div");
-    sectionHeader.className = "mapping-section-header";
-    const sectionTitle = document.createElement("div");
-    sectionTitle.innerHTML = `<strong></strong><span></span>`;
-    sectionTitle.querySelector("strong").textContent = t(titleKey);
-    sectionTitle.querySelector("span").textContent = t(output ? "mapping.outputHint" : "mapping.inputHint");
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "icon-button compact mapping-add-button";
-    add.textContent = "+";
-    add.title = t(output ? "mapping.addOutput" : "mapping.addInput");
-    add.addEventListener("click", () => {
-      list.push(output ? { name: `result${list.length + 1}`, parser: "text" } : { name: `input${list.length + 1}`, source: "variable", selector: ["sys", "input"] });
-      markDirty();
-      renderInspector();
-    });
-    sectionHeader.append(sectionTitle, add);
-    block.append(sectionHeader);
+  const block = document.createElement("div");
+  block.className = "mapping-section";
+  const sectionHeader = document.createElement("div");
+  sectionHeader.className = "mapping-section-header";
+  const sectionTitle = document.createElement("div");
+  sectionTitle.innerHTML = `<strong></strong><span></span>`;
+  sectionTitle.querySelector("strong").textContent = t("mapping.inputs");
+  sectionTitle.querySelector("span").textContent = t("mapping.inputHint");
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "icon-button compact mapping-add-button";
+  add.textContent = "+";
+  add.title = t("mapping.addInput");
+  add.addEventListener("click", () => {
+    inputs.push({ name: `input${inputs.length + 1}`, source: "variable", selector: ["sys", "input"] });
+    markDirty();
+    renderInspector();
+  });
+  sectionHeader.append(sectionTitle, add);
+  block.append(sectionHeader);
 
-    const rows = document.createElement("div");
-    rows.className = "mapping-row-list";
-    list.forEach((mapping, index) => {
-      const row = document.createElement("div");
-      row.className = "mapping-row";
-      const name = document.createElement("input");
-      name.placeholder = t("mapping.namePlaceholder");
-      name.value = mapping.name ?? "";
-      name.addEventListener("input", () => { mapping.name = name.value; markDirty(); });
-      row.append(name);
-      if (output) {
-        const parser = document.createElement("select");
-        ["text", "json", "json_object", "json_array", "number", "boolean", "null"].forEach((value) => {
-          const option = new Option(t(`mapping.parser.${value}`), value);
-          parser.append(option);
-        });
-        parser.value = mapping.parser || "text";
-        parser.addEventListener("change", () => { mapping.parser = parser.value; markDirty(); });
-        row.append(parser);
-      } else {
-        const source = document.createElement("select");
-        ["variable", "constant"].forEach((value) => {
-          const option = new Option(t(`mapping.source.${value}`), value);
-          source.append(option);
-        });
-        source.value = mapping.source || "variable";
-        source.addEventListener("change", () => { mapping.source = source.value; markDirty(); renderInspector(); });
-        row.append(source);
-        if (source.value === "constant") {
-          const value = document.createElement("input");
-          value.placeholder = t("mapping.constantPlaceholder");
-          value.value = mapping.value ?? "";
-          value.addEventListener("input", () => { mapping.value = value.value; markDirty(); });
-          row.append(value);
-        } else {
-          const selector = mapping.selector ?? ["sys", "input"];
-          row.append(createSelectorInput(node, selector, (next) => { mapping.selector = next; markDirty(); }));
-        }
-      }
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "icon-button compact mapping-remove-button";
-      remove.textContent = "×";
-      remove.title = t(output ? "mapping.removeOutput" : "mapping.removeInput");
-      remove.addEventListener("click", () => { list.splice(index, 1); markDirty(); renderInspector(); });
-      row.append(remove);
-      rows.append(row);
+  const rows = document.createElement("div");
+  rows.className = "mapping-row-list";
+  inputs.forEach((mapping, index) => {
+    const row = document.createElement("div");
+    row.className = "mapping-row";
+    const name = document.createElement("input");
+    name.placeholder = t("mapping.namePlaceholder");
+    name.value = mapping.name ?? "";
+    name.addEventListener("input", () => { mapping.name = name.value; markDirty(); });
+    row.append(name);
+    const source = document.createElement("select");
+    ["variable", "constant"].forEach((value) => {
+      const option = new Option(t(`mapping.source.${value}`), value);
+      source.append(option);
     });
-    if (!list.length) rows.append(hint(t(output ? "mapping.noOutputs" : "mapping.noInputs")));
-    block.append(rows);
-    body.append(block);
-  };
-  section("mapping.inputs", inputs, false);
-  section("mapping.outputs", outputs, true);
+    source.value = mapping.source || "variable";
+    source.addEventListener("change", () => { mapping.source = source.value; markDirty(); renderInspector(); });
+    row.append(source);
+    if (source.value === "constant") {
+      const value = document.createElement("input");
+      value.placeholder = t("mapping.constantPlaceholder");
+      value.value = mapping.value ?? "";
+      value.addEventListener("input", () => { mapping.value = value.value; markDirty(); });
+      row.append(value);
+    } else {
+      const selector = mapping.selector ?? ["sys", "input"];
+      row.append(createSelectorInput(node, selector, (next) => { mapping.selector = next; markDirty(); }));
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-button compact mapping-remove-button";
+    remove.textContent = "×";
+    remove.title = t("mapping.removeInput");
+    remove.addEventListener("click", () => { inputs.splice(index, 1); markDirty(); renderInspector(); });
+    row.append(remove);
+    rows.append(row);
+  });
+  if (!inputs.length) rows.append(hint(t("mapping.noInputs")));
+  block.append(rows);
+  body.append(block);
   wrapper.append(body);
+  return wrapper;
+}
+
+const STRUCTURED_OUTPUT_VALUE_TYPES = ["string", "number", "boolean", "list", "map", "any", "null"];
+
+// renderAgentStructuredOutput renders the additive structured_output toggle
+// and a recursive property-tree editor over node.config.structured_output.schema
+// (ontofly's ValueSchema: map/list/any/null/boolean/number/string), mirroring
+// portai's structured-output UX without introducing a second schema dialect.
+function renderAgentStructuredOutput(node) {
+  const { section, body } = renderConfigGroup("structuredOutput.title", "structuredOutput.hint");
+  node.config.structured_output ??= { enabled: false, schema: { type: "map", properties: {} } };
+  const structured = node.config.structured_output;
+  structured.schema ??= { type: "map", properties: {} };
+  structured.schema.properties ??= {};
+
+  const toggleRow = document.createElement("label");
+  toggleRow.className = "structured-output-toggle";
+  const toggle = document.createElement("input");
+  toggle.type = "checkbox";
+  toggle.checked = Boolean(structured.enabled);
+  toggle.addEventListener("change", () => {
+    structured.enabled = toggle.checked;
+    markDirty();
+    renderInspector();
+  });
+  const toggleText = document.createElement("span");
+  toggleText.textContent = t("structuredOutput.enable");
+  toggleRow.append(toggle, toggleText);
+  body.append(toggleRow);
+
+  if (structured.enabled) {
+    if (Object.keys(structured.schema.properties).length === 0) {
+      body.append(hint(t("structuredOutput.noProperties")));
+    }
+    body.append(renderStructuredOutputProperties(structured.schema.properties, 0));
+  }
+
+  return section;
+}
+
+function renderStructuredOutputProperties(properties, depth) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "structured-output-property-list";
+  if (depth > 4) {
+    wrapper.append(hint(t("structuredOutput.maxDepth"), "warning"));
+    return wrapper;
+  }
+  for (const [name, schema] of Object.entries(properties)) {
+    wrapper.append(renderStructuredOutputPropertyRow(properties, name, schema, depth));
+  }
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "button ghost compact-button";
+  add.textContent = t("structuredOutput.addProperty");
+  add.addEventListener("click", () => {
+    let index = Object.keys(properties).length + 1;
+    let name = `property_${index}`;
+    while (Object.prototype.hasOwnProperty.call(properties, name)) {
+      index += 1;
+      name = `property_${index}`;
+    }
+    properties[name] = { type: "string" };
+    markDirty();
+    renderInspector();
+  });
+  wrapper.append(add);
+  return wrapper;
+}
+
+function renderStructuredOutputPropertyRow(properties, name, schema, depth) {
+  const card = document.createElement("div");
+  card.className = "structured-output-property-row";
+  const top = document.createElement("div");
+  top.className = "binding-row";
+
+  const nameInput = document.createElement("input");
+  nameInput.placeholder = t("structuredOutput.namePlaceholder");
+  nameInput.value = name;
+  nameInput.addEventListener("change", () => {
+    const nextName = nameInput.value.trim();
+    if (!nextName || nextName === name || Object.prototype.hasOwnProperty.call(properties, nextName)) {
+      nameInput.value = name;
+      return;
+    }
+    const renamed = {};
+    for (const [key, value] of Object.entries(properties)) renamed[key === name ? nextName : key] = value;
+    for (const key of Object.keys(properties)) delete properties[key];
+    Object.assign(properties, renamed);
+    markDirty();
+    renderInspector();
+  });
+
+  const typeSelect = document.createElement("select");
+  STRUCTURED_OUTPUT_VALUE_TYPES.forEach((value) => {
+    typeSelect.append(new Option(t(`structuredOutput.type.${value}`), value));
+  });
+  typeSelect.value = schema.type ?? "string";
+  typeSelect.addEventListener("change", () => {
+    const nextType = typeSelect.value;
+    if (nextType === "map") properties[name] = { type: "map", properties: schema.properties ?? {} };
+    else if (nextType === "list") properties[name] = { type: "list", items: schema.items ?? { type: "string" } };
+    else properties[name] = { type: nextType };
+    markDirty();
+    renderInspector();
+  });
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "icon-button compact";
+  remove.textContent = "×";
+  remove.title = t("structuredOutput.removeProperty");
+  remove.addEventListener("click", () => {
+    delete properties[name];
+    markDirty();
+    renderInspector();
+  });
+
+  top.append(nameInput, typeSelect, remove);
+  card.append(top);
+
+  if (schema.type === "map") {
+    schema.properties ??= {};
+    const nested = document.createElement("div");
+    nested.className = "structured-output-nested";
+    nested.append(renderStructuredOutputProperties(schema.properties, depth + 1));
+    card.append(nested);
+  } else if (schema.type === "list") {
+    schema.items ??= { type: "string" };
+    const nested = document.createElement("div");
+    nested.className = "structured-output-nested";
+    nested.append(renderStructuredOutputItemEditor(schema, depth + 1));
+    card.append(nested);
+  }
+
+  return card;
+}
+
+function renderStructuredOutputItemEditor(schema, depth) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "structured-output-item-editor";
+  if (depth > 4) {
+    wrapper.append(hint(t("structuredOutput.maxDepth"), "warning"));
+    return wrapper;
+  }
+  const row = document.createElement("div");
+  row.className = "binding-row";
+  const label = document.createElement("span");
+  label.className = "structured-output-item-label";
+  label.textContent = t("structuredOutput.itemsLabel");
+  const typeSelect = document.createElement("select");
+  STRUCTURED_OUTPUT_VALUE_TYPES.forEach((value) => {
+    typeSelect.append(new Option(t(`structuredOutput.type.${value}`), value));
+  });
+  typeSelect.value = schema.items?.type ?? "string";
+  typeSelect.addEventListener("change", () => {
+    const nextType = typeSelect.value;
+    if (nextType === "map") schema.items = { type: "map", properties: schema.items?.properties ?? {} };
+    else if (nextType === "list") schema.items = { type: "list", items: schema.items?.items ?? { type: "string" } };
+    else schema.items = { type: nextType };
+    markDirty();
+    renderInspector();
+  });
+  row.append(label, typeSelect);
+  wrapper.append(row);
+  if (schema.items?.type === "map") {
+    schema.items.properties ??= {};
+    wrapper.append(renderStructuredOutputProperties(schema.items.properties, depth + 1));
+  } else if (schema.items?.type === "list") {
+    wrapper.append(renderStructuredOutputItemEditor(schema.items, depth + 1));
+  }
   return wrapper;
 }
 

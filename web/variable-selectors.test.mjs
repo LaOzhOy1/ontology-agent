@@ -59,24 +59,41 @@ test("suggestions recursively expose typed map and list paths", () => {
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "code_1.tags.0" && item.type === "string"));
 });
 
-test("suggestions expose agent output_mappings by name with parser-derived types", () => {
+test("suggestions always expose agent text/finish_reason/think defaults", () => {
+  const suggestions = variableSuggestions([{ id: "agent_1", type: "agent", config: {} }]);
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.text" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.finish_reason" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.think" && item.type === "string"));
+  assert.ok(!suggestions.some((item) => formatSelector(item.selector) === "agent_1.structured_output"));
+  assert.ok(!suggestions.some((item) => formatSelector(item.selector) === "agent_1"));
+});
+
+test("suggestions additively expose nested structured_output fields when enabled", () => {
   const suggestions = variableSuggestions([
     {
       id: "agent_1",
       type: "agent",
       config: {
-        output_mappings: [
-          { name: "model_result", parser: "text" },
-          { name: "score", parser: "number" },
-          { name: "payload", parser: "json_object" },
-        ],
+        structured_output: {
+          enabled: true,
+          schema: {
+            type: "map",
+            properties: {
+              answer: { type: "string" },
+              score: { type: "number" },
+              detail: { type: "map", properties: { reason: { type: "string" } } },
+            },
+          },
+        },
       },
     },
   ]);
-  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.model_result" && item.type === "string"));
-  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.score" && item.type === "number"));
-  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.payload" && item.type === "map"));
-  assert.ok(!suggestions.some((item) => formatSelector(item.selector) === "agent_1"));
+  // Defaults stay present alongside the additive structured field.
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.text" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.structured_output" && item.type === "map"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.structured_output.answer" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.structured_output.score" && item.type === "number"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.structured_output.detail.reason" && item.type === "string"));
 });
 
 test("formatPlaceholder wraps a selector in the backend's {{#...#}} interpolation syntax", () => {

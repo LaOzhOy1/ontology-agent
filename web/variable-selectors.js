@@ -25,7 +25,7 @@ export function formatSelector(selector) {
 // nodeOutputSuggestions returns the variables one node exposes for downstream
 // reference. It is the single source of truth for both the variable picker and
 // the read-only "outputs" section shown in each node's inspector, so explicit
-// (code.outputs, agent.output_mappings) and implicit (agent.text, if_else
+// (code.outputs, agent.structured_output) and implicit (agent.text, if_else
 // result, aggregator.output, assigner.assigned_count) outputs stay in sync.
 export function nodeOutputSuggestions(node) {
   if (!node?.id) return [];
@@ -49,17 +49,15 @@ export function nodeOutputSuggestions(node) {
     suggestions.push({ selector: [node.id, "__is_success"], type: "number" });
     suggestions.push({ selector: [node.id, "__reason"], type: "string" });
   } else if (node.type === "agent") {
-    const outputMappings = node.config?.output_mappings ?? [];
-    if (outputMappings.length) {
-      for (const mapping of outputMappings) {
-        if (!mapping?.name) continue;
-        suggestions.push({ selector: [node.id, mapping.name], type: parserValueType(mapping.parser) });
-      }
-    } else {
-      // Default agent output is portai-aligned: text + finish_reason (+ think).
-      suggestions.push({ selector: [node.id, "text"], type: "string" });
-      suggestions.push({ selector: [node.id, "finish_reason"], type: "string" });
-      suggestions.push({ selector: [node.id, "think"], type: "string" });
+    // Default agent output is portai-aligned: text + finish_reason + think are
+    // always exposed. Enabling structured_output additively appends the
+    // schema-declared fields rather than replacing these defaults.
+    suggestions.push({ selector: [node.id, "text"], type: "string" });
+    suggestions.push({ selector: [node.id, "finish_reason"], type: "string" });
+    suggestions.push({ selector: [node.id, "think"], type: "string" });
+    const structuredOutput = node.config?.structured_output;
+    if (structuredOutput?.enabled) {
+      appendSchemaSuggestions(suggestions, [node.id, "structured_output"], structuredOutput.schema);
     }
   } else if (node.type !== "end") {
     suggestions.push({ selector: [node.id], type: "any" });
@@ -79,18 +77,6 @@ export function variableSuggestions(nodes, currentNodeId = "", edges = null, cha
     suggestions.push(...nodeOutputSuggestions(node));
   }
   return suggestions;
-}
-
-function parserValueType(parser) {
-  switch (parser) {
-    case "number": return "number";
-    case "boolean": return "boolean";
-    case "null": return "null";
-    case "json_object": return "map";
-    case "json_array": return "list";
-    case "json": return "any";
-    default: return "string";
-  }
 }
 
 function appendSchemaSuggestions(suggestions, selector, schema, depth = 0) {

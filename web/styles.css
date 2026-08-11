@@ -3017,6 +3017,51 @@ select {
   margin-top: 0;
 }
 
+.structured-output-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 8px;
+}
+
+.structured-output-property-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.structured-output-property-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border-1, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+}
+
+.structured-output-property-row > .binding-row {
+  grid-template-columns: minmax(96px, 1fr) minmax(96px, 0.8fr) 30px;
+}
+
+.structured-output-nested {
+  padding-left: 14px;
+  border-left: 1px solid var(--border-1, rgba(255, 255, 255, 0.08));
+}
+
+.structured-output-item-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.structured-output-item-label {
+  font-size: 11px;
+  color: var(--muted-2);
+  white-space: nowrap;
+}
+
 .field-label-row {
   display: flex;
   align-items: center;

@@ -213,6 +213,8 @@ Body 禁止 HITL。原因是并行迭代中暂停任意一轮需要单独的子�
 
 Agent 节点使用 `input_mappings` 将工作流变量或常量组装为 JSON 对象后传给模型。变量来源用结构化 `selector` 表示，常量保存在 `value` 中；未配置映射时继续使用前驱节点输出，保证旧 DSL 兼容。
 
-模型响应本质上是文本。`output_mappings` 明确声明输出变量名和解析器，运行时将结果转换为 Go 内存中的真实值并写入节点输出上下文。支持 `text`、`json`、`json_object`、`json_array`、`number`、`boolean` 和 `null`。结构化解析失败或类型不匹配时节点必须失败，禁止退化成字符串继续传递。
+Agent 节点默认始终输出 `text`（模型原始文本）、`finish_reason`（存在时）和 `think`（模型返回推理内容时），与 PortAI 对齐。这些默认字段不会因为其他配置而被替换。
+
+需要结构化数据时，通过 `structured_output.enabled` 开启并声明 `structured_output.schema`（复用 Code 节点的 `ValueSchema`：`map`/`list`/`any`/`null`/`boolean`/`number`/`string`）。开启后运行时会额外把 `text` 解析为 JSON 并按 schema 校验，写入 `structured_output` 字段——这是叠加关系，不会替换 `text`/`finish_reason`/`think`。解析失败或类型不匹配时节点必须失败，禁止退化成字符串继续传递。
 
 模型参数由 `configs/model_providers/*.yaml` 的模型级 `parameters` 统一声明。前端通过 `/model-providers` 生成控件，DSL 存入 `agent_config.parameters`；适配器只发送 manifest 明确支持的字段，后端在运行前校验参数范围。

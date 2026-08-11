@@ -2,31 +2,66 @@ package service
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	agentdsldto "ontofly/internal/agentdsl/dto"
 	agentrundto "ontofly/internal/agentrun/dto"
 )
 
-func agentMappingsResponseFormat(mappings []agentdsldto.OutputMapping) *agentrundto.ResponseFormat {
-	if len(mappings) == 0 {
+func structuredOutputResponseFormat(structured agentdsldto.StructuredOutput) *agentrundto.ResponseFormat {
+	if !structured.Enabled {
 		return nil
 	}
-	properties := map[string]any{}
-	required := make([]string, 0, len(mappings))
-	for _, mapping := range mappings {
-		name := strings.TrimSpace(mapping.Name)
-		if name == "" {
-			continue
+	schema := valueSchemaToJSONSchema(structured.Schema)
+	return &agentrundto.ResponseFormat{
+		Type: "json_schema",
+		JSONSchema: &agentrundto.JSONSchemaFormatSpec{
+			Name:   "agent_structured_output",
+			Strict: true,
+			Schema: schema,
+		},
+	}
+}
+
+// valueSchemaToJSONSchema converts ontofly's ValueSchema vocabulary (map,
+// list, any, null, boolean, number, string) into an OpenAI-compatible JSON
+// Schema fragment. Object properties are all marked required, matching the
+// strict-schema convention used elsewhere in this file.
+func valueSchemaToJSONSchema(schema agentdsldto.ValueSchema) map[string]any {
+	switch schema.Type {
+	case "map":
+		properties := map[string]any{}
+		required := make([]string, 0, len(schema.Properties))
+		for name, child := range schema.Properties {
+			properties[name] = valueSchemaToJSONSchema(child)
+			required = append(required, name)
 		}
-		properties[name] = schemaForParser(mapping.Parser)
-		required = append(required, name)
+		result := map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties":           properties,
+		}
+		if len(required) > 0 {
+			result["required"] = required
+		}
+		return result
+	case "list":
+		result := map[string]any{"type": "array"}
+		if schema.Items != nil {
+			result["items"] = valueSchemaToJSONSchema(*schema.Items)
+		}
+		return result
+	case "boolean":
+		return map[string]any{"type": "boolean"}
+	case "number":
+		return map[string]any{"type": "number"}
+	case "string":
+		return map[string]any{"type": "string"}
+	case "null":
+		return map[string]any{"type": "null"}
+	default:
+		return map[string]any{}
 	}
-	if len(properties) == 0 {
-		return nil
-	}
-	return jsonSchemaResponseFormat("agent_outputs", properties, required)
 }
 
 func extractorResponseFormat(params []agentdsldto.ExtractorParameter) *agentrundto.ResponseFormat {
@@ -92,25 +127,6 @@ func appendStructuredOutputInstruction(prompt string, responseFormat *agentrundt
 	return prefix + "Respond with ONLY a JSON object matching this JSON Schema, with no prose or code fences:\n" + string(encoded)
 }
 
-func schemaForParser(parser string) map[string]any {
-	switch strings.ToLower(strings.TrimSpace(parser)) {
-	case "", "text", "string":
-		return map[string]any{"type": "string"}
-	case "number":
-		return map[string]any{"type": "number"}
-	case "boolean", "bool":
-		return map[string]any{"type": "boolean"}
-	case "json_object":
-		return map[string]any{"type": "object"}
-	case "json_array":
-		return map[string]any{"type": "array"}
-	case "null":
-		return map[string]any{"type": "null"}
-	default:
-		return map[string]any{}
-	}
-}
-
 func schemaForExtractorType(valueType string) map[string]any {
 	switch strings.ToLower(strings.TrimSpace(valueType)) {
 	case "number":
@@ -126,47 +142,3 @@ func schemaForExtractorType(valueType string) map[string]any {
 	}
 }
 
-func parseAgentStructuredResponse(text string) (map[string]any, bool) {
-	parsed, err := parseExtractorJSON(text)
-	return parsed, err == nil
-}
-
-func parseAgentStructuredOutput(value any, parser string) (any, error) {
-	switch strings.ToLower(strings.TrimSpace(parser)) {
-	case "", "text", "string":
-		text, ok := value.(string)
-		if !ok {
-			return nil, fmt.Errorf("expected string field, got %T", value)
-		}
-		return text, nil
-	case "number":
-		number, ok := value.(float64)
-		if !ok {
-			return nil, fmt.Errorf("expected number field, got %T", value)
-		}
-		return number, nil
-	case "boolean", "bool":
-		boolean, ok := value.(bool)
-		if !ok {
-			return nil, fmt.Errorf("expected boolean field, got %T", value)
-		}
-		return boolean, nil
-	case "json", "json_object", "json_array":
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
-		return parseAgentOutput(string(encoded), parser)
-	case "null":
-		if value != nil {
-			return nil, fmt.Errorf("expected null field, got %T", value)
-		}
-		return nil, nil
-	default:
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, err
-		}
-		return parseAgentOutput(string(encoded), parser)
-	}
-}

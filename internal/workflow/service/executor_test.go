@@ -266,14 +266,20 @@ func TestRunNodeAgentDefaultOutputIncludesFinishReasonAndThink(t *testing.T) {
 	}
 }
 
-func TestRunNodeAgentOutputMappingsRequestStructuredFormat(t *testing.T) {
+func TestRunNodeAgentStructuredOutputAddsFieldAlongsideTextAndThink(t *testing.T) {
 	definition := validWorkflowDefinition()
-	definition.Nodes[1].AgentConfig.OutputMappings = []agentdsldto.OutputMapping{
-		{Name: "answer", Parser: "string"},
-		{Name: "score", Parser: "number"},
+	definition.Nodes[1].AgentConfig.StructuredOutput = agentdsldto.StructuredOutput{
+		Enabled: true,
+		Schema: agentdsldto.ValueSchema{
+			Type: "map",
+			Properties: map[string]agentdsldto.ValueSchema{
+				"answer": {Type: "string"},
+				"score":  {Type: "number"},
+			},
+		},
 	}
 	dslReader := staticDSLReader{definition: definition}
-	agentRunner := &recordingAgentRunner{responseText: `{"answer":"ok","score":0.9}`}
+	agentRunner := &recordingAgentRunner{responseText: `{"answer":"ok","score":0.9}`, think: "reasoning", finishReason: "stop"}
 	service := New(dslReader, agentRunner, nil)
 
 	events, err := service.RunNode(context.Background(), "demo-agent", "agent", workflowdto.RunRequest{Input: "x"})
@@ -285,8 +291,13 @@ func TestRunNodeAgentOutputMappingsRequestStructuredFormat(t *testing.T) {
 	if !ok {
 		t.Fatalf("output type = %T", collected[len(collected)-1].Output)
 	}
-	if output["answer"] != "ok" || output["score"] != 0.9 {
-		t.Fatalf("agent mapped output = %#v", output)
+	// structured_output is additive: text/finish_reason/think stay present.
+	if output["text"] != `{"answer":"ok","score":0.9}` || output["finish_reason"] != "stop" || output["think"] != "reasoning" {
+		t.Fatalf("agent default fields = %#v", output)
+	}
+	structured, ok := output["structured_output"].(map[string]any)
+	if !ok || structured["answer"] != "ok" || structured["score"] != 0.9 {
+		t.Fatalf("agent structured_output = %#v", output["structured_output"])
 	}
 	if agentRunner.lastRequest.ResponseFormat == nil || agentRunner.lastRequest.ResponseFormat.JSONSchema == nil {
 		t.Fatal("agent did not request structured response format")
@@ -294,6 +305,29 @@ func TestRunNodeAgentOutputMappingsRequestStructuredFormat(t *testing.T) {
 	properties, ok := agentRunner.lastRequest.ResponseFormat.JSONSchema.Schema["properties"].(map[string]any)
 	if !ok || len(properties) != 2 {
 		t.Fatalf("response schema properties = %#v", agentRunner.lastRequest.ResponseFormat.JSONSchema.Schema["properties"])
+	}
+}
+
+func TestRunNodeAgentStructuredOutputFailsNodeOnInvalidJSON(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[1].AgentConfig.StructuredOutput = agentdsldto.StructuredOutput{
+		Enabled: true,
+		Schema: agentdsldto.ValueSchema{
+			Type:       "map",
+			Properties: map[string]agentdsldto.ValueSchema{"answer": {Type: "string"}},
+		},
+	}
+	dslReader := staticDSLReader{definition: definition}
+	agentRunner := &recordingAgentRunner{responseText: "not json"}
+	service := New(dslReader, agentRunner, nil)
+
+	events, err := service.RunNode(context.Background(), "demo-agent", "agent", workflowdto.RunRequest{Input: "x"})
+	if err != nil {
+		t.Fatalf("RunNode returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	if collected[len(collected)-1].Status != observabilitymodel.EventStatusFailed {
+		t.Fatalf("status = %q, want failed", collected[len(collected)-1].Status)
 	}
 }
 

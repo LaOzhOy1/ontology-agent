@@ -857,20 +857,12 @@ func (s *Service) validateAgentConfig(config model.AgentConfig) error {
 	if config.Temperature < 0 {
 		return fmt.Errorf("temperature must not be negative")
 	}
-	seenOutputs := map[string]bool{}
-	for index, mapping := range config.OutputMappings {
-		name := strings.TrimSpace(mapping.Name)
-		if name == "" {
-			return fmt.Errorf("output_mappings[%d].name is required", index)
+	if config.StructuredOutput.Enabled {
+		if config.StructuredOutput.Schema.Type != "map" || len(config.StructuredOutput.Schema.Properties) == 0 {
+			return fmt.Errorf("structured_output.schema must be a map with at least one property")
 		}
-		if seenOutputs[name] {
-			return fmt.Errorf("duplicate output mapping %q", name)
-		}
-		seenOutputs[name] = true
-		switch strings.ToLower(strings.TrimSpace(mapping.Parser)) {
-		case "", "text", "string", "json", "json_object", "json_array", "number", "boolean", "bool", "null":
-		default:
-			return fmt.Errorf("output_mappings[%d] parser %q is unsupported", index, mapping.Parser)
+		if err := validateValueSchema(config.StructuredOutput.Schema, 0); err != nil {
+			return fmt.Errorf("structured_output.schema: %w", err)
 		}
 	}
 	if s.modelValidator != nil {

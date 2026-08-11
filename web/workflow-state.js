@@ -10,7 +10,7 @@ export function normalizeAgentConfig(config) {
     temperature: typeof config.temperature === "number" ? config.temperature : 0.3,
     parameters: normalizeNumericMap(config.parameters),
     input_mappings: normalizeInputMappings(config.input_mappings),
-    output_mappings: normalizeOutputMappings(config.output_mappings),
+    structured_output: normalizeStructuredOutput(config.structured_output),
     skill_ids: Array.isArray(config.skill_ids) ? config.skill_ids : [],
     mcp_server_ids: Array.isArray(config.mcp_server_ids) ? config.mcp_server_ids : [],
     mcp_tool_whitelist: Array.isArray(config.mcp_tool_whitelist) ? config.mcp_tool_whitelist.map(String).filter(Boolean) : [],
@@ -194,7 +194,7 @@ export function toDslNode(node) {
     };
     if (node.config.parameters && Object.keys(node.config.parameters).length) config.parameters = structuredClone(node.config.parameters);
     if ((node.config.input_mappings ?? []).length) config.input_mappings = structuredClone(node.config.input_mappings);
-    if ((node.config.output_mappings ?? []).length) config.output_mappings = structuredClone(node.config.output_mappings);
+    if (node.config.structured_output?.enabled) config.structured_output = structuredClone(node.config.structured_output);
     if ((node.config.mcp_server_ids ?? []).length) config.mcp_server_ids = node.config.mcp_server_ids;
     if ((node.config.mcp_tool_whitelist ?? []).length) config.mcp_tool_whitelist = node.config.mcp_tool_whitelist;
     if (node.config.hitl) config.hitl = true;
@@ -289,12 +289,28 @@ function normalizeInputMappings(mappings) {
   });
 }
 
-function normalizeOutputMappings(mappings) {
-  if (!Array.isArray(mappings)) return [];
-  return mappings.map((mapping) => ({
-    name: String(mapping?.name ?? ""),
-    parser: String(mapping?.parser ?? "text"),
-  }));
+const VALUE_SCHEMA_TYPES = ["any", "null", "boolean", "number", "string", "list", "map"];
+
+function normalizeStructuredOutput(value) {
+  return {
+    enabled: Boolean(value?.enabled),
+    schema: normalizeValueSchema(value?.schema, 0),
+  };
+}
+
+function normalizeValueSchema(schema, depth) {
+  if (depth >= 8 || !schema || typeof schema !== "object") return { type: "map", properties: {} };
+  const type = VALUE_SCHEMA_TYPES.includes(schema.type) ? schema.type : "map";
+  const result = { type };
+  if (type === "list") {
+    result.items = normalizeValueSchema(schema.items, depth + 1);
+  } else if (type === "map") {
+    result.properties = {};
+    for (const [name, child] of Object.entries(schema.properties ?? {})) {
+      if (name) result.properties[name] = normalizeValueSchema(child, depth + 1);
+    }
+  }
+  return result;
 }
 
 function stableStringify(value) {

@@ -113,9 +113,13 @@ type VariableBinding struct {
 	Value    any      `json:"value,omitempty"`
 }
 
-type OutputMapping struct {
-	Name   string `json:"name"`
-	Parser string `json:"parser"`
+// StructuredOutput toggles a JSON-Schema-validated field on an agent node's
+// output. Disabled by default: the node's output is always {text,
+// finish_reason, think}; enabling this adds a "structured_output" field
+// parsed from the model's response, mirroring PortAI's agent node.
+type StructuredOutput struct {
+	Enabled bool        `json:"enabled,omitempty"`
+	Schema  ValueSchema `json:"schema,omitempty"`
 }
 
 type AgentConfig struct {
@@ -125,7 +129,7 @@ type AgentConfig struct {
 	Temperature      float64            `json:"temperature"`
 	Parameters       map[string]float64 `json:"parameters,omitempty"`
 	InputMappings    []VariableBinding  `json:"input_mappings,omitempty"`
-	OutputMappings   []OutputMapping    `json:"output_mappings,omitempty"`
+	StructuredOutput StructuredOutput   `json:"structured_output,omitempty"`
 	SkillIDs         []string           `json:"skill_ids,omitempty"`
 	MCPServerIDs     []string           `json:"mcp_server_ids,omitempty"`
 	MCPToolWhitelist []string           `json:"mcp_tool_whitelist,omitempty"`

@@ -16,7 +16,7 @@ test("restoring a draft preserves its provider before the catalog loads", () => 
       temperature: 0.3,
       parameters: { top_p: 0.8 },
       input_mappings: [{ name: "query", source: "variable", selector: ["start", "text"] }],
-      output_mappings: [{ name: "answer", parser: "json_object" }],
+      structured_output: { enabled: true, schema: { type: "map", properties: { answer: { type: "string" } } } },
       mcp_tool_whitelist: ["search"],
     },
   });
@@ -24,7 +24,7 @@ test("restoring a draft preserves its provider before the catalog loads", () => 
   assert.equal(restored.model_id, "deepseek-v4-flash");
   assert.deepEqual(restored.parameters, { top_p: 0.8 });
   assert.deepEqual(restored.input_mappings, [{ name: "query", source: "variable", selector: ["start", "text"] }]);
-  assert.deepEqual(restored.output_mappings, [{ name: "answer", parser: "json_object" }]);
+  assert.deepEqual(restored.structured_output, { enabled: true, schema: { type: "map", properties: { answer: { type: "string" } } } });
   assert.deepEqual(restored.mcp_tool_whitelist, ["search"]);
 
   const serialized = toDslNode({ id: "agent", type: "agent", x: 10, y: 20, config: restored });
@@ -32,8 +32,18 @@ test("restoring a draft preserves its provider before the catalog loads", () => 
   assert.equal(serialized.agent_config.model_id, "deepseek-v4-flash");
   assert.deepEqual(serialized.agent_config.parameters, { top_p: 0.8 });
   assert.deepEqual(serialized.agent_config.input_mappings, [{ name: "query", source: "variable", selector: ["start", "text"] }]);
-  assert.deepEqual(serialized.agent_config.output_mappings, [{ name: "answer", parser: "json_object" }]);
+  assert.deepEqual(serialized.agent_config.structured_output, { enabled: true, schema: { type: "map", properties: { answer: { type: "string" } } } });
   assert.deepEqual(serialized.agent_config.mcp_tool_whitelist, ["search"]);
+});
+
+test("a disabled structured_output is normalized but not serialized", () => {
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: { provider: "deepseek", model_id: "deepseek-v4-flash", system_prompt: "", temperature: 0.3 },
+  });
+  assert.deepEqual(restored.structured_output, { enabled: false, schema: { type: "map", properties: {} } });
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
+  assert.equal(serialized.agent_config.structured_output, undefined);
 });
 
 test("a removed provider recovers to the configured DeepSeek provider", () => {

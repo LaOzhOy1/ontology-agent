@@ -759,7 +759,7 @@ func (s *Service) runNode(
 		}
 		resolvedConfig := *config
 		resolvedConfig.SystemPrompt = interpolateSystemPrompt(config.SystemPrompt, variableContext)
-		responseFormat := agentMappingsResponseFormat(config.OutputMappings)
+		responseFormat := structuredOutputResponseFormat(config.StructuredOutput)
 		resolvedConfig.SystemPrompt = appendStructuredOutputInstruction(resolvedConfig.SystemPrompt, responseFormat)
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
@@ -773,39 +773,25 @@ func (s *Service) runNode(
 		if response.Suspended {
 			return nodeOutcome{invocations: response.Invocations, suspension: response.Suspension}, nil
 		}
-		var output any
-		if len(config.OutputMappings) > 0 {
-			mapped := make(map[string]any, len(config.OutputMappings))
-			structured, structuredOK := parseAgentStructuredResponse(response.Text)
-			for _, mapping := range config.OutputMappings {
-				var value any
-				var parseErr error
-				if structuredOK {
-					rawValue, exists := structured[mapping.Name]
-					if !exists {
-						return nodeOutcome{}, fmt.Errorf("parse agent output %q: missing structured field", mapping.Name)
-					}
-					value, parseErr = parseAgentStructuredOutput(rawValue, mapping.Parser)
-				} else {
-					value, parseErr = parseAgentOutput(response.Text, mapping.Parser)
-				}
-				if parseErr != nil {
-					return nodeOutcome{}, fmt.Errorf("parse agent output %q: %w", mapping.Name, parseErr)
-				}
-				mapped[mapping.Name] = value
+		// text/finish_reason/think are always exposed, portai-aligned; enabling
+		// structured_output additionally parses and validates the model's JSON
+		// response against the declared schema rather than replacing them.
+		output := map[string]any{"text": response.Text}
+		if response.FinishReason != "" {
+			output["finish_reason"] = response.FinishReason
+		}
+		if response.Think != "" {
+			output["think"] = response.Think
+		}
+		if config.StructuredOutput.Enabled {
+			parsed, parseErr := parseExtractorJSON(response.Text)
+			if parseErr != nil {
+				return nodeOutcome{}, fmt.Errorf("agent structured output: model did not return valid JSON matching the schema: %w", parseErr)
 			}
-			output = mapped
-		} else {
-			// Default (no mappings): expose portai-aligned keys so downstream
-			// nodes reference [node, text]/[node, finish_reason]/[node, think].
-			structured := map[string]any{"text": response.Text}
-			if response.FinishReason != "" {
-				structured["finish_reason"] = response.FinishReason
+			if validateErr := validateOutputValue(parsed, config.StructuredOutput.Schema, "structured_output", 0); validateErr != nil {
+				return nodeOutcome{}, fmt.Errorf("agent structured output: %w", validateErr)
 			}
-			if response.Think != "" {
-				structured["think"] = response.Think
-			}
-			output = structured
+			output["structured_output"] = parsed
 		}
 		return nodeOutcome{output: output, invocations: response.Invocations}, nil
 	case agentdsldto.NodeTypeCode:
