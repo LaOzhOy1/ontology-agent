@@ -266,6 +266,10 @@ select {
   background: var(--blue-soft);
 }
 
+.capability-tools { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+.capability-debug { padding:3px 7px; min-height:24px; font-size:9px; border-radius:6px; }
+.tool-debug-result { max-height:260px; overflow:auto; white-space:pre-wrap; color:var(--text-2); background:var(--surface-2); border:1px solid var(--border); padding:8px; margin-top:8px; }
+
 /* Workspace shell */
 .app-header {
   height: 58px;
@@ -653,6 +657,19 @@ select {
   border-top: 1px solid var(--border-subtle);
 }
 
+.agent-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.agent-chat {
+  padding: 0 10px;
+  min-height: 28px;
+  font-size: 10px;
+}
+
 .agent-meta {
   min-width: 0;
   overflow: hidden;
@@ -667,9 +684,16 @@ select {
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--muted);
   font-size: 10px;
   font-weight: 600;
+  appearance: none;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
 .agent-open svg {
@@ -679,7 +703,14 @@ select {
 }
 
 .agent-card:hover .agent-open {
-  color: #aebcff;
+  border-color: var(--blue-border);
+  background: var(--blue-soft);
+  color: #c3ceff;
+}
+
+.agent-open:focus-visible {
+  outline: 2px solid var(--blue-hover);
+  outline-offset: 2px;
 }
 
 .agent-card:hover .agent-open svg {
@@ -1143,7 +1174,7 @@ select {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) 380px;
   background: var(--bg-deep);
 }
 
@@ -1153,6 +1184,27 @@ select {
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
+}
+
+/* Give the ontology workflow editor a clearer product-workbench hierarchy. */
+.canvas-wrap {
+  background: radial-gradient(circle at 50% 42%, rgba(65, 105, 245, 0.055), transparent 44%), var(--bg-deep);
+}
+
+.canvas-toolbar {
+  background: rgba(27, 29, 33, 0.96);
+}
+
+.canvas-heading strong {
+  letter-spacing: 0.01em;
+}
+
+.canvas-heading span {
+  padding: 3px 7px;
+  border: 1px solid rgba(91, 126, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(65, 105, 245, 0.08);
+  color: #9badff;
 }
 
 .canvas-toolbar {
@@ -1291,6 +1343,11 @@ select {
 .node-palette.agent .node-icon {
   background: var(--blue-soft);
   color: #9fb2ff;
+}
+
+.node-palette.tool .node-icon {
+  background: rgba(38, 166, 154, 0.13);
+  color: #68d5c8;
 }
 
 .node-palette.code .node-icon {
@@ -1492,6 +1549,10 @@ select {
   border-color: rgba(91, 126, 255, 0.33);
 }
 
+.workflow-node.tool {
+  border-color: rgba(38, 166, 154, 0.38);
+}
+
 .workflow-node.code {
   border-color: rgba(67, 170, 120, 0.34);
 }
@@ -1513,6 +1574,10 @@ select {
 
 .workflow-node.agent .node-port {
   background: var(--blue);
+}
+
+.workflow-node.tool .node-port {
+  background: #26a69a;
 }
 
 .workflow-node.code .node-port {
@@ -4022,6 +4087,80 @@ select {
   background: var(--surface-2);
 }
 
+.capability-row {
+  align-items: flex-start;
+  padding: 11px 12px;
+  background: linear-gradient(135deg, rgba(65, 105, 245, 0.08), var(--surface-2));
+}
+
+.capability-tools {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hitl-field {
+  margin-top: 18px;
+}
+
+.hitl-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.hitl-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hitl-toggle-copy strong {
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.hitl-toggle-copy small {
+  color: var(--muted-2);
+  font-size: 9px;
+}
+
+.toggle-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.toggle-switch span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.toggle-switch.on {
+  border-color: rgba(71, 201, 138, 0.55);
+  background: rgba(71, 201, 138, 0.24);
+}
+
+.toggle-switch.on span {
+  transform: translateX(15px);
+  background: var(--success);
+}
+
 /* Reveal the delete affordance only on hover/focus, keeping rows calm. */
 .capability-remove {
   opacity: 0;
@@ -4284,6 +4423,16 @@ button.timeline-title:hover {
   font-size: 10px;
 }
 
+.resume-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.resume-option {
+  max-width: 100%;
+}
+
 /* Create dialog */
 .dialog-backdrop {
   position: fixed;
@@ -4299,12 +4448,85 @@ button.timeline-title:hover {
 
 .create-dialog {
   width: min(680px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   padding: 22px;
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   background: #202226;
   box-shadow: var(--shadow-dialog);
   animation: dialog-in 170ms ease-out;
+}
+
+.create-source-files {
+  margin: 0 0 14px;
+  padding: 13px 14px 14px;
+  border: 1px solid var(--blue-border);
+  border-radius: 11px;
+  background: rgba(91, 126, 255, 0.06);
+}
+
+.create-source-files legend {
+  padding: 0 6px;
+  color: #b8c4ff;
+  font-size: 11px;
+  font-weight: 680;
+}
+
+.create-source-files > p {
+  margin: 0 0 11px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.create-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.create-source-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 620;
+}
+
+.create-source-field input[type="file"] {
+  width: 100%;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #202226;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.create-source-field input[type="file"]::file-selector-button {
+  margin-right: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.create-source-field small {
+  color: var(--muted-2);
+  font-size: 8px;
+  font-weight: 450;
+  line-height: 1.4;
+}
+
+@media (max-width: 620px) {
+  .create-source-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .run-dialog {
@@ -4337,6 +4559,74 @@ button.timeline-title:hover {
 
 .workflow-debug-panel.is-maximized {
   width: min(780px, calc(100vw - 28px));
+}
+
+/* Published agents use a dedicated PortAI-style conversation surface. */
+body.published-chat-page {
+  overflow: hidden;
+  background: #141518;
+}
+
+body.published-chat-page .workflow-debug-panel,
+body.published-chat-page .workflow-debug-panel.is-maximized {
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+  background: #17191d;
+  box-shadow: none;
+  animation: none;
+}
+
+body.published-chat-page .workflow-debug-header {
+  min-height: 72px;
+  padding: 14px clamp(18px, 5vw, 72px);
+  background: #1b1d22;
+}
+
+body.published-chat-page .workflow-debug-heading h2 {
+  font-size: 18px;
+}
+
+body.published-chat-page .workflow-debug-context {
+  min-height: 42px;
+  padding: 0 clamp(18px, 5vw, 72px);
+  background: #191b20;
+}
+
+body.published-chat-page .workflow-chat-body {
+  width: min(920px, 100%);
+  margin: 0 auto;
+  background: #17191d;
+}
+
+body.published-chat-page .workflow-chat-messages {
+  padding: 28px clamp(18px, 5vw, 72px) 34px;
+  gap: 24px;
+}
+
+body.published-chat-page .workflow-chat-bubble {
+  max-width: min(720px, 88%);
+  padding: 13px 16px;
+  font-size: 13px;
+  border-radius: 6px 16px 16px 16px;
+}
+
+body.published-chat-page .workflow-chat-message.user .workflow-chat-bubble {
+  border-radius: 16px 6px 16px 16px;
+}
+
+body.published-chat-page .workflow-chat-composer {
+  width: min(920px, calc(100% - 36px));
+  margin: 0 auto 24px;
+  padding: 12px 14px 11px 16px;
+  border-radius: 16px;
+}
+
+body.published-chat-page .workflow-chat-composer textarea {
+  min-height: 72px;
+  font-size: 13px;
 }
 
 .workflow-debug-header {
@@ -4502,7 +4792,6 @@ button.timeline-title:hover {
   color: var(--text-2);
   font-size: 11px;
   line-height: 1.65;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -4524,6 +4813,33 @@ button.timeline-title:hover {
   background: rgba(216, 169, 79, 0.08);
 }
 
+.workflow-chat-resume-form {
+  width: min(88%, 520px);
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(216, 169, 79, 0.28);
+  border-radius: 8px;
+  background: rgba(216, 169, 79, 0.06);
+}
+
+.workflow-chat-resume-input {
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.workflow-chat-resume-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 .workflow-chat-thinking {
   width: 12px;
   height: 12px;
@@ -4533,6 +4849,84 @@ button.timeline-title:hover {
   border-top-color: transparent;
   border-radius: 50%;
   animation: node-running-spin 0.8s linear infinite;
+}
+
+.workflow-chat-content {
+  min-width: 0;
+  width: 100%;
+}
+
+.workflow-chat-content p {
+  margin: 0 0 8px;
+}
+
+.workflow-chat-content p:last-child,
+.workflow-chat-content ul:last-child,
+.workflow-chat-content ol:last-child,
+.workflow-chat-content table:last-child {
+  margin-bottom: 0;
+}
+
+.workflow-chat-content h3,
+.workflow-chat-content h4,
+.workflow-chat-content h5 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.workflow-chat-content strong {
+  color: var(--text);
+  font-weight: 720;
+}
+
+.workflow-chat-content code {
+  padding: 1px 4px;
+  border: 1px solid rgba(143, 164, 255, 0.18);
+  border-radius: 4px;
+  background: rgba(143, 164, 255, 0.1);
+  color: #c8d3ff;
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
+
+.workflow-chat-content ul,
+.workflow-chat-content ol {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.workflow-chat-content li + li {
+  margin-top: 3px;
+}
+
+.workflow-chat-content table {
+  width: 100%;
+  margin: 8px 0 10px;
+  border-collapse: collapse;
+  overflow: hidden;
+  border: 1px solid rgba(143, 164, 255, 0.18);
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.workflow-chat-content th,
+.workflow-chat-content td {
+  padding: 8px 9px;
+  border-bottom: 1px solid rgba(143, 164, 255, 0.13);
+  text-align: left;
+  vertical-align: top;
+}
+
+.workflow-chat-content th {
+  background: rgba(143, 164, 255, 0.1);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.workflow-chat-content tr:last-child td {
+  border-bottom: 0;
 }
 
 .workflow-chat-content.is-typing::after {

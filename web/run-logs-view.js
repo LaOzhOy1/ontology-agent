@@ -106,6 +106,22 @@ class RunLogsView {
     if (this.mode === "trace") window.setTimeout(() => this.elements.runID.focus(), 0);
   }
 
+  async openRun(runID) {
+    const id = String(runID ?? "").trim();
+    if (!id) return;
+    this.mode = "trace";
+    this.page = 1;
+    this.detailTab = "trace";
+    this.elements.agent.value = "";
+    this.elements.status.value = "all";
+    this.elements.time.value = "all";
+    this.elements.runID.value = id;
+    this.elements.nodeID.value = "";
+    this.renderMode();
+    await this.loadRuns();
+    await this.selectRun(id);
+  }
+
   setAgents(agents) {
     this.agents = [...(agents ?? [])];
     this.renderAgentOptions();

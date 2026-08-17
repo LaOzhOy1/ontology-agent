@@ -1,26 +1,23 @@
 {
   "addr": ":8080",
   "api_key": "dev-api-key",
-  "agent_dsl_path": "examples/agent_linear.json",
+  "agent_dsl_path": "examples/default_data_query_agent.json",
   "definition_store_path": "/tmp/ontofly-agent-definitions.json",
   "session_store_path": "/tmp/ontofly-session-messages.jsonl",
   "trace_store_path": "/tmp/ontofly-trace-events.jsonl",
   "snapshot_store_path": "/tmp/ontofly-run-snapshots.json",
+  "ontology_registry_store_path": "/tmp/ontofly-ontology-registry.json",
+  "ontology_artifact_store_path": "/tmp/ontofly-ontology-artifacts",
+  "ontology_graph_store_path": "/tmp/ontofly-ontology-graphs",
+  "ontology_vector_store_path": "/tmp/ontofly-ontology-vectors.json",
+  "ontology_graph_base_uri": "http://ontofly.dev/graphs",
+  "ontology_vector_index": "ontofly-ontology-embeddings",
+  "ontology_embedding_dimensions": 64,
   "postgres_dsn": "",
   "max_parallel_nodes": 4,
   "demo_mode": false,
   "model_provider_path": "configs/model_providers",
   "ui_catalog_path": "configs/ui_catalog.json",
-  "seed_dsl_paths": [
-    "examples/agent_parallel.json",
-    "examples/agent_hitl.json",
-    "examples/agent_mcp.json"
-  ],
-  "mcp_servers": [
-    {
-      "id": "demo",
-      "command": "go",
-      "args": ["run", "./cmd/mcpdemo"]
-    }
-  ]
+  "seed_dsl_paths": [],
+  "mcp_servers": []
 }

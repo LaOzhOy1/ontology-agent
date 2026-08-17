@@ -33,6 +33,16 @@
       }
     },
     {
+      "id": "tool",
+      "name": { "zh-CN": "工具", "en-US": "Tool" },
+      "default_name": { "zh-CN": "工具", "en-US": "Tool" },
+      "short_description": { "zh-CN": "确定性调用", "en-US": "Deterministic call" },
+      "description": {
+        "zh-CN": "直接调用一个 Skill 工具，不经过模型选择。",
+        "en-US": "Calls one Skill tool directly without model selection."
+      }
+    },
+    {
       "id": "code",
       "name": { "zh-CN": "代码", "en-US": "Code" },
       "default_name": { "zh-CN": "代码", "en-US": "Code" },
@@ -92,50 +102,21 @@
   ],
   "skills": [
     {
-      "id": "current_time",
-      "name": { "zh-CN": "当前时间", "en-US": "Current Time" },
-      "description": { "zh-CN": "返回服务器当前 UTC 时间。", "en-US": "Returns the current UTC server time." }
-    },
-    {
-      "id": "simple_calculator",
-      "name": { "zh-CN": "简单计算器", "en-US": "Simple Calculator" },
+      "id": "input_safety",
+      "name": { "zh-CN": "输入安全检测", "en-US": "Input Safety" },
       "description": {
-        "zh-CN": "计算包含两个操作数的基础四则运算。",
-        "en-US": "Evaluates basic arithmetic expressions with two operands."
-      }
-    },
-    {
-      "id": "human_handoff",
-      "name": { "zh-CN": "人工转接（HITL）", "en-US": "Human Handoff (HITL)" },
-      "description": {
-        "zh-CN": "暂停运行，等待人工确认或补充输入。",
-        "en-US": "Pauses the run for human confirmation or additional input."
-      }
-    }
-  ],
-  "mcp_servers": [
-    {
-      "id": "demo",
-      "name": { "zh-CN": "演示 MCP 服务", "en-US": "Demo MCP Server" },
-      "description": {
-        "zh-CN": "本地 stdio 服务，提供回显和系统时间工具。",
-        "en-US": "A local stdio server providing echo and system-time tools."
+        "zh-CN": "检测用户输入中的写操作、外部访问和提示注入风险。",
+        "en-US": "Detects mutation, external access, and prompt-injection risks in user input."
       },
       "tools": [
-        {
-          "id": "echo",
-          "name": { "zh-CN": "回显", "en-US": "Echo" },
-          "description": { "zh-CN": "原样返回输入文本。", "en-US": "Returns the provided text." }
-        },
-        {
-          "id": "system_time",
-          "name": { "zh-CN": "系统时间", "en-US": "System Time" },
-          "description": {
-            "zh-CN": "返回 RFC3339 格式的服务器时间。",
-            "en-US": "Returns the server time in RFC3339 format."
-          }
-        }
+        {"id":"check_input_safety","name":{"zh-CN":"检测输入","en-US":"Check input"},"description":{"zh-CN":"返回 safe/danger 和友好原因。","en-US":"Returns safe/danger with a friendly reason."}}
       ]
-    }
-  ]
+    },
+    {"id":"entity_resolution","name":{"zh-CN":"企业语义消歧","en-US":"Enterprise Resolution"},"description":{"zh-CN":"调用企业候选 API 并通过 HITL 完成企业名称确认。","en-US":"Resolve enterprise names with candidate search and HITL."},"tools":[{"id":"resolve_entity","name":{"zh-CN":"企业名称消歧","en-US":"Resolve enterprise"},"description":{"zh-CN":"调用企业模糊查询 API 获取候选企业。","en-US":"Find enterprise candidates through the fuzzy enterprise API."}}]},
+    {"id":"ontology_sparql_generation","name":{"zh-CN":"本体查询计划","en-US":"Ontology Query Planning"},"description":{"zh-CN":"检索 mapped 本体知识并生成查询计划。","en-US":"Retrieve mapped ontology knowledge and produce a query plan."},"tools":[{"id":"inspect_ontology","name":{"zh-CN":"本体知识检索","en-US":"Inspect ontology"},"description":{"zh-CN":"从绑定本体与映射中获取 mapped 类、属性和关系。","en-US":"Retrieve mapped ontology classes, properties, and relations from the bound ontology and mapping."}}]},
+    {"id":"ontology_execution_debug","name":{"zh-CN":"本体执行工具","en-US":"Ontology Execution"},"description":{"zh-CN":"提供受控 SPARQL 校验和 Ontop 执行能力。","en-US":"Provides guarded SPARQL validation and Ontop execution."},"tools":[{"id":"query_ontology","name":{"zh-CN":"Ontop 查询","en-US":"Query Ontop"},"description":{"zh-CN":"校验后通过 Ontop 执行只读 SPARQL。","en-US":"Execute validated read-only SPARQL through Ontop."}}]},
+    {"id":"semantic_context","name":{"zh-CN":"语义上下文","en-US":"Semantic Context"},"description":{"zh-CN":"加载当前语义应用包中与问题相关的 mapped 概念、关系和约束。","en-US":"Loads mapped concepts, relations, and constraints relevant to the question."},"tools":[{"id":"get_semantic_context","name":{"zh-CN":"获取语义上下文","en-US":"Get semantic context"},"description":{"zh-CN":"按问题检索可查询的本体与映射能力。","en-US":"Retrieves queryable ontology and mapping capabilities."}}]},
+    {"id":"semantic_query","name":{"zh-CN":"语义查询","en-US":"Semantic Query"},"description":{"zh-CN":"确定性校验并执行语义查询计划。","en-US":"Deterministically validates and executes semantic query plans."},"tools":[{"id":"validate_semantic_query","name":{"zh-CN":"校验语义查询","en-US":"Validate semantic query"},"description":{"zh-CN":"执行只读、安全和本体 IRI 校验。","en-US":"Validates read-only safety and ontology IRIs."}},{"id":"execute_semantic_query","name":{"zh-CN":"执行语义查询","en-US":"Execute semantic query"},"description":{"zh-CN":"通过 Ontop 执行受控查询。","en-US":"Executes a guarded query through Ontop."}}]}
+  ],
+  "mcp_servers": []
 }

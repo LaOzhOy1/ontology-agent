@@ -1,0 +1,35 @@
+- dialog [ref=e78]:
+  - banner [ref=e79]:
+    - generic [ref=e80]:
+      - generic [ref=e81]: WORKFLOW CHAT
+      - heading "对话" [level=2] [ref=e82]
+    - generic [ref=e83]:
+      - button "新对话" [ref=e84] [cursor=pointer]
+      - button "最大化" [ref=e87] [cursor=pointer]
+      - button "关闭" [ref=e90] [cursor=pointer]
+  - generic [ref=e93]:
+    - generic [ref=e94]:
+      - generic [ref=e95]: 应用
+      - strong [ref=e96]: default-data-query-agent
+    - generic [ref=e97]:
+      - generic [ref=e98]: 会话
+      - strong [ref=e99]: session-r930qo
+  - log [ref=e107]:
+    - article [ref=e117]:
+      - generic [ref=e118]:
+        - generic [ref=e119]: 你
+        - time [ref=e120]: 16:25
+      - generic [ref=e121]: 查询一下企业数量
+    - article [ref=e123]:
+      - generic [ref=e124]:
+        - generic [ref=e125]: 工作流
+        - time [ref=e126]: 16:25
+      - generic [ref=e127]: "evaluate case \"safe\": resolve selector [safety structured_output risk_level]: map key \"structured_output\" not found"
+      - button "查看本轮调用过程 · 3 个节点" [ref=e129] [cursor=pointer]
+  - generic [ref=e108]:
+    - generic [ref=e109]: 工作流输入
+    - textbox "工作流输入" [ref=e110]:
+      - /placeholder: 输入你的问题，Enter 发送，Shift + Enter 换行
+    - generic [ref=e111]:
+      - generic [ref=e112]: 该内容将作为开始节点的输入。
+      - button "发送" [ref=e113] [cursor=pointer]

@@ -1,0 +1,304 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e526]:
+    - generic [ref=e527]:
+      - generic [ref=e528]:
+        - button "返回工作室" [ref=e529] [cursor=pointer]
+        - generic [ref=e535]:
+          - generic [ref=e536]: 工作室 / 可观测性
+          - strong [ref=e537]: 运行日志
+      - generic [ref=e538]:
+        - generic [ref=e539]: 后端真实运行数据
+        - button "刷新" [ref=e542] [cursor=pointer]
+        - generic [ref=e547]:
+          - generic [ref=e548]: 界面语言
+          - combobox "界面语言" [ref=e549] [cursor=pointer]:
+            - option "简体中文" [selected]
+            - option "English"
+    - main [ref=e550]:
+      - generic [ref=e551]:
+        - generic [ref=e552]:
+          - paragraph [ref=e553]: OBSERVABILITY
+          - heading "日志与调用链" [level=1] [ref=e554]
+          - paragraph [ref=e555]: 查询应用运行记录，并查看每个节点的输入、输出、耗时和模型 / 工具调用过程。
+        - tablist "查询方式" [ref=e556]:
+          - tab "运行日志" [selected] [ref=e557] [cursor=pointer]
+          - tab "调用链路" [ref=e561] [cursor=pointer]
+      - generic [ref=e568]:
+        - generic [ref=e569]:
+          - generic [ref=e570]: 应用
+          - combobox "应用" [ref=e571] [cursor=pointer]:
+            - option "全部应用" [selected]
+            - option "Default Data Query Agent · default-data-query-agent"
+        - generic [ref=e572]:
+          - generic [ref=e573]: 状态
+          - combobox "状态" [ref=e574] [cursor=pointer]:
+            - option "全部状态" [selected]
+            - option "成功"
+            - option "失败"
+            - option "运行中"
+            - option "等待人工输入"
+        - generic [ref=e575]:
+          - generic [ref=e576]: 时间范围
+          - combobox "时间范围" [ref=e577] [cursor=pointer]:
+            - option "今天"
+            - option "过去一周" [selected]
+            - option "过去一个月"
+            - option "过去三个月"
+            - option "过去半年"
+            - option "过去一年"
+            - option "全部时间"
+        - generic [ref=e578]:
+          - generic [ref=e579]: Run ID
+          - searchbox "Run ID" [ref=e581]
+        - generic [ref=e582]:
+          - generic [ref=e583]: 节点 ID
+          - searchbox "节点 ID" [ref=e584]
+        - button "查询" [ref=e585] [cursor=pointer]
+        - button "重置" [ref=e590] [cursor=pointer]
+      - generic [ref=e591]:
+        - generic [ref=e592]:
+          - generic [ref=e593]:
+            - generic [ref=e594]:
+              - heading "运行记录" [level=2] [ref=e595]
+              - paragraph [ref=e596]: 共 21 条运行记录
+            - generic [ref=e597]: 已持久化事件
+          - table [ref=e601]:
+            - rowgroup [ref=e602]:
+              - row [ref=e603]:
+                - columnheader "Run ID" [ref=e604]
+                - columnheader "应用" [ref=e605]
+                - columnheader "开始时间" [ref=e606]
+                - columnheader "状态" [ref=e607]
+                - columnheader "耗时" [ref=e608]
+                - columnheader "节点" [ref=e609]
+                - columnheader "打开详情" [ref=e610]
+            - rowgroup [ref=e611]:
+              - row [ref=e612] [cursor=pointer]:
+                - cell [ref=e613]:
+                  - button "run_54d5472f195031e1963cf4ce5b3ded30" [ref=e614]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e615]:
+                  - generic [ref=e616]: Default Data Query Agent
+                  - generic [ref=e617]: default-data-query-agent
+                - cell "2026/08/13 17:56:27" [ref=e618]
+                - cell "等待人工输入" [ref=e619]
+                - cell "5.31 s" [ref=e623]
+                - cell "4 个节点" [ref=e624]
+                - cell [ref=e625]
+              - row [ref=e628] [cursor=pointer]:
+                - cell [ref=e629]:
+                  - button "run_2a9d51d57ab765b2c628e3eea7fea2ad" [ref=e630]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e631]:
+                  - generic [ref=e632]: Default Data Query Agent
+                  - generic [ref=e633]: default-data-query-agent
+                - cell "2026/08/13 17:54:55" [ref=e634]
+                - cell "失败" [ref=e635]
+                - cell "1m 5s" [ref=e639]
+                - cell "5 个节点" [ref=e640]
+                - cell [ref=e641]
+              - row [ref=e644] [cursor=pointer]:
+                - cell [ref=e645]:
+                  - button "run_213d4bcd4e631adf1d9677fb08e65b2b" [ref=e646]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e647]:
+                  - generic [ref=e648]: Default Data Query Agent
+                  - generic [ref=e649]: default-data-query-agent
+                - cell "2026/08/13 17:46:36" [ref=e650]
+                - cell "等待人工输入" [ref=e651]
+                - cell "3.80 s" [ref=e655]
+                - cell "4 个节点" [ref=e656]
+                - cell [ref=e657]
+              - row [ref=e660] [cursor=pointer]:
+                - cell [ref=e661]:
+                  - button "run_3317b1da379776eaeedb8b7c092fb81b" [ref=e662]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e663]:
+                  - generic [ref=e664]: Default Data Query Agent
+                  - generic [ref=e665]: default-data-query-agent
+                - cell "2026/08/13 17:42:34" [ref=e666]
+                - cell "等待人工输入" [ref=e667]
+                - cell "4.75 s" [ref=e671]
+                - cell "4 个节点" [ref=e672]
+                - cell [ref=e673]
+              - row [ref=e676] [cursor=pointer]:
+                - cell [ref=e677]:
+                  - button "run_8c15502a120a578775c199846095a09f" [ref=e678]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e679]:
+                  - generic [ref=e680]: Default Data Query Agent
+                  - generic [ref=e681]: default-data-query-agent
+                - cell "2026/08/13 17:35:15" [ref=e682]
+                - cell "失败" [ref=e683]
+                - cell "2.03 s" [ref=e687]
+                - cell "3 个节点" [ref=e688]
+                - cell [ref=e689]
+              - row [ref=e692] [cursor=pointer]:
+                - cell [ref=e693]:
+                  - button "run_400df83ecb3f732fa19ddd63596478ec" [ref=e694]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e695]:
+                  - generic [ref=e696]: Default Data Query Agent
+                  - generic [ref=e697]: default-data-query-agent
+                - cell "2026/08/13 16:25:24" [ref=e698]
+                - cell "失败" [ref=e699]
+                - cell "2.69 s" [ref=e703]
+                - cell "3 个节点" [ref=e704]
+                - cell [ref=e705]
+              - row [ref=e708] [cursor=pointer]:
+                - cell [ref=e709]:
+                  - button "run_a41f4e1d81f062ad448cbccc5011783b" [ref=e710]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e711]:
+                  - generic [ref=e712]: Default Data Query Agent
+                  - generic [ref=e713]: default-data-query-agent
+                - cell "2026/08/13 15:44:15" [ref=e714]
+                - cell "失败" [ref=e715]
+                - cell "2.02 s" [ref=e719]
+                - cell "3 个节点" [ref=e720]
+                - cell [ref=e721]
+              - row [ref=e724] [cursor=pointer]:
+                - cell [ref=e725]:
+                  - button "run_f2051a83ec2f44cf12162575e6eb0377" [ref=e726]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e727]:
+                  - generic [ref=e728]: Default Data Query Agent
+                  - generic [ref=e729]: default-data-query-agent
+                - cell "2026/08/11 16:27:14" [ref=e730]
+                - cell "成功" [ref=e731]
+                - cell "5.40 s" [ref=e735]
+                - cell "3 个节点" [ref=e736]
+                - cell [ref=e737]
+              - row [ref=e740] [cursor=pointer]:
+                - cell [ref=e741]:
+                  - button "run_2c7807ee32e82c03a933882c31565c28" [ref=e742]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e743]:
+                  - generic [ref=e744]: Default Data Query Agent
+                  - generic [ref=e745]: default-data-query-agent
+                - cell "2026/08/11 16:16:28" [ref=e746]
+                - cell "成功" [ref=e747]
+                - cell "7.55 s" [ref=e751]
+                - cell "3 个节点" [ref=e752]
+                - cell [ref=e753]
+              - row [ref=e756] [cursor=pointer]:
+                - cell [ref=e757]:
+                  - button "run_6c48152724a02c1b3fd41727b32743d5" [ref=e758]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e759]:
+                  - generic [ref=e760]: Default Data Query Agent
+                  - generic [ref=e761]: default-data-query-agent
+                - cell "2026/08/11 16:15:38" [ref=e762]
+                - cell "失败" [ref=e763]
+                - cell "6.70 s" [ref=e767]
+                - cell "2 个节点" [ref=e768]
+                - cell [ref=e769]
+              - row [ref=e772] [cursor=pointer]:
+                - cell [ref=e773]:
+                  - button "run_e729e75bfc9bb0c29a6446875441f5fd" [ref=e774]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e775]:
+                  - generic [ref=e776]: Default Data Query Agent
+                  - generic [ref=e777]: default-data-query-agent
+                - cell "2026/08/11 16:15:02" [ref=e778]
+                - cell "失败" [ref=e779]
+                - cell "4.10 s" [ref=e783]
+                - cell "2 个节点" [ref=e784]
+                - cell [ref=e785]
+              - row [ref=e788] [cursor=pointer]:
+                - cell [ref=e789]:
+                  - button "run_7e0476b0c7db3d41c9e700bd094b6ab4" [ref=e790]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e791]:
+                  - generic [ref=e792]: Default Data Query Agent
+                  - generic [ref=e793]: default-data-query-agent
+                - cell "2026/08/11 15:47:18" [ref=e794]
+                - cell "成功" [ref=e795]
+                - cell "12.5 s" [ref=e799]
+                - cell "3 个节点" [ref=e800]
+                - cell [ref=e801]
+              - row [ref=e804] [cursor=pointer]:
+                - cell [ref=e805]:
+                  - button "run_ef54da1c79f816cd23d5122ba4657727" [ref=e806]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e807]:
+                  - generic [ref=e808]: Default Data Query Agent
+                  - generic [ref=e809]: default-data-query-agent
+                - cell "2026/08/11 15:43:56" [ref=e810]
+                - cell "成功" [ref=e811]
+                - cell "20.4 s" [ref=e815]
+                - cell "3 个节点" [ref=e816]
+                - cell [ref=e817]
+              - row [ref=e820] [cursor=pointer]:
+                - cell [ref=e821]:
+                  - button "run_1f15c953855f079861e4c79dfb36cd23" [ref=e822]
+                - cell "Default Data Query Agent default-data-query-agent" [ref=e823]:
+                  - generic [ref=e824]: Default Data Query Agent
+                  - generic [ref=e825]: default-data-query-agent
+                - cell "2026/08/11 15:40:25" [ref=e826]
+                - cell "失败" [ref=e827]
+                - cell "2.99 s" [ref=e831]
+                - cell "2 个节点" [ref=e832]
+                - cell [ref=e833]
+              - row [ref=e836] [cursor=pointer]:
+                - cell [ref=e837]:
+                  - button "run_ac387e34f5a9310e92c3231ac3f1e5d7" [ref=e838]
+                - cell "Demo Agent demo-agent" [ref=e839]:
+                  - generic [ref=e840]: Demo Agent
+                  - generic [ref=e841]: demo-agent
+                - cell "2026/08/11 11:29:42" [ref=e842]
+                - cell "成功" [ref=e843]
+                - cell "5.66 s" [ref=e847]
+                - cell "1 个节点" [ref=e848]
+                - cell [ref=e849]
+              - row [ref=e852] [cursor=pointer]:
+                - cell [ref=e853]:
+                  - button "run_15274d7b21d39c130baa13a8aacea8ca" [ref=e854]
+                - cell "Demo Agent demo-agent" [ref=e855]:
+                  - generic [ref=e856]: Demo Agent
+                  - generic [ref=e857]: demo-agent
+                - cell "2026/08/11 11:29:14" [ref=e858]
+                - cell "成功" [ref=e859]
+                - cell "7.76 s" [ref=e863]
+                - cell "1 个节点" [ref=e864]
+                - cell [ref=e865]
+              - row [ref=e868] [cursor=pointer]:
+                - cell [ref=e869]:
+                  - button "run_469ae9d55d4c22f3f3ca9ab3fc9451c0" [ref=e870]
+                - cell "Mcp Agent mcp-agent" [ref=e871]:
+                  - generic [ref=e872]: Mcp Agent
+                  - generic [ref=e873]: mcp-agent
+                - cell "2026/08/10 15:58:57" [ref=e874]
+                - cell "成功" [ref=e875]
+                - cell "2.65 s" [ref=e879]
+                - cell "4 个节点" [ref=e880]
+                - cell [ref=e881]
+              - row [ref=e884] [cursor=pointer]:
+                - cell [ref=e885]:
+                  - button "run_880b249f334ad553be863795e8ecce2c" [ref=e886]
+                - cell "Mcp Agent mcp-agent" [ref=e887]:
+                  - generic [ref=e888]: Mcp Agent
+                  - generic [ref=e889]: mcp-agent
+                - cell "2026/08/10 10:46:17" [ref=e890]
+                - cell "成功" [ref=e891]
+                - cell "1.43 s" [ref=e895]
+                - cell "4 个节点" [ref=e896]
+                - cell [ref=e897]
+              - row [ref=e900] [cursor=pointer]:
+                - cell [ref=e901]:
+                  - button "run_53e3da352286ff8a88f031afe2175643" [ref=e902]
+                - cell "Mcp Agent mcp-agent" [ref=e903]:
+                  - generic [ref=e904]: Mcp Agent
+                  - generic [ref=e905]: mcp-agent
+                - cell "2026/08/10 10:45:24" [ref=e906]
+                - cell "成功" [ref=e907]
+                - cell "2.26 s" [ref=e911]
+                - cell "1 个节点" [ref=e912]
+                - cell [ref=e913]
+              - row [ref=e916] [cursor=pointer]:
+                - cell [ref=e917]:
+                  - button "run_c1388c739ee36056341c21d60afcdd34" [ref=e918]
+                - cell "Mcp Agent mcp-agent" [ref=e919]:
+                  - generic [ref=e920]: Mcp Agent
+                  - generic [ref=e921]: mcp-agent
+                - cell "2026/08/10 10:44:46" [ref=e922]
+                - cell "成功" [ref=e923]
+                - cell "2 ms" [ref=e927]
+                - cell "1 个节点" [ref=e928]
+                - cell [ref=e929]
+          - generic [ref=e932]:
+            - button "上一页" [disabled] [ref=e933]
+            - generic [ref=e936]: 第 1 / 2 页
+            - button "下一页" [ref=e937] [cursor=pointer]
+        - complementary [ref=e940]:
+          - generic [ref=e941]:
+            - heading "选择一条运行记录" [level=3] [ref=e948]
+            - paragraph [ref=e949]: 点击左侧记录，查看结果、运行信息和完整节点调用链。
+  - text: ✓ safe danger

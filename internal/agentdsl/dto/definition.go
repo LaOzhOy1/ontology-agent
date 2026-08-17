@@ -7,6 +7,7 @@ type NodeType string
 const (
 	NodeTypeTrigger    NodeType = "trigger"
 	NodeTypeAgent      NodeType = "agent"
+	NodeTypeTool       NodeType = "tool"
 	NodeTypeCode       NodeType = "code"
 	NodeTypeIfElse     NodeType = "if_else"
 	NodeTypeFor        NodeType = "for"
@@ -26,13 +27,38 @@ const (
 
 // AgentDefinition is the validated Agent DSL returned by the DSL service.
 type AgentDefinition struct {
-	ID                   string             `json:"id"`
-	Execution            ExecutionConfig    `json:"execution,omitempty"`
-	Viewport             *Viewport          `json:"viewport,omitempty"`
-	ChatVariables        []ChatVariableDecl `json:"chat_variables,omitempty"`
-	EnvironmentVariables []EnvVariableDecl  `json:"environment_variables,omitempty"`
-	Nodes                []Node             `json:"nodes"`
-	Edges                []Edge             `json:"edges"`
+	ID                   string                   `json:"id"`
+	Execution            ExecutionConfig          `json:"execution,omitempty"`
+	Viewport             *Viewport                `json:"viewport,omitempty"`
+	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"`
+	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`
+	OntologyFile         *TTLFile                 `json:"ontology_file,omitempty"`
+	MappingFile          *TTLFile                 `json:"mapping_file,omitempty"`
+	ChatVariables        []ChatVariableDecl       `json:"chat_variables,omitempty"`
+	EnvironmentVariables []EnvVariableDecl        `json:"environment_variables,omitempty"`
+	Nodes                []Node                   `json:"nodes"`
+	Edges                []Edge                   `json:"edges"`
+}
+
+// SemanticBundleReference selects one immutable ontology, mapping, and ruleset release.
+type SemanticBundleReference struct {
+	BundleID string `json:"bundle_id"`
+	Version  string `json:"version"`
+}
+
+// OntologyReference selects one published ontology registry version.
+type OntologyReference struct {
+	Namespace  string `json:"namespace"`
+	OntologyID string `json:"ontology_id"`
+	Version    string `json:"version"`
+}
+
+// TTLFile is an uploaded Turtle document embedded in the Agent definition.
+type TTLFile struct {
+	FileName  string `json:"file_name"`
+	Content   string `json:"content"`
+	MediaType string `json:"media_type,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // ChatVariableDecl declares a conversation variable at the workflow top level.
@@ -72,6 +98,7 @@ type Node struct {
 	Position         *Position               `json:"position,omitempty"`
 	TriggerConfig    *TriggerConfig          `json:"trigger_config,omitempty"`
 	AgentConfig      *AgentConfig            `json:"agent_config,omitempty"`
+	ToolConfig       *ToolConfig             `json:"tool_config,omitempty"`
 	CodeConfig       *CodeConfig             `json:"code_config,omitempty"`
 	IfElseConfig     *IfElseConfig           `json:"if_else_config,omitempty"`
 	ForConfig        *ForConfig              `json:"for_config,omitempty"`
@@ -80,6 +107,14 @@ type Node struct {
 	ParamExtrConfig  *ParameterExtractConfig `json:"parameter_extractor_config,omitempty"`
 	EndConfig        *EndConfig              `json:"end_config,omitempty"`
 	LegacyConfig     *AgentConfig            `json:"config,omitempty"`
+}
+
+// ToolConfig invokes one bound Skill tool directly from the workflow runtime.
+type ToolConfig struct {
+	SkillID   string            `json:"skill_id"`
+	ToolName  string            `json:"tool_name"`
+	Inputs    []VariableBinding `json:"inputs,omitempty"`
+	TimeoutMS int               `json:"timeout_ms,omitempty"`
 }
 
 type TriggerConfig struct {
@@ -134,6 +169,21 @@ type AgentConfig struct {
 	MCPServerIDs     []string           `json:"mcp_server_ids,omitempty"`
 	MCPToolWhitelist []string           `json:"mcp_tool_whitelist,omitempty"`
 	HITL             bool               `json:"hitl,omitempty"`
+	MemoryConfig     MemoryConfig       `json:"memory_config,omitempty"`
+	RetryConfig      RetryConfig        `json:"retry_config,omitempty"`
+	MaxToolRounds    int                `json:"max_tool_rounds,omitempty"`
+}
+
+type MemoryConfig struct {
+	Configured bool `json:"configured,omitempty"`
+	Enabled    bool `json:"enabled,omitempty"`
+	WindowSize int  `json:"window_size,omitempty"`
+}
+
+type RetryConfig struct {
+	Enabled         bool `json:"enabled,omitempty"`
+	MaxRetries      int  `json:"max_retries,omitempty"`
+	RetryIntervalMS int  `json:"retry_interval_ms,omitempty"`
 }
 
 type ValueSchema struct {
@@ -143,6 +193,7 @@ type ValueSchema struct {
 }
 
 type CodeConfig struct {
+	Operation      string                 `json:"operation,omitempty"`
 	Language       string                 `json:"language"`
 	Code           string                 `json:"code"`
 	Inputs         []VariableBinding      `json:"inputs,omitempty"`

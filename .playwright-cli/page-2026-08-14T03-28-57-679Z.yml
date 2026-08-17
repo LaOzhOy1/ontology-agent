@@ -1,0 +1,56 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - generic [ref=e3]:
+      - generic "OntoAgent" [ref=e4]: Studio
+      - generic [ref=e11]:
+        - generic [ref=e12]: 本地环境
+        - generic [ref=e15]:
+          - generic [ref=e16]: 界面语言
+          - combobox "界面语言" [ref=e17] [cursor=pointer]:
+            - option "简体中文" [selected]
+            - option "English"
+        - button "帮助文档" [ref=e18] [cursor=pointer]
+        - generic "当前用户" [ref=e22]: Z
+    - main [ref=e23]:
+      - generic [ref=e24]:
+        - generic [ref=e25]:
+          - paragraph [ref=e26]: AI APPLICATION WORKSPACE
+          - heading "工作室" [level=1] [ref=e27]
+          - paragraph [ref=e28]: 创建、编排并管理你的 AI 应用工作流。
+        - generic [ref=e29]:
+          - button "日志查询" [ref=e30] [cursor=pointer]
+          - button "创建应用" [ref=e34] [cursor=pointer]
+      - generic "应用筛选" [ref=e40]:
+        - generic [ref=e41]:
+          - generic [ref=e42]: 状态
+          - combobox "状态" [ref=e43] [cursor=pointer]:
+            - option "全部状态" [selected]
+            - option "已发布"
+            - option "草稿"
+        - generic [ref=e44]:
+          - generic [ref=e45]: 排序方式
+          - combobox "排序方式" [ref=e46] [cursor=pointer]:
+            - option "最近修改" [selected]
+            - option "名称排序"
+            - option "节点数量"
+        - generic [ref=e47]:
+          - searchbox "搜索应用" [ref=e48]
+          - generic [ref=e49]: ⌘ K
+        - generic [ref=e50]: 1 / 1 个应用
+      - article [ref=e505]:
+        - generic [ref=e511]:
+          - generic [ref=e512]:
+            - generic [ref=e513]: 默认问数 Agent
+            - generic [ref=e514]: Chatflow
+            - generic [ref=e515]: 已发布
+          - generic [ref=e516]: default-data-query-agent
+          - generic [ref=e517]: 11 个节点 · 6 个 Agent 节点 · 面向多轮对话的 AI 应用工作流。
+        - generic [ref=e518]:
+          - generic [ref=e519]: 发布于 8月13日 13:51
+          - generic [ref=e520]:
+            - button "对话" [ref=e521] [cursor=pointer]
+            - button "打开编排器" [ref=e522] [cursor=pointer]
+      - generic [ref=e73]:
+        - generic [ref=e74]: OntoAgent Engine 已连接
+        - generic [ref=e77]: 拖拽节点，构建可运行的 AI 应用
+  - text: ✓ safe danger

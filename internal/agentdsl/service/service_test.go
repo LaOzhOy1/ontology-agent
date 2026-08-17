@@ -55,6 +55,38 @@ func TestGetDefinitionAllowsHITLOnLinearSpine(t *testing.T) {
 	}
 }
 
+func TestGetDefinitionAllowsHITLInsideExclusiveIfElseBranch(t *testing.T) {
+	definition := &model.AgentDefinition{
+		ID: "conditional-hitl",
+		Nodes: []model.Node{
+			{ID: "trigger", Type: model.NodeTypeTrigger},
+			{ID: "route", Type: model.NodeTypeIfElse, IfElseConfig: &model.IfElseConfig{
+				Cases:      []model.ConditionCase{{ID: "safe", Conditions: []model.Condition{{Selector: model.Selector{"sys", "input"}, Operator: "is", Value: "safe"}}}},
+				ElseCaseID: "danger",
+			}},
+			{ID: "safe_agent", Type: model.NodeTypeAgent, AgentConfig: &model.AgentConfig{
+				Provider: "anthropic", ModelID: "m", HITL: true,
+			}},
+			{ID: "danger_agent", Type: model.NodeTypeAgent, AgentConfig: &model.AgentConfig{
+				Provider: "anthropic", ModelID: "m",
+			}},
+			{ID: "end", Type: model.NodeTypeEnd},
+		},
+		Edges: []model.Edge{
+			{From: "trigger", To: "route"},
+			{From: "route", To: "safe_agent", SourceHandle: "safe"},
+			{From: "route", To: "danger_agent", SourceHandle: "danger"},
+			{From: "safe_agent", To: "end"},
+			{From: "danger_agent", To: "end"},
+		},
+	}
+	service := New(staticDefinitionRepo{definition: definition})
+
+	if _, err := service.GetDefinition(context.Background(), "conditional-hitl"); err != nil {
+		t.Fatalf("HITL inside an exclusive If/Else branch should be allowed, got: %v", err)
+	}
+}
+
 func TestGetDefinitionRejectsHITLInParallelBranch(t *testing.T) {
 	// trigger -> {agent_a, agent_b} -> end; agent_a and agent_b run concurrently.
 	definition := &model.AgentDefinition{
@@ -115,6 +147,42 @@ func TestGetDefinitionRejectsInvalidAgentConfig(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "provider is required") {
 		t.Fatalf("error = %q, want provider is required", err.Error())
+	}
+}
+
+func TestGetDefinitionRejectsIfElseStructuredOutputSelectorWithoutSchema(t *testing.T) {
+	definition := &model.AgentDefinition{
+		ID: "missing-structured-output",
+		Nodes: []model.Node{
+			{ID: "trigger", Type: model.NodeTypeTrigger},
+			{ID: "safety", Type: model.NodeTypeAgent, AgentConfig: &model.AgentConfig{
+				Provider: "anthropic", ModelID: "m", SystemPrompt: "check", Temperature: 0.2,
+			}},
+			{ID: "route", Type: model.NodeTypeIfElse, IfElseConfig: &model.IfElseConfig{
+				Cases: []model.ConditionCase{{ID: "safe", Conditions: []model.Condition{{
+					Selector: model.Selector{"safety", "structured_output", "risk_level"},
+					Operator: "equals",
+					Value:    "safe",
+				}}}},
+				ElseCaseID: "danger",
+			}},
+			{ID: "safe_end", Type: model.NodeTypeEnd},
+		},
+		Edges: []model.Edge{
+			{From: "trigger", To: "safety"},
+			{From: "safety", To: "route"},
+			{From: "route", To: "safe_end", SourceHandle: "safe"},
+			{From: "route", To: "safe_end", SourceHandle: "danger"},
+		},
+	}
+	service := New(staticDefinitionRepo{definition: definition})
+
+	_, err := service.GetDefinition(context.Background(), "missing-structured-output")
+	if err == nil {
+		t.Fatal("GetDefinition returned nil error")
+	}
+	if !strings.Contains(err.Error(), "has not enabled structured_output") {
+		t.Fatalf("error = %q, want structured_output selector rejection", err.Error())
 	}
 }
 

@@ -16,9 +16,11 @@ import {
   countCompletedWorkflowNodes,
   findStreamingReplyNode,
   findWorkflowEndOutput,
+  workflowReplyText,
 } from "./workflow-debug-chat.js";
 import { demoModeEnabled, successfulBackendRun } from "./run-policy.js";
 import { currentLocale, setLocale, supportedLocales, t, translatePage } from "./i18n.js";
+import { readOntologyFilePair, TTLFileError } from "./ontology-files.js";
 import {
   applicationType,
   hasUICatalog,
@@ -57,7 +59,7 @@ import { createAutoSaveController } from "./auto-save.js";
 const NODE_DEFS = Object.fromEntries(
   // Keep the legacy For definition only so old drafts can render and be deleted;
   // it is deliberately absent from the palette and rejected by validation.
-  ["trigger", "agent", "code", "if_else", "for", "variable_aggregator", "assigner", "parameter_extractor", "end"].map((type) => [
+  ["trigger", "agent", "tool", "code", "if_else", "for", "variable_aggregator", "assigner", "parameter_extractor", "end"].map((type) => [
     type,
     {
       type,
@@ -81,7 +83,10 @@ const WORKFLOW_NODE_WIDTH = 208;
 const WORKFLOW_NODE_HEIGHT = 92;
 const AUTO_SAVE_DELAY_MS = 800;
 
-const API_BASE = localStorage.getItem("ontoagent.api.base") || "http://127.0.0.1:8080";
+const DEFAULT_API_BASE = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+  ? "http://127.0.0.1:8080"
+  : `${window.location.origin}/api`;
+const API_BASE = localStorage.getItem("ontoagent.api.base") || DEFAULT_API_BASE;
 const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
 const DEMO_MODE = demoModeEnabled(localStorage);
 const api = createAPI(API_BASE, API_KEY);
@@ -89,11 +94,15 @@ const api = createAPI(API_BASE, API_KEY);
 let modelProviderStatus = {};
 
 const initialState = {
-  agentId: "demo-agent",
-  agentName: "Demo Workflow",
+  agentId: "default-data-query-agent",
+  agentName: "默认问数 Agent",
   sessionId: "session-a",
   debugInput: "hello",
   failureStrategy: "fail_fast",
+  semanticBundleRef: null,
+  ontologyRef: null,
+  ontologyFile: null,
+  mappingFile: null,
   chatVariables: [],
   viewport: { x: 0, y: 0, zoom: 1 },
   nodes: [
@@ -116,9 +125,9 @@ const initialState = {
       config: {
         provider: "deepseek",
         model_id: "",
-        system_prompt: "You are a focused workflow agent. Use the input and return a concise, structured answer.",
-        temperature: 0.3,
-        skill_ids: ["current_time", "simple_calculator"],
+        system_prompt: "你是问数 Agent。使用绑定的本体和映射理解问题，并只依据工具返回的真实数据回答。",
+        temperature: 0.2,
+        skill_ids: ["ontology_sparql_generation"],
         mcp_server_ids: [],
         hitl: false,
       },
@@ -154,6 +163,8 @@ const els = {
   sortFilter: document.querySelector("#sortFilter"),
   createDialog: document.querySelector("#createDialog"),
   closeCreateDialog: document.querySelector("#closeCreateDialog"),
+  ontologyFileInput: document.querySelector("#ontologyFileInput"),
+  mappingFileInput: document.querySelector("#mappingFileInput"),
   dslFileInput: document.querySelector("#dslFileInput"),
   toast: document.querySelector("#toast"),
   backButton: document.querySelector("#backButton"),
@@ -207,6 +218,7 @@ const els = {
   configPanel: document.querySelector("#configPanel"),
   debugPanel: document.querySelector("#debugPanel"),
   workflowRunDialog: document.querySelector("#workflowRunDialog"),
+  workflowRunDialogTitle: document.querySelector("#workflowRunDialogTitle"),
   workflowRunForm: document.querySelector("#workflowRunForm"),
   closeWorkflowRunDialog: document.querySelector("#closeWorkflowRunDialog"),
   cancelWorkflowRun: document.querySelector("#cancelWorkflowRun"),
@@ -216,6 +228,8 @@ const els = {
   workflowRunAgentMeta: document.querySelector("#workflowRunAgentMeta"),
   workflowRunSessionMeta: document.querySelector("#workflowRunSessionMeta"),
   workflowChatEmpty: document.querySelector("#workflowChatEmpty"),
+  workflowChatEmptyTitle: document.querySelector("#workflowChatEmpty strong"),
+  workflowChatEmptyDescription: document.querySelector("#workflowChatEmpty p"),
   workflowChatMessages: document.querySelector("#workflowChatMessages"),
   nodeRunDialog: document.querySelector("#nodeRunDialog"),
   nodeRunForm: document.querySelector("#nodeRunForm"),
@@ -263,8 +277,10 @@ let workflowChatMessageSequence = 0;
 let workflowChatMaximized = false;
 let workflowChatPendingReplyId = null;
 let workflowChatStreamNodeId = null;
+let workflowChatMode = "debug";
 
 let agentSummaries = [];
+let pendingCreationFiles = null;
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
 let toastTimer = null;
 const storedBackendSave = storedDraft?.saveHistory?.filter((record) => record.source === "backend").at(-1);
@@ -364,7 +380,11 @@ function bindSpaceEvents() {
   els.workflowRunForm.addEventListener("submit", (event) => {
     event.preventDefault();
     state.debugInput = els.debugInput.value;
-    void runDebug();
+    if (workflowChatMode === "published") {
+      void runPublishedChat();
+    } else {
+      void runDebug();
+    }
   });
   els.debugInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -464,6 +484,17 @@ function showRunLogs(mode) {
   runLogsView.activate(mode);
 }
 
+async function showRunLogDetail(runId) {
+  closeCreateDialog();
+  closeWorkflowRunDialog();
+  closeNodeRunDialog();
+  els.logsView.classList.add("active");
+  els.spaceView.classList.remove("active");
+  els.editorView.classList.remove("active");
+  runLogsView.setAgents(agentSummaries);
+  await runLogsView.openRun(runId);
+}
+
 async function fetchAgents() {
   els.agentCountLabel.textContent = t("common.loading");
   renderAgentSkeletons();
@@ -471,10 +502,7 @@ async function fetchAgents() {
     const data = await api.listAgents();
     agentSummaries = data.agents ?? [];
   } catch (error) {
-    // Fallback so the space view still renders without a backend.
-    agentSummaries = [
-      { agent_id: "demo-agent", state: "published", node_count: 3, agent_node_count: 1, has_published: true },
-    ];
+    agentSummaries = [];
   }
   runLogsView.setAgents(agentSummaries);
   renderAgentList(els.agentSearch.value);
@@ -545,9 +573,8 @@ function renderAgentList(query) {
 }
 
 function renderAgentCard(agent) {
-  const card = document.createElement("button");
+  const card = document.createElement("article");
   card.className = "agent-card";
-  card.type = "button";
   const name = agentDisplayName(agent.agent_id);
   const published = agent.state === "published" || agent.has_published;
   const publishedAt = agent.published_at
@@ -577,7 +604,10 @@ function renderAgentCard(agent) {
     </div>
     <div class="agent-card-foot">
       <div class="agent-meta"></div>
-      <span class="agent-open"><span></span><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"></path></svg></span>
+      <div class="agent-card-actions">
+        ${published ? `<button class="button secondary agent-chat" type="button"></button>` : ""}
+        <button class="agent-open" type="button"><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>
+      </div>
     </div>
   `;
   card.querySelector(".agent-name").textContent = name;
@@ -590,9 +620,11 @@ function renderAgentCard(agent) {
     description: applicationType("chatflow").detail,
   });
   card.querySelector(".agent-meta").textContent = publishedAt ? t("space.publishedAt", { date: publishedAt }) : t("space.draftOnly");
+  if (published) card.querySelector(".agent-chat").textContent = t("space.openChat");
   card.querySelector(".agent-open span").textContent = t("space.openEditor");
 
-  card.addEventListener("click", () => openAgent(agent.agent_id));
+  card.querySelector(".agent-open").addEventListener("click", () => openAgent(agent.agent_id));
+  card.querySelector(".agent-chat")?.addEventListener("click", () => openPublishedChat(agent));
   return card;
 }
 
@@ -666,6 +698,10 @@ function renderAgentSkeletons() {
 function openCreateDialog() {
   closeWorkflowRunDialog();
   closeNodeRunDialog();
+  pendingCreationFiles = null;
+  els.ontologyFileInput.value = "";
+  els.mappingFileInput.value = "";
+  els.dslFileInput.value = "";
   els.createDialog.hidden = false;
   syncDialogBodyState();
   window.setTimeout(() => els.createDialog.querySelector("[data-create-action]")?.focus(), 0);
@@ -676,28 +712,136 @@ function closeCreateDialog() {
   syncDialogBodyState();
 }
 
-function openWorkflowRunDialog() {
+function openWorkflowRunDialog(mode = "debug") {
   if (activeRunMode === "node") return;
   if (!els.workflowRunDialog.hidden) {
     closeWorkflowRunDialog();
     return;
   }
+  workflowChatMode = mode;
   closeCreateDialog();
   closeNodeRunDialog();
+  if (workflowChatMode === "published") {
+    els.spaceView.classList.remove("active");
+    els.logsView.classList.remove("active");
+    els.editorView.classList.remove("active");
+    document.body.classList.add("published-chat-page");
+  }
   els.debugInput.value = state.debugInput;
   els.workflowRunAgentMeta.textContent = state.agentId;
   els.workflowRunSessionMeta.textContent = state.sessionId || "—";
+  els.workflowRunDialog.classList.toggle("published-chat", workflowChatMode === "published");
+  els.workflowRunDialogTitle.textContent = t(workflowChatMode === "published" ? "workflowRun.chatTitle" : "workflowRun.previewTitle");
+  if (els.workflowChatEmptyTitle) {
+    els.workflowChatEmptyTitle.textContent = t(workflowChatMode === "published" ? "workflowRun.publishedEmptyTitle" : "workflowRun.emptyTitle");
+  }
+  if (els.workflowChatEmptyDescription) {
+    els.workflowChatEmptyDescription.textContent = t(workflowChatMode === "published" ? "workflowRun.publishedEmptyDescription" : "workflowRun.emptyDescription");
+  }
+  els.debugInput.placeholder = t(workflowChatMode === "published" ? "workflowRun.publishedChatPlaceholder" : "workflowRun.chatPlaceholder");
   els.workflowRunDialog.hidden = false;
+  els.workflowRunDialog.classList.remove("is-maximized");
+  els.workflowRunDialog.setAttribute("aria-modal", "true");
   renderWorkflowDebugChat();
   syncDialogBodyState();
   window.setTimeout(() => els.debugInput.focus(), 0);
 }
 
 function closeWorkflowRunDialog() {
+  const wasPublished = workflowChatMode === "published";
   els.workflowRunDialog.hidden = true;
+  workflowChatMode = "debug";
   workflowChatMaximized = false;
-  els.workflowRunDialog.classList.remove("is-maximized");
+  els.workflowRunDialog.classList.remove("is-maximized", "published-chat");
+  els.workflowRunDialog.setAttribute("aria-modal", "false");
+  document.body.classList.remove("published-chat-page");
+  if (wasPublished) {
+    els.spaceView.classList.add("active");
+    els.logsView.classList.remove("active");
+    els.editorView.classList.remove("active");
+    fetchAgents();
+  }
   syncDialogBodyState();
+}
+
+function openPublishedChat(agent) {
+  if (!(agent.state === "published" || agent.has_published)) return;
+  closeCreateDialog();
+  closeNodeRunDialog();
+  state.agentId = agent.agent_id;
+  state.agentName = agentDisplayName(agent.agent_id);
+  state.sessionId = `session-${Date.now().toString(36).slice(-6)}`;
+  state.debugInput = "";
+  state.timeline = [];
+  nodeRunMap = {};
+  pendingResume = null;
+  resetWorkflowDebugMessages();
+  openWorkflowRunDialog("published");
+}
+
+async function runPublishedChat() {
+  if (!String(state.debugInput ?? "").trim()) return;
+  if (!state.agentId) return;
+  const runInputText = state.debugInput;
+  const runInput = parseRunInput(runInputText);
+  appendWorkflowChatMessage("user", runInputText);
+  const replyMessageId = appendWorkflowChatMessage("assistant", "", "running");
+  workflowChatPendingReplyId = replyMessageId;
+  updateWorkflowChatMessage(replyMessageId, { contentKey: "workflowRun.thinking", contentValues: {} });
+  state.debugInput = "";
+  els.debugInput.value = "";
+  pendingResume = null;
+  els.runSummary.textContent = t("run.connecting");
+  setRunBusy("workflow", true);
+  render();
+  try {
+    await streamWorkflowRun({ input: runInput, mode: "published" });
+    const failedEvent = state.timeline.find((event) => event.status === "failed");
+    if (failedEvent) {
+      const message = failedEvent.error || t("run.backendReportedFailure");
+      els.runSummary.textContent = t("run.backendFailed", { error: message });
+      updateWorkflowChatMessage(replyMessageId, {
+        content: message,
+        contentKey: "",
+        status: "failed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
+    } else if (pendingResume) {
+      updateWorkflowChatMessage(replyMessageId, {
+        content: "",
+        contentKey: "run.waitingHuman",
+        contentValues: { prompt: pendingResume.prompt },
+        status: "waiting",
+        nodeCount: workflowChatNodeCount(),
+      });
+    } else {
+      els.runSummary.textContent = t("run.backendCompleted");
+      updateWorkflowChatMessage(replyMessageId, {
+        ...workflowChatOutput(),
+        status: "completed",
+        nodeCount: workflowChatNodeCount(),
+      });
+      workflowChatPendingReplyId = null;
+      workflowChatStreamNodeId = null;
+    }
+  } catch (error) {
+    const message = error.message ?? String(error);
+    els.runSummary.textContent = t("run.backendFailed", { error: message });
+    updateWorkflowChatMessage(replyMessageId, {
+      content: message,
+      contentKey: "",
+      status: "failed",
+      nodeCount: workflowChatNodeCount(),
+    });
+    workflowChatPendingReplyId = null;
+    workflowChatStreamNodeId = null;
+  } finally {
+    setRunBusy("workflow", false);
+    hasSuccessfulWorkflowRun = successfulBackendRun(state.timeline, true, false);
+    syncActionAvailability();
+  }
 }
 
 function clearWorkflowDebugChat() {
@@ -741,6 +885,11 @@ function nodeInputVariables(node) {
   }
   if (node.type === "agent") {
     return (node.config.input_mappings ?? [])
+      .filter((binding) => binding.name && !isConstantSource(binding.source))
+      .map((binding) => ({ name: binding.name }));
+  }
+  if (node.type === "tool") {
+    return (node.config.inputs ?? [])
       .filter((binding) => binding.name && !isConstantSource(binding.source))
       .map((binding) => ({ name: binding.name }));
   }
@@ -823,6 +972,7 @@ function appendWorkflowChatMessage(role, content, status = "completed") {
     status,
     createdAt: Date.now(),
     nodeCount: 0,
+    runId: "",
   };
   workflowChatMessages.push(message);
   renderWorkflowDebugChat();
@@ -864,24 +1014,38 @@ function renderWorkflowDebugChat() {
       spinner.setAttribute("aria-hidden", "true");
       bubble.append(spinner);
     }
-    const content = document.createElement("span");
+    const content = document.createElement("div");
     content.className = "workflow-chat-content";
     if (hasStreamingContent) content.classList.add("is-typing");
     if (message.contentKey) {
       content.textContent = t(message.contentKey, message.contentValues);
+    } else if (message.role === "assistant" && message.status !== "running") {
+      content.append(renderChatMarkdown(workflowReplyText(message.content)));
     } else {
-      content.textContent = typeof message.content === "string" ? message.content : formatRunValue(message.content);
+      content.textContent = workflowReplyText(message.content) || formatRunValue(message.content);
     }
     bubble.append(content);
 
     article.append(header, bubble);
+    if (message.role === "assistant" && message.status === "waiting" && pendingResume?.runId === message.runId) {
+      article.append(renderWorkflowChatResumeControls());
+    }
     if (message.role === "assistant" && message.status !== "running" && message.nodeCount > 0) {
       const meta = document.createElement("button");
       meta.type = "button";
       meta.className = "workflow-chat-trace-link";
       meta.textContent = t("workflowRun.traceSummary", { count: message.nodeCount });
-      meta.addEventListener("click", () => {
+      meta.addEventListener("click", async () => {
+        if (message.runId) {
+          await showRunLogDetail(message.runId);
+          return;
+        }
+        const publishedTrace = workflowChatMode === "published";
         closeWorkflowRunDialog();
+        // Published chat is rendered as a full-page surface.  Closing it
+        // must return to the editor before selecting the debug trace; otherwise
+        // the debug panel is rendered while its parent view is still hidden.
+        if (publishedTrace) els.editorView.classList.add("active");
         setActiveTab("debug");
         render();
       });
@@ -890,6 +1054,43 @@ function renderWorkflowDebugChat() {
     els.workflowChatMessages.append(article);
   }
   els.workflowChatMessages.scrollTop = els.workflowChatMessages.scrollHeight;
+}
+
+function renderWorkflowChatResumeControls() {
+  const form = document.createElement("form");
+  form.className = "workflow-chat-resume-form";
+  const input = document.createElement("input");
+  input.className = "workflow-chat-resume-input";
+  input.placeholder = t("run.humanInputPlaceholder");
+  input.value = "approved";
+  const submit = document.createElement("button");
+  submit.className = "button primary compact-button";
+  submit.type = "submit";
+  submit.textContent = t("run.resume");
+  form.append(input, submit);
+
+  const options = document.createElement("div");
+  options.className = "workflow-chat-resume-options";
+  for (const option of pendingResume?.options ?? []) {
+    const optionButton = document.createElement("button");
+    optionButton.type = "button";
+    optionButton.className = "button secondary compact-button";
+    optionButton.textContent = option.label ?? option.id;
+    optionButton.addEventListener("click", async () => {
+      optionButton.disabled = true;
+      await resumeRun(pendingResume.runId, input.value, option);
+      optionButton.disabled = false;
+    });
+    options.append(optionButton);
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    await resumeRun(pendingResume.runId, input.value);
+    submit.disabled = false;
+  });
+  if (options.childElementCount > 0) form.prepend(options);
+  return form;
 }
 
 function workflowChatNodeCount() {
@@ -904,10 +1105,133 @@ function workflowChatOutput() {
   return { content: output.value, contentKey: "", contentValues: {} };
 }
 
+function renderChatMarkdown(value) {
+  const fragment = document.createDocumentFragment();
+  const text = String(value ?? "").trim();
+  if (!text) {
+    fragment.append(document.createTextNode(""));
+    return fragment;
+  }
+  const lines = text.split(/\r?\n/);
+  for (let index = 0; index < lines.length;) {
+    if (lines[index].trim() === "") {
+      index += 1;
+      continue;
+    }
+    const table = readMarkdownTable(lines, index);
+    if (table) {
+      fragment.append(table.element);
+      index = table.nextIndex;
+      continue;
+    }
+    const list = readMarkdownList(lines, index);
+    if (list) {
+      fragment.append(list.element);
+      index = list.nextIndex;
+      continue;
+    }
+    const heading = lines[index].match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      const level = String(Math.min(3, heading[1].length + 2));
+      const element = document.createElement(`h${level}`);
+      element.append(renderChatInlineMarkdown(heading[2]));
+      fragment.append(element);
+      index += 1;
+      continue;
+    }
+    const paragraphLines = [];
+    while (index < lines.length && lines[index].trim() !== "" && !readMarkdownTable(lines, index) && !readMarkdownList(lines, index)) {
+      paragraphLines.push(lines[index].trim());
+      index += 1;
+    }
+    const paragraph = document.createElement("p");
+    paragraph.append(renderChatInlineMarkdown(paragraphLines.join(" ")));
+    fragment.append(paragraph);
+  }
+  return fragment;
+}
+
+function readMarkdownTable(lines, start) {
+  if (start + 1 >= lines.length || !isMarkdownTableRow(lines[start]) || !/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[start + 1])) {
+    return null;
+  }
+  const header = splitMarkdownTableRow(lines[start]);
+  const rows = [];
+  let index = start + 2;
+  while (index < lines.length && isMarkdownTableRow(lines[index])) {
+    rows.push(splitMarkdownTableRow(lines[index]));
+    index += 1;
+  }
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const cell of header) {
+    const th = document.createElement("th");
+    th.append(renderChatInlineMarkdown(cell));
+    headerRow.append(th);
+  }
+  thead.append(headerRow);
+  const tbody = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (let cellIndex = 0; cellIndex < header.length; cellIndex += 1) {
+      const td = document.createElement("td");
+      td.append(renderChatInlineMarkdown(row[cellIndex] ?? ""));
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  return { element: table, nextIndex: index };
+}
+
+function isMarkdownTableRow(line) {
+  return line.includes("|") && splitMarkdownTableRow(line).length > 1;
+}
+
+function splitMarkdownTableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+}
+
+function readMarkdownList(lines, start) {
+  const match = lines[start].match(/^\s*(-|\d+\.)\s+(.+)$/);
+  if (!match) return null;
+  const ordered = /\d+\./.test(match[1]);
+  const list = document.createElement(ordered ? "ol" : "ul");
+  let index = start;
+  while (index < lines.length) {
+    const itemMatch = lines[index].match(/^\s*(-|\d+\.)\s+(.+)$/);
+    if (!itemMatch || (/\d+\./.test(itemMatch[1]) !== ordered)) break;
+    const item = document.createElement("li");
+    item.append(renderChatInlineMarkdown(itemMatch[2]));
+    list.append(item);
+    index += 1;
+  }
+  return { element: list, nextIndex: index };
+}
+
+function renderChatInlineMarkdown(value) {
+  const fragment = document.createDocumentFragment();
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let cursor = 0;
+  const text = String(value ?? "");
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > cursor) fragment.append(document.createTextNode(text.slice(cursor, match.index)));
+    const token = match[0];
+    const element = document.createElement(token.startsWith("**") ? "strong" : "code");
+    element.textContent = token.startsWith("**") ? token.slice(2, -2) : token.slice(1, -1);
+    fragment.append(element);
+    cursor = match.index + token.length;
+  }
+  if (cursor < text.length) fragment.append(document.createTextNode(text.slice(cursor)));
+  return fragment;
+}
+
 function appendWorkflowChatDelta(event) {
   if (!workflowChatPendingReplyId || event.node_id !== workflowChatStreamNodeId || !event.delta) return;
   const message = workflowChatMessages.find((candidate) => candidate.id === workflowChatPendingReplyId);
   if (!message || message.status !== "running") return;
+  if (!message.runId && event.run_id) message.runId = event.run_id;
   message.content = `${message.contentKey ? "" : message.content ?? ""}${event.delta}`;
   message.contentKey = "";
   message.contentValues = {};
@@ -935,15 +1259,23 @@ function resetWorkflowChatDelta(event) {
 }
 
 async function handleCreateAction(action) {
-  if (action === "import") {
-    els.dslFileInput.click();
-    return;
+  try {
+    pendingCreationFiles = await readOntologyFilePair(
+      els.ontologyFileInput.files?.[0],
+      els.mappingFileInput.files?.[0],
+    );
+    if (action === "import") {
+      els.dslFileInput.click();
+      return;
+    }
+    await flushDraftBeforeTransition();
+    resetToNewAgent(action === "template", pendingCreationFiles);
+  } catch (error) {
+    showToast(ttlFileErrorMessage(error), "error");
   }
-  await flushDraftBeforeTransition();
-  resetToNewAgent(action === "template");
 }
 
-function resetToNewAgent(fromTemplate) {
+function resetToNewAgent(fromTemplate, files) {
   const next = structuredClone(initialState);
   const suffix = Date.now().toString(36);
   next.agentId = `agent-${suffix}`;
@@ -951,6 +1283,8 @@ function resetToNewAgent(fromTemplate) {
   next.sessionId = `session-${suffix.slice(-5)}`;
   next.saveHistory = [];
   next.timeline = [];
+  next.ontologyFile = files.ontology;
+  next.mappingFile = files.mapping;
   if (!fromTemplate) {
     const agentNode = next.nodes.find((node) => node.type === "agent");
     agentNode.config.system_prompt = "";
@@ -970,6 +1304,10 @@ async function importDSLFile() {
   els.dslFileInput.value = "";
   if (!file) return;
   try {
+    const files = pendingCreationFiles ?? await readOntologyFilePair(
+      els.ontologyFileInput.files?.[0],
+      els.mappingFileInput.files?.[0],
+    );
     const parsed = JSON.parse(await file.text());
     const dsl = parsed.definition ?? parsed.dsl ?? parsed;
     validateImportedDSL(dsl);
@@ -982,6 +1320,8 @@ async function importDSLFile() {
     draftAutoSave.reset();
     resetWorkflowDebugMessages();
     applyDSLToEditor(dsl);
+    state.ontologyFile = files.ontology;
+    state.mappingFile = files.mapping;
     lastSyncedHash = null;
     selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
     closeCreateDialog();
@@ -990,8 +1330,14 @@ async function importDSLFile() {
     setDraftState("draft.importedUnsaved", "pending");
     showToast(t("draft.imported", { name: file.name }));
   } catch (error) {
-    showToast(t("draft.importFailed", { error: error.message ?? error }), "error");
+    const message = error instanceof TTLFileError ? ttlFileErrorMessage(error) : (error.message ?? error);
+    showToast(t("draft.importFailed", { error: message }), "error");
   }
+}
+
+function ttlFileErrorMessage(error) {
+  if (error instanceof TTLFileError) return t(`create.fileError.${error.code}`);
+  return t("create.fileReadFailed", { error: error?.message ?? error });
 }
 
 function validateImportedDSL(dsl) {
@@ -1027,6 +1373,7 @@ function showToast(message, variant = "") {
 }
 
 function agentDisplayName(agentId) {
+  if (agentId === "default-data-query-agent") return t("space.defaultDataQueryAgent");
   return agentId
     .split(/[-_]/)
     .filter(Boolean)
@@ -1052,6 +1399,7 @@ async function openAgent(agentId) {
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
   setDraftState(loadResult.loaded && !loadResult.requiresSync ? "draft.saved" : "editor.unsaved", loadResult.loaded && !loadResult.requiresSync ? "saved" : "");
   showEditor();
+  window.setTimeout(() => fitCanvasView(false), 0);
   if (loadResult.requiresSync) markDirty();
 }
 
@@ -1128,7 +1476,7 @@ function bindEvents() {
     markDirty({ affectsExecution: false });
   });
   els.agentIdInput.addEventListener("input", () => {
-    state.agentId = els.agentIdInput.value.trim() || "demo-agent";
+    state.agentId = els.agentIdInput.value.trim() || "default-data-query-agent";
     markDirty({ affectsExecution: false });
   });
   els.sessionIdInput.addEventListener("input", () => {
@@ -1186,9 +1534,18 @@ function defaultNodeConfig(type, nodeId) {
       model_id: defaultModelID(defaultProviderID()),
       system_prompt: "",
       temperature: 0.3,
-      skill_ids: [],
+      skill_ids: ["ontology_sparql_generation"],
       mcp_server_ids: [],
       hitl: false,
+    };
+  }
+  if (type === "tool") {
+    const skill = listSkills()[0];
+    return {
+      skill_id: skill?.id ?? "",
+      tool_name: skill?.tools?.[0]?.id ?? "",
+      inputs: [],
+      timeout_ms: 30000,
     };
   }
   if (type === "code") {
@@ -1769,6 +2126,12 @@ function renderInspector() {
     applyCollapsibleConfigGroups();
     return;
   }
+  if (selected.type === "tool") {
+    renderToolConfig(selected).forEach((section) => els.configContent.append(section));
+    appendOutputs();
+    applyCollapsibleConfigGroups();
+    return;
+  }
   if (selected.type === "code") {
     els.configContent.append(renderCodeConfig(selected));
     appendOutputs();
@@ -1810,7 +2173,6 @@ function renderInspector() {
   els.configContent.append(renderAgentStructuredOutput(selected));
   els.configContent.append(renderModelConfigSection(selected));
   els.configContent.append(renderSkillBindings(selected));
-  els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
   appendOutputs();
   applyCollapsibleConfigGroups();
@@ -1995,7 +2357,7 @@ function renderModelConfigSection(node) {
   return section;
 }
 
-function renderAgentInputMappings(node) {
+function renderInputMappings(node, configKey = "input_mappings") {
   const wrapper = document.createElement("section");
   wrapper.className = "config-group mapping-editor";
   const header = document.createElement("div");
@@ -2007,7 +2369,7 @@ function renderAgentInputMappings(node) {
   label.textContent = t("mapping.title");
   const meta = document.createElement("div");
   meta.className = "config-group-meta";
-  const inputs = node.config.input_mappings ??= [];
+  const inputs = node.config[configKey] ??= [];
   meta.textContent = t("mapping.summary", { inputs: inputs.length });
   title.append(label, meta);
   header.append(title);
@@ -2078,6 +2440,57 @@ function renderAgentInputMappings(node) {
   body.append(block);
   wrapper.append(body);
   return wrapper;
+}
+
+function renderAgentInputMappings(node) {
+  return renderInputMappings(node, "input_mappings");
+}
+
+function renderToolConfig(node) {
+  const sections = [];
+  const { section, body } = renderConfigGroup("tool.title", "tool.hint");
+  const skills = listSkills();
+
+  const skillField = document.createElement("div");
+  skillField.className = "field";
+  skillField.innerHTML = `<label>${t("tool.skill")}</label>`;
+  const skillSelect = document.createElement("select");
+  for (const skill of skills) skillSelect.append(new Option(skill.label, skill.id));
+  skillSelect.value = node.config.skill_id ?? "";
+  skillSelect.addEventListener("change", () => {
+    node.config.skill_id = skillSelect.value;
+    node.config.tool_name = skills.find((item) => item.id === skillSelect.value)?.tools?.[0]?.id ?? "";
+    markDirty();
+    renderInspector();
+  });
+  skillField.append(skillSelect);
+
+  const selectedSkill = skills.find((skill) => skill.id === node.config.skill_id);
+  const toolField = document.createElement("div");
+  toolField.className = "field";
+  toolField.innerHTML = `<label>${t("tool.tool")}</label>`;
+  const toolSelect = document.createElement("select");
+  for (const tool of selectedSkill?.tools ?? []) toolSelect.append(new Option(tool.label, tool.id));
+  toolSelect.value = node.config.tool_name ?? "";
+  toolSelect.addEventListener("change", () => {
+    node.config.tool_name = toolSelect.value;
+    markDirty();
+    renderNodes();
+  });
+  toolField.append(toolSelect);
+  if (!skills.length) toolField.append(hint(t("inspector.skillsEmpty"), "warning"));
+
+  body.append(skillField, toolField);
+  sections.push(section, renderInputMappings(node, "inputs"));
+
+  const timeoutGroup = document.createElement("section");
+  timeoutGroup.className = "config-group";
+  const timeoutBody = document.createElement("div");
+  timeoutBody.className = "config-group-body";
+  timeoutBody.append(renderNumberConfigField(node, "timeout_ms", t("tool.timeout"), 1, 120000));
+  timeoutGroup.append(timeoutBody);
+  sections.push(timeoutGroup);
+  return sections;
 }
 
 const STRUCTURED_OUTPUT_VALUE_TYPES = ["string", "number", "boolean", "list", "map", "any", "null"];
@@ -3330,6 +3743,20 @@ function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onR
     text.innerHTML = `<strong></strong><small></small>`;
     text.querySelector("strong").textContent = item.label;
     text.querySelector("small").textContent = describe(item);
+    if (Array.isArray(item.tools) && item.tools.length > 0) {
+      const tools = document.createElement("div");
+      tools.className = "capability-tools";
+      for (const tool of item.tools) {
+        const debug = document.createElement("button");
+        debug.type = "button";
+        debug.className = "button secondary capability-debug";
+        debug.textContent = t("inspector.debugTool");
+        debug.title = tool.label;
+        debug.addEventListener("click", (event) => { event.stopPropagation(); openToolDebugDialog(tool); });
+        tools.append(debug);
+      }
+      text.append(tools);
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "icon-button compact capability-remove";
@@ -3352,6 +3779,34 @@ function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onR
   requestAnimationFrame(syncFade);
   container.append(list, fade);
   return container;
+}
+
+function openToolDebugDialog(tool) {
+  const backdrop = document.createElement("div");
+  backdrop.className = "dialog-backdrop capability-picker-backdrop";
+  const panel = document.createElement("section");
+  panel.className = "capability-picker";
+  panel.innerHTML = `<div class="capability-picker-header"><h2></h2><button class="icon-button dialog-close" type="button">×</button></div><div class="capability-picker-body"><p class="muted"></p><textarea class="debug-input tool-debug-json" rows="10">{}</textarea><pre class="tool-debug-result"></pre></div><div class="capability-picker-footer"><button class="button primary tool-debug-run" type="button"></button></div>`;
+  panel.querySelector("h2").textContent = tool.label;
+  panel.querySelector("p").textContent = tool.detail || "";
+  panel.querySelector(".tool-debug-run").textContent = t("inspector.debugRunTool");
+  panel.querySelector(".dialog-close").addEventListener("click", () => backdrop.remove());
+  panel.querySelector(".tool-debug-run").addEventListener("click", async () => {
+    const output = panel.querySelector(".tool-debug-result");
+    try {
+      const args = JSON.parse(panel.querySelector(".tool-debug-json").value || "{}");
+      const result = await api.debugTool(tool.id, args, {
+        agentID: state.agentId,
+        sessionID: state.sessionId,
+        ontology: state.ontologyFile,
+        mapping: state.mappingFile,
+      });
+      output.textContent = JSON.stringify(result, null, 2);
+    } catch (error) { output.textContent = error?.message ?? String(error); }
+  });
+  backdrop.append(panel);
+  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) backdrop.remove(); });
+  document.body.append(backdrop);
 }
 
 // openCapabilityPicker shows a modal where each option is a clickable card.
@@ -3467,46 +3922,24 @@ function openCapabilityPicker({ titleKey, options, selectedIDs, describe, emptyK
 
 function renderHITLToggle(node) {
   const wrapper = document.createElement("div");
-  wrapper.className = "field";
-  wrapper.innerHTML = `<label>${t("inspector.hitl")}</label>`;
+  wrapper.className = "field hitl-field";
   const setEnabled = (enabled) => {
     node.config.hitl = enabled;
     markDirty();
     renderInspector();
   };
 
-  if (!node.config.hitl) {
-    wrapper.append(emptyState(t("inspector.hitlEmpty")));
-    const adder = document.createElement("div");
-    adder.className = "capability-adder";
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "button ghost capability-add-button";
-    add.textContent = t("inspector.enableHITL");
-    add.addEventListener("click", () => setEnabled(true));
-    adder.append(add);
-    wrapper.append(adder);
-    return wrapper;
-  }
-
-  const list = document.createElement("div");
-  list.className = "capability-list";
   const row = document.createElement("div");
-  row.className = "capability-row";
-  const text = document.createElement("span");
-  text.className = "capability-text";
-  text.innerHTML = `<strong></strong><small></small>`;
-  text.querySelector("strong").textContent = t("inspector.hitlActiveTitle");
-  text.querySelector("small").textContent = t("inspector.hitlHint");
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "icon-button compact";
-  remove.textContent = "×";
-  remove.title = t("inspector.removeHITL");
-  remove.addEventListener("click", () => setEnabled(false));
-  row.append(text, remove);
-  list.append(row);
-  wrapper.append(list);
+  row.className = "hitl-toggle-row";
+  row.innerHTML = `<span class="hitl-toggle-copy"><strong></strong><small></small></span><button type="button" class="toggle-switch" role="switch"><span></span></button>`;
+  row.querySelector("strong").textContent = t("inspector.hitl");
+  row.querySelector("small").textContent = node.config.hitl ? t("inspector.hitlActiveTitle") : t("inspector.hitlEmptyShort");
+  const toggle = row.querySelector(".toggle-switch");
+  toggle.classList.toggle("on", Boolean(node.config.hitl));
+  toggle.setAttribute("aria-checked", String(Boolean(node.config.hitl)));
+  toggle.setAttribute("aria-label", node.config.hitl ? t("inspector.removeHITL") : t("inspector.enableHITL"));
+  toggle.addEventListener("click", () => setEnabled(!node.config.hitl));
+  wrapper.append(row);
   return wrapper;
 }
 
@@ -3561,6 +3994,10 @@ async function loadAgentIntoEditor(agentId) {
     state.edges = fallback.edges;
     state.timeline = [];
     state.failureStrategy = fallback.failureStrategy;
+    state.semanticBundleRef = null;
+    state.ontologyRef = null;
+    state.ontologyFile = null;
+    state.mappingFile = null;
     state.viewport = fallback.viewport;
     return { loaded: false, requiresSync: false };
   }
@@ -3585,6 +4022,10 @@ function applyDSLToEditor(dsl) {
   }));
   state.edges = edges;
   state.failureStrategy = dsl.execution?.failure_strategy ?? "fail_fast";
+  state.semanticBundleRef = dsl.semantic_bundle_ref ?? null;
+  state.ontologyRef = dsl.ontology_ref ?? null;
+  state.ontologyFile = dsl.ontology_file ?? null;
+  state.mappingFile = dsl.mapping_file ?? null;
   state.chatVariables = normalizeChatVariables(dsl.chat_variables);
   state.viewport = normalizeViewport(dsl.viewport);
   state.timeline = [];
@@ -3722,7 +4163,7 @@ async function runDebug() {
     if (!draftSave.synced) {
       throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
     }
-    await streamBackendSse({ input: runInput });
+    await streamWorkflowRun({ input: runInput, mode: "draft" });
     backendCompleted = true;
     const failedEvent = state.timeline.find((event) => event.status === "failed");
     if (failedEvent) {
@@ -3808,7 +4249,7 @@ async function runSingleNode(nodeId, input, inputOverrides = null) {
     if (!draftSave.synced) {
       throw new Error(t("run.draftSyncRequired", { error: draftSave.error?.message ?? t("common.unknownError") }));
     }
-    await streamBackendSse({ nodeId: node.id, input, inputOverrides });
+    await streamWorkflowRun({ nodeId: node.id, input, inputOverrides, mode: "draft" });
     const result = nodeRunMap[node.id];
     if (result?.status === "success") showToast(t("run.nodeCompletedToast", { name: node.name }));
     if (result?.status === "failed") showToast(t("run.nodeFailed", { error: result.error || t("run.backendReportedFailure") }), "error");
@@ -3841,8 +4282,10 @@ function setRunBusy(mode, isBusy, nodeId = null) {
   syncActionAvailability();
 }
 
-async function streamBackendSse({ nodeId = "", input = state.debugInput, inputOverrides = null } = {}) {
-  const response = await api.streamDraftRun(state.agentId, nodeId, input, state.sessionId, inputOverrides);
+async function streamWorkflowRun({ nodeId = "", input = state.debugInput, inputOverrides = null, mode = "draft" } = {}) {
+  const response = mode === "published"
+    ? await api.streamRun(state.agentId, nodeId, input, state.sessionId, inputOverrides)
+    : await api.streamDraftRun(state.agentId, nodeId, input, state.sessionId, inputOverrides);
   await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
 }
 
@@ -3935,6 +4378,7 @@ function applyRunEvent(event) {
     updateNodeStreamingRecord(event, resetNodeTextStream);
     return;
   }
+  rememberWorkflowChatRunId(event.run_id);
   const node = state.nodes.find((candidate) => candidate.id === event.node_id);
   if (node) node.status = event.status;
   if (activeRunMode !== "node") state.timeline.push(event);
@@ -3947,7 +4391,9 @@ function applyRunEvent(event) {
     pendingResume = {
       runId: event.run_id,
       prompt: extractHumanPrompt(event),
+      options: extractHumanOptions(event),
     };
+    rememberWorkflowChatRunId(event.run_id);
   }
   render();
   if (event.status === "waiting_human") {
@@ -3977,6 +4423,14 @@ function extractHumanPrompt(event) {
   return t("run.humanConfirmation");
 }
 
+function extractHumanOptions(event) {
+  const output = event.output_json ?? event.raw?.output ?? event.output;
+  if (output && typeof output === "object" && Array.isArray(output.options)) {
+    return output.options;
+  }
+  return [];
+}
+
 function renderResumePrompt() {
   if (!pendingResume) return;
   els.runSummary.textContent = t("run.waitingHuman", { prompt: pendingResume.prompt });
@@ -3996,6 +4450,21 @@ function renderResumePrompt() {
   input.placeholder = t("run.humanInputPlaceholder");
   input.value = "approved";
 
+  const options = document.createElement("div");
+  options.className = "resume-options";
+  for (const option of pendingResume.options ?? []) {
+    const optionButton = document.createElement("button");
+    optionButton.type = "button";
+    optionButton.className = "button secondary resume-option";
+    optionButton.textContent = option.label ?? option.id;
+    optionButton.addEventListener("click", async () => {
+      optionButton.disabled = true;
+      await resumeRun(pendingResume.runId, input.value, option);
+      optionButton.disabled = false;
+    });
+    options.append(optionButton);
+  }
+
   const button = document.createElement("button");
   button.className = "button primary";
   button.type = "button";
@@ -4006,11 +4475,12 @@ function renderResumePrompt() {
     button.disabled = false;
   });
 
+  if (options.childElementCount > 0) item.append(options);
   item.append(input, button);
   els.timeline.append(item);
 }
 
-async function resumeRun(runId, humanInput) {
+async function resumeRun(runId, humanInput, option) {
   const replyMessageId = workflowChatPendingReplyId;
   const resumeTimelineStart = state.timeline.length;
   els.runSummary.textContent = t("run.resuming");
@@ -4026,7 +4496,7 @@ async function resumeRun(runId, humanInput) {
   }
   let backendCompleted = false;
   try {
-    const response = await api.resumeRun(runId, humanInput);
+    const response = await api.resumeRun(runId, humanInput, option);
     await consumeEventStream(response, (event) => applyRunEvent(normalizeRunEvent(event)));
     backendCompleted = true;
     const resumeFailure = state.timeline.slice(resumeTimelineStart).find((event) => event.status === "failed");
@@ -4120,6 +4590,12 @@ function updateNodeRunRecord(event) {
   nodeRunMap[event.node_id] = record;
 }
 
+function rememberWorkflowChatRunId(runId) {
+  if (!workflowChatPendingReplyId || !runId) return;
+  const message = workflowChatMessages.find((candidate) => candidate.id === workflowChatPendingReplyId);
+  if (message && !message.runId) message.runId = runId;
+}
+
 function loadStoredDraft() {
   try {
     const raw = localStorage.getItem("ontoagent.demo.draft");
@@ -4137,11 +4613,15 @@ function loadStoredDraft() {
         }));
         const positions = layeredLayout(dsl.nodes ?? [], edges);
         stored.payload = {
-          agentId: stored.payload.agent_id ?? dsl.id ?? "demo-agent",
-          agentName: stored.payload.agent_name ?? agentDisplayName(dsl.id ?? "demo-agent"),
+          agentId: stored.payload.agent_id ?? dsl.id ?? "default-data-query-agent",
+          agentName: stored.payload.agent_name ?? agentDisplayName(dsl.id ?? "default-data-query-agent"),
           sessionId: stored.payload.session_id ?? "session-a",
           debugInput: "hello",
           failureStrategy: dsl.execution?.failure_strategy ?? "fail_fast",
+          semanticBundleRef: dsl.semantic_bundle_ref ?? null,
+          ontologyRef: dsl.ontology_ref ?? null,
+          ontologyFile: dsl.ontology_file ?? null,
+          mappingFile: dsl.mapping_file ?? null,
           chatVariables: normalizeChatVariables(dsl.chat_variables),
           nodes: (dsl.nodes ?? []).map((node) => ({
             id: node.id,
@@ -4259,6 +4739,7 @@ function orderedRunnableNodes() {
 function sampleInput(node) {
   if (node.type === "trigger") return { input: state.debugInput || "debug" };
   if (node.type === "agent") return { provider: node.config.provider, model_id: node.config.model_id };
+  if (node.type === "tool") return { skill_id: node.config.skill_id, tool_name: node.config.tool_name };
   if (node.type === "code") return { input: parseRunInput(state.debugInput) };
   if (node.type === "if_else") return { cases: node.config.cases.length };
   return { previous_status: "success" };
@@ -4292,6 +4773,7 @@ function parseRunInput(value) {
 function sampleOutput(node) {
   if (node.type === "trigger") return { accepted: true };
   if (node.type === "agent") return { message: "Simulated model response", temperature: node.config.temperature };
+  if (node.type === "tool") return { content: "simulated", data: {} };
   if (node.type === "code") return Object.fromEntries(Object.keys(node.config.outputs ?? { result: {} }).map((key) => [key, "simulated"]));
   if (node.type === "if_else") return { result: true, selected_case_id: node.config.cases[0]?.id ?? node.config.else_case_id };
   return { completed: true };
@@ -4309,6 +4791,7 @@ function nodeDetail(node) {
   if (node.type === "agent") {
     return `${node.config.provider ?? "deepseek"} · ${node.config.model_id || t("model.unconfigured")}`;
   }
+  if (node.type === "tool") return `${node.config.skill_id || "—"} · ${node.config.tool_name || "—"}`;
   if (node.type === "code") return `${node.config.language} · ${Object.keys(node.config.outputs ?? {}).length} ${t("code.outputCount")}`;
   if (node.type === "if_else") return t("ifElse.caseCount", { count: node.config.cases?.length ?? 0 });
   if (node.type === "variable_aggregator") return t("aggregator.variableCount", { count: node.config.variables?.length ?? 0 });
@@ -4638,14 +5121,14 @@ function setCanvasZoom(nextZoom) {
   markDirty({ affectsExecution: false });
 }
 
-function fitCanvasView() {
+function fitCanvasView(persist = true) {
   state.viewport = fitViewport(
     state.nodes,
     { width: els.canvas.clientWidth, height: els.canvas.clientHeight },
     { width: WORKFLOW_NODE_WIDTH, height: WORKFLOW_NODE_HEIGHT },
   );
   renderViewport();
-  markDirty({ affectsExecution: false });
+  if (persist) markDirty({ affectsExecution: false });
 }
 
 function onCanvasKeyDown(event) {

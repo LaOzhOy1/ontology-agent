@@ -1,7 +1,11 @@
 // Package dto defines Agent runtime transfer objects.
 package dto
 
-import "time"
+import (
+	"time"
+
+	ontologymodel "ontofly/internal/ontology/model"
+)
 
 // AgentConfig contains model adapter settings for one agent node.
 type AgentConfig struct {
@@ -14,14 +18,22 @@ type AgentConfig struct {
 	MCPServerIDs     []string
 	MCPToolWhitelist []string
 	HITL             bool
+	MemoryEnabled    bool
+	MemoryConfigured bool
+	MemoryWindowSize int
+	RetryEnabled     bool
+	MaxRetries       int
+	RetryIntervalMS  int
+	MaxToolRounds    int
 }
 
 // Message contains one conversational turn passed to a model adapter.
 type Message struct {
-	Role       string `json:"role"`
-	Content    string `json:"content"`
-	ToolCallID string `json:"tool_call_id,omitempty"`
-	ToolName   string `json:"tool_name,omitempty"`
+	Role             string `json:"role"`
+	Content          string `json:"content"`
+	ReasoningContent string `json:"reasoning_content,omitempty"`
+	ToolCallID       string `json:"tool_call_id,omitempty"`
+	ToolName         string `json:"tool_name,omitempty"`
 	// ToolArguments preserves the assistant function-call payload for exact
 	// OpenAI-compatible round trips after the tool result is appended.
 	ToolArguments map[string]any `json:"tool_arguments,omitempty"`
@@ -76,11 +88,38 @@ type TextDeltaHandler func(delta string)
 // before the next model round starts.
 type TextResetHandler func()
 
+// OntologyDocument is one trusted Turtle artifact supplied by the published
+// Agent definition rather than by model-generated tool arguments.
+type OntologyDocument struct {
+	FileName string
+	Content  string
+	SHA256   string
+}
+
+// ToolRuntimeContext carries immutable resources into local tool handlers.
+type ToolRuntimeContext struct {
+	AgentID               string
+	SessionID             string
+	SemanticBundleID      string
+	SemanticBundleVersion string
+	Ontology              *OntologyDocument
+	Mapping               *OntologyDocument
+	Capabilities          *ontologymodel.CapabilityCatalog
+}
+
 // Suspension carries the runtime state captured when an agent node pauses for human input.
 type Suspension struct {
-	Messages    []Message
-	PendingTool ToolCall
-	HumanPrompt string
+	Messages     []Message
+	PendingTool  ToolCall
+	HumanPrompt  string
+	HumanOptions []HumanOption
+}
+
+type HumanOption struct {
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	Value          any    `json:"value,omitempty"`
+	AllowTextInput bool   `json:"allow_text_input,omitempty"`
 }
 
 // RunAgentRequest asks the runtime service to execute one agent node.
@@ -90,6 +129,7 @@ type RunAgentRequest struct {
 	SessionID      string
 	Input          string
 	Config         AgentConfig
+	ToolRuntime    ToolRuntimeContext
 	ResponseFormat *ResponseFormat
 	OnTextDelta    TextDeltaHandler
 	OnTextReset    TextResetHandler
@@ -117,6 +157,7 @@ type ResumeAgentRequest struct {
 	Input          string
 	HumanInput     string
 	Config         AgentConfig
+	ToolRuntime    ToolRuntimeContext
 	Messages       []Message
 	PendingTool    ToolCall
 	ResponseFormat *ResponseFormat

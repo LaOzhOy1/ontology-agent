@@ -129,6 +129,22 @@ func TestRunAgentDispatchesToolCalls(t *testing.T) {
 	}
 }
 
+func TestRunAgentPreservesReasoningContentAcrossToolRounds(t *testing.T) {
+	adapter := &reasoningToolLoopAdapter{}
+	service := New(adapter, nil, &recordingSkillDispatcher{})
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID: "run-reasoning", NodeID: "agent", Input: "query",
+		Config: dto.AgentConfig{Provider: "anthropic", ModelID: "test-model", SkillIDs: []string{"inspect_ontology"}},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "final answer" || !adapter.sawReasoning {
+		t.Fatalf("response = %#v, saw reasoning = %v", response, adapter.sawReasoning)
+	}
+}
+
 func TestRunAgentResetsStreamedTextBetweenToolRounds(t *testing.T) {
 	adapter := &toolLoopAdapter{streamText: true}
 	service := New(adapter, nil, &recordingSkillDispatcher{})
@@ -210,6 +226,29 @@ func (a *recordingAdapter) Invoke(ctx context.Context, request dto.InvokeRequest
 type toolLoopAdapter struct {
 	requests   []dto.InvokeRequest
 	streamText bool
+}
+
+type reasoningToolLoopAdapter struct {
+	requests     int
+	sawReasoning bool
+}
+
+func (a *reasoningToolLoopAdapter) Invoke(_ context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {
+	a.requests++
+	if a.requests == 1 {
+		return &dto.RunAgentResponse{
+			Think: "inspect first",
+			ToolCalls: []dto.ToolCall{{
+				ID: "call-1", Name: "inspect_ontology", Arguments: map[string]any{"question": "query"},
+			}},
+		}, nil
+	}
+	for _, message := range request.Messages {
+		if message.Role == "assistant" && message.ToolCallID == "call-1" && message.ReasoningContent == "inspect first" {
+			a.sawReasoning = true
+		}
+	}
+	return &dto.RunAgentResponse{Text: "final answer"}, nil
 }
 
 func (a *toolLoopAdapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.RunAgentResponse, error) {

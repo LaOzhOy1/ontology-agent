@@ -99,6 +99,28 @@ func TestDefinitionValidatesParameterExtractor(t *testing.T) {
 	}
 }
 
+func TestDefinitionValidatesToolNode(t *testing.T) {
+	definition := &model.AgentDefinition{
+		ID: "tool",
+		Nodes: []model.Node{
+			{ID: "trigger", Type: model.NodeTypeTrigger},
+			{ID: "tool", Type: model.NodeTypeTool, ToolConfig: &model.ToolConfig{
+				SkillID: "input_safety", ToolName: "check_input_safety",
+				Inputs: []model.VariableBinding{{Name: "input", Selector: model.Selector{"sys", "input"}}},
+			}},
+			{ID: "end", Type: model.NodeTypeEnd},
+		},
+		Edges: []model.Edge{{From: "trigger", To: "tool"}, {From: "tool", To: "end"}},
+	}
+	if _, err := New(staticDefinitionRepo{definition: definition}).GetDefinition(context.Background(), "tool"); err != nil {
+		t.Fatalf("valid tool rejected: %v", err)
+	}
+	definition.Nodes[1].ToolConfig.ToolName = ""
+	if _, err := New(staticDefinitionRepo{definition: definition}).GetDefinition(context.Background(), "tool"); err == nil {
+		t.Fatal("tool without tool_name accepted")
+	}
+}
+
 func TestDefinitionValidatesAssignerAgainstChatVariables(t *testing.T) {
 	base := func() *model.AgentDefinition {
 		return &model.AgentDefinition{

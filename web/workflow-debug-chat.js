@@ -18,6 +18,17 @@ export function findWorkflowEndOutput(timeline = [], nodes = []) {
   return { found: true, value: completed.output_json };
 }
 
+export function workflowReplyText(value) {
+  if (value === undefined || value === null || value === "") return "";
+  if (typeof value === "string") return value;
+  if (typeof value !== "object") return String(value);
+  for (const key of ["output", "answer", "text", "result"]) {
+    const nested = value[key];
+    if (typeof nested === "string" && nested.trim() !== "") return nested;
+  }
+  return JSON.stringify(value, null, 2);
+}
+
 // Incremental model text is a valid preview only for the canonical linear
 // Trigger -> Agent -> End chatflow. Every richer topology waits for the
 // completed End event so nested or transformed output cannot leak into chat.

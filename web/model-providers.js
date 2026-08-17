@@ -38,6 +38,16 @@ export function modelSelectionNeedsReconciliation(config) {
   return !provider.models.some((model) => model.id === config?.model_id);
 }
 
+// SYSTEM_PROMPT_FIELD is rendered independently of the provider catalog so the
+// prompt editor stays available even when model discovery fails and
+// providerFields returns an empty list.
+export const SYSTEM_PROMPT_FIELD = {
+  key: "system_prompt",
+  labelKey: "model.systemPrompt",
+  type: "textarea",
+  placeholderKey: "model.systemPromptPlaceholder",
+};
+
 export function providerFields(providerID, modelID) {
   const provider = getModelProvider(providerID);
   if (!provider) return [];
@@ -48,12 +58,6 @@ export function providerFields(providerID, modelID) {
       labelKey: "model.model",
       type: "select",
       options: provider.models.map((model) => model.id),
-    },
-    {
-      key: "system_prompt",
-      labelKey: "model.systemPrompt",
-      type: "textarea",
-      placeholderKey: "model.systemPromptPlaceholder",
     },
   ];
   const temperature = selectedModel?.parameters?.temperature;

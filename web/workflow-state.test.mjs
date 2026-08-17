@@ -76,6 +76,27 @@ test("typed node configs serialize without a shared flat config", () => {
   assert.equal(serialized.code_config.result_variable, "items");
 });
 
+test("tool config and semantic bundle serialize as typed DSL", () => {
+  const config = normalizeNodeConfig({
+    type: "tool",
+    tool_config: {
+      skill_id: "input_safety",
+      tool_name: "check_input_safety",
+      inputs: [{ name: "input", source: "variable", selector: ["sys", "input"] }],
+      timeout_ms: 15000,
+    },
+  });
+  const serialized = toDslNode({ id: "safety", type: "tool", x: 10, y: 20, config });
+  assert.deepEqual(serialized.tool_config, config);
+
+  const payload = draftPayload({
+    agentId: "bundle-agent", agentName: "Bundle", sessionId: "session", failureStrategy: "fail_fast",
+    semanticBundleRef: { bundle_id: "enterprise-query", version: "1.2.0" },
+    viewport: {}, chatVariables: [], nodes: [], edges: [],
+  });
+  assert.deepEqual(payload.dsl.semantic_bundle_ref, { bundle_id: "enterprise-query", version: "1.2.0" });
+});
+
 test("trigger defaults the user message to the #query input variable", () => {
   const config = normalizeNodeConfig({ type: "trigger", config: {} });
   assert.deepEqual(config, { input_variable: "#query", input_type: "string" });
@@ -99,6 +120,44 @@ test("draft edges preserve If/Else source handles", () => {
   assert.equal(payload.dsl.edges[0].source_handle, "yes");
   assert.deepEqual(payload.dsl.viewport, { x: -125, y: 48, zoom: 1.25 });
   assert.deepEqual(payload.dsl.nodes[1].position, { x: 10, y: 0 });
+});
+
+test("drafts persist the ontology and mapping files read during Agent creation", () => {
+  const payload = draftPayload({
+    agentId: "ontology-agent",
+    agentName: "Ontology Agent",
+    sessionId: "session",
+    ontologyFile: { file_name: "ontology.ttl", content: "ontology", media_type: "text/turtle", sha256: "abc" },
+    mappingFile: { file_name: "mapping.ttl", content: "mapping", media_type: "text/turtle", sha256: "def" },
+    nodes: [
+      { id: "start", type: "trigger", x: 0, y: 0, config: {} },
+      { id: "end", type: "end", x: 10, y: 0, config: {} },
+    ],
+    edges: [{ source: "start", target: "end" }],
+  });
+  assert.equal(payload.dsl.ontology_file.file_name, "ontology.ttl");
+  assert.equal(payload.dsl.ontology_file.content, "ontology");
+  assert.equal(payload.dsl.mapping_file.file_name, "mapping.ttl");
+  assert.equal(payload.dsl.mapping_file.sha256, "def");
+});
+
+test("drafts preserve a published ontology registry reference", () => {
+  const payload = draftPayload({
+    agentId: "registry-agent",
+    agentName: "Registry Agent",
+    sessionId: "session",
+    ontologyRef: { namespace: "default", ontology_id: "business", version: "2" },
+    nodes: [
+      { id: "start", type: "trigger", x: 0, y: 0, config: {} },
+      { id: "end", type: "end", x: 10, y: 0, config: {} },
+    ],
+    edges: [{ source: "start", target: "end" }],
+  });
+  assert.deepEqual(payload.dsl.ontology_ref, {
+    namespace: "default",
+    ontology_id: "business",
+    version: "2",
+  });
 });
 
 test("If/Else normalization keeps a variable comparison selector", () => {

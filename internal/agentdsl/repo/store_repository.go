@@ -81,6 +81,24 @@ func (r *StoreRepository) GetDraft(ctx context.Context, agentID string) (*model.
 	return nil, fmt.Errorf("draft agent definition %q not found", agentID)
 }
 
+// DraftExists reports whether an Agent already has an editable draft.
+func (r *StoreRepository) DraftExists(ctx context.Context, agentID string) (bool, error) {
+	_ = ctx
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	store, err := r.loadLocked()
+	if err != nil {
+		return false, err
+	}
+	for _, record := range store.Records {
+		if record.AgentID == agentID && record.State == model.DefinitionStateDraft {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // UpdateDraft overwrites the draft definition. Concurrent writes use last-writer-wins semantics.
 func (r *StoreRepository) UpdateDraft(ctx context.Context, agentID string, definition model.AgentDefinition) error {
 	_ = ctx

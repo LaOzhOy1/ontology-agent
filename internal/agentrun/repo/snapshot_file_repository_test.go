@@ -21,6 +21,7 @@ func TestSnapshotFileRepositorySurvivesReopen(t *testing.T) {
 		HumanPrompt:      "approve?",
 		Messages: []model.SnapshotMessage{
 			{Role: "user", Content: "hello"},
+			{Role: "assistant", ReasoningContent: "need approval", ToolCallID: "call-1", ToolName: "human_handoff", ToolArguments: map[string]any{"prompt": "approve?"}},
 		},
 		PendingTool: model.SnapshotToolCall{Name: "human_handoff"},
 		Outputs: map[string]any{
@@ -47,8 +48,12 @@ func TestSnapshotFileRepositorySurvivesReopen(t *testing.T) {
 	if loaded.DefinitionSource != model.DefinitionSourceDraft {
 		t.Fatalf("definition source = %q, want draft", loaded.DefinitionSource)
 	}
-	if loaded.HumanPrompt != "approve?" || len(loaded.Messages) != 1 {
+	if loaded.HumanPrompt != "approve?" || len(loaded.Messages) != 2 {
 		t.Fatalf("loaded snapshot lost fields: %#v", loaded)
+	}
+	toolMessage := loaded.Messages[1]
+	if toolMessage.ReasoningContent != "need approval" || toolMessage.ToolArguments["prompt"] != "approve?" {
+		t.Fatalf("loaded snapshot lost tool round-trip fields: %#v", toolMessage)
 	}
 	codeOutput, ok := loaded.Outputs["code"].(map[string]any)
 	if !ok || len(codeOutput["tags"].([]any)) != 2 || loaded.RouteHandles["route"] != "qualified" {

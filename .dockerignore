@@ -1,0 +1,6 @@
+.git
+.playwright-cli
+.env
+*.log
+docs
+report

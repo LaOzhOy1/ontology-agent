@@ -35,6 +35,9 @@ export function nodeOutputSuggestions(node) {
   } else if (node.type === "code") {
     const outputs = node.config?.outputs ?? {};
     for (const [name, schema] of Object.entries(outputs)) appendSchemaSuggestions(suggestions, [node.id, name], schema);
+  } else if (node.type === "tool") {
+    suggestions.push({ selector: [node.id, "content"], type: "string" });
+    suggestions.push({ selector: [node.id, "data"], type: "any" });
   } else if (node.type === "if_else") {
     suggestions.push({ selector: [node.id, "result"], type: "boolean" });
     suggestions.push({ selector: [node.id, "selected_case_id"], type: "string" });

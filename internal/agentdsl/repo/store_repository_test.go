@@ -19,6 +19,14 @@ func TestStoreRepositoryPublishAndRollback(t *testing.T) {
 	}
 	repo := NewStoreRepository(storePath, seedPath)
 	ctx := context.Background()
+	exists, err := repo.DraftExists(ctx, "demo-agent")
+	if err != nil || !exists {
+		t.Fatalf("DraftExists(demo-agent) = %v, %v; want true, nil", exists, err)
+	}
+	exists, err = repo.DraftExists(ctx, "missing-agent")
+	if err != nil || exists {
+		t.Fatalf("DraftExists(missing-agent) = %v, %v; want false, nil", exists, err)
+	}
 
 	published, err := repo.GetDefinition(ctx, "demo-agent")
 	if err != nil {

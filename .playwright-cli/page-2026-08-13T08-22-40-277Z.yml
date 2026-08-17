@@ -1,0 +1,28 @@
+- dialog [ref=e78]:
+  - banner [ref=e79]:
+    - generic [ref=e80]:
+      - generic [ref=e81]: WORKFLOW CHAT
+      - heading "对话" [level=2] [ref=e82]
+    - generic [ref=e83]:
+      - button "新对话" [ref=e84] [cursor=pointer]
+      - button "最大化" [ref=e87] [cursor=pointer]
+      - button "关闭" [ref=e90] [cursor=pointer]
+  - generic [ref=e93]:
+    - generic [ref=e94]:
+      - generic [ref=e95]: 应用
+      - strong [ref=e96]: default-data-query-agent
+    - generic [ref=e97]:
+      - generic [ref=e98]: 会话
+      - strong [ref=e99]: session-r930qo
+  - generic [ref=e100]:
+    - generic [ref=e101]:
+      - strong [ref=e105]: 你好，我是你的问数助手
+      - paragraph [ref=e106]: 请输入你的问题，我会根据已发布的本体和数据为你查询并整理结果。
+    - log [ref=e107]
+  - generic [ref=e108]:
+    - generic [ref=e109]: 工作流输入
+    - textbox "工作流输入" [active] [ref=e110]:
+      - /placeholder: 输入你的问题，Enter 发送，Shift + Enter 换行
+    - generic [ref=e111]:
+      - generic [ref=e112]: 该内容将作为开始节点的输入。
+      - button "发送" [ref=e113] [cursor=pointer]

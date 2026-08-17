@@ -5,6 +5,7 @@ import {
   countCompletedWorkflowNodes,
   findStreamingReplyNode,
   findWorkflowEndOutput,
+  workflowReplyText,
 } from "./workflow-debug-chat.js";
 
 test("workflow chat replies with the End output instead of a later parallel event", () => {
@@ -22,6 +23,12 @@ test("workflow chat recognizes an End node when a legacy event omits node_type",
   const nodes = [{ id: "finish", type: "end" }];
 
   assert.deepEqual(findWorkflowEndOutput(timeline, nodes), { found: true, value: ["a", "b"] });
+});
+
+test("workflow chat renders common wrapped output fields as assistant text", () => {
+  assert.equal(workflowReplyText({ output: "**注册资本**：4114113.182" }), "**注册资本**：4114113.182");
+  assert.equal(workflowReplyText({ answer: "done" }), "done");
+  assert.match(workflowReplyText({ value: 1 }), /"value": 1/);
 });
 
 test("workflow chat reports missing End output and counts settled nodes once", () => {

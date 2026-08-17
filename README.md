@@ -13,21 +13,21 @@ make run
 The default API key is `dev-api-key`, configured in `configs/app.json`.
 
 ```sh
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+curl -N -X POST http://127.0.0.1:8080/agents/default-data-query-agent/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
-  -d '{"input":"hello"}'
+  -d '{"input":"查询蓝象智联的注册资本"}'
 ```
 
 Session memory:
 
 ```sh
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+curl -N -X POST http://127.0.0.1:8080/agents/default-data-query-agent/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
   -d '{"session_id":"session-a","input":"remember that the release is Friday"}'
 
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+curl -N -X POST http://127.0.0.1:8080/agents/default-data-query-agent/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
   -d '{"session_id":"session-a","input":"what did I say?"}'
@@ -36,7 +36,7 @@ curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
 Published single-node execution:
 
 ```sh
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/nodes/agent/run \
+curl -N -X POST http://127.0.0.1:8080/agents/default-data-query-agent/nodes/data_query/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
   -d '{"input":"hello"}'
@@ -46,12 +46,12 @@ Draft workflow and single-node debugging use separate routes so editor changes
 can be tested without publishing them first:
 
 ```sh
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/draft/run \
+curl -N -X POST http://127.0.0.1:8080/agents/default-data-query-agent/draft/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
   -d '{"input":"hello"}'
 
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/draft/nodes/agent/run \
+curl -N -X POST http://127.0.0.1:8080/agents/default-data-query-agent/draft/nodes/data_query/run \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
   -d '{"input":"hello"}'
@@ -73,44 +73,58 @@ curl -s http://127.0.0.1:8080/sessions/session-a/messages \
 Draft and publish:
 
 ```sh
-curl -s http://127.0.0.1:8080/agents/demo-agent/draft \
+curl -s http://127.0.0.1:8080/agents/default-data-query-agent/draft \
   -H 'X-API-Key: dev-api-key'
 
-curl -s -X POST http://127.0.0.1:8080/agents/demo-agent/publish \
+curl -s -X POST http://127.0.0.1:8080/agents/default-data-query-agent/publish \
   -H 'X-API-Key: dev-api-key'
 
-curl -s http://127.0.0.1:8080/agents/demo-agent/versions \
+curl -s http://127.0.0.1:8080/agents/default-data-query-agent/versions \
   -H 'X-API-Key: dev-api-key'
 ```
 
-Skill call through the explicit demo-only local tool loop:
+The default Agent binds the `ontology_query` Skill bundle. Its tool loop follows
+the OntoBiz question-answering boundary:
+
+`resolve_entity → inspect_ontology → query_ontology`. The first tool performs
+enterprise-name disambiguation, the second searches the Agent-bound TBox/R2RML
+pair, and the third validates then executes a read-only, filtered, limited
+SPARQL query through Ontop. Set the environment documented in `.env.example`.
+
+Ontology publication is a separate trusted ingest stage. `POST /ontologies/ingest`
+accepts the TBox and R2RML pair, removes every caller-supplied `isMapped`
+assertion, derives trusted class markers only from `rr:class`, writes the
+sanitized Turtle to a versioned named graph, embeds all named classes and
+properties, and compiles a deterministic Query Capability Catalog from the
+OWL/RDFS structure and R2RML bindings. The catalog normalizes terms, source
+bindings, subject-template parameters, direct projections, and executable
+`parentTriplesMap` join paths. It is persisted as `capabilities.json` in the
+same immutable artifact version, and the registry records its counts and hash.
 
 ```sh
-ONTOAGENT_DEMO_MODE=true make run
-
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
+curl -X POST http://127.0.0.1:8080/ontologies/ingest \
   -H 'X-API-Key: dev-api-key' \
   -H 'Content-Type: application/json' \
-  -d '{"input":"what time is it now?"}'
+  --data-binary @ontology-ingest.json
 
-curl -N -X POST http://127.0.0.1:8080/agents/demo-agent/run \
-  -H 'X-API-Key: dev-api-key' \
-  -H 'Content-Type: application/json' \
-  -d '{"input":"calculate 2*3"}'
+curl -s 'http://127.0.0.1:8080/ontologies?namespace=default' \
+  -H 'X-API-Key: dev-api-key'
+
+curl -s 'http://127.0.0.1:8080/ontologies/<ontology_id>/capabilities?namespace=default&version=1' \
+  -H 'X-API-Key: dev-api-key'
 ```
 
-Parallel fan-out/fan-in example:
-
-```sh
-ONTOAGENT_AGENT_DSL_PATH=examples/agent_parallel.json make run
-
-curl -N -X POST http://127.0.0.1:8080/agents/parallel-agent/run \
-  -H 'X-API-Key: dev-api-key' \
-  -H 'Content-Type: application/json' \
-  -d '{"input":"hello"}'
-```
-
-The parallel example uses `execution.failure_strategy` in the DSL. Supported values are `fail_fast` and `best_effort`.
+The ingest request contains `namespace`, `ontology_id`, `version`, `title`,
+`ontology`, and `mapping`; each artifact uses `file_name`, `media_type`,
+`content`, and optional `sha256`. Local development stores the registry,
+named graphs, trusted artifacts, and vectors under `/tmp`. Setting
+`ONTOLOGY_GRAPH_STORE_ENDPOINT`, `ONTOLOGY_OPENSEARCH_ENDPOINT`, and
+`ONTOLOGY_EMBEDDING_ENDPOINT` switches the pipeline to the Neptune Graph Store
+protocol, an OpenSearch HNSW index, and an OpenAI-compatible embedding service.
+IAM-protected AWS endpoints should be exposed through a SigV4-signing proxy.
+Ontology versions published before the capability compiler was introduced are
+not mutated in place; import them as a new version to create the compiled
+catalog.
 
 Execution trace:
 
@@ -122,7 +136,7 @@ curl -s http://127.0.0.1:8080/runs/<run_id>/trace \
 Run logs and call-chain detail:
 
 ```sh
-curl -s 'http://127.0.0.1:8080/logs/runs?agent_id=demo-agent&status=completed&page=1&page_size=20' \
+curl -s 'http://127.0.0.1:8080/logs/runs?agent_id=default-data-query-agent&status=completed&page=1&page_size=20' \
   -H 'X-API-Key: dev-api-key'
 
 curl -s http://127.0.0.1:8080/logs/runs/<run_id> \
@@ -151,6 +165,12 @@ The landing page exposes **Search logs**. Trace search remains available inside 
 - `DEEPSEEK_MODEL`
 - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (used only by the provider selected in `LLM_PROVIDER`)
 - `ONTOAGENT_DOTENV_PATH` (loads a shared external dotenv without copying secrets)
+- `ONTOAGENT_ENTITY_MATCH_BASE_URL`, `ONTOAGENT_ENTITY_MATCH_PATH`, `ENTITY_MATCH_API_KEY`
+- `ONTOP_BASE_URL`, `ONTOP_QUERY_PATH`, `ONTOP_TOKEN`, `ONTOP_USERNAME`, `ONTOP_PASSWORD`, `ONTOP_TIMEOUT_SECONDS`
+- `ONTOLOGY_REGISTRY_STORE_PATH`, `ONTOLOGY_ARTIFACT_STORE_PATH`, `ONTOLOGY_GRAPH_STORE_PATH`, `ONTOLOGY_VECTOR_STORE_PATH`
+- `ONTOLOGY_GRAPH_BASE_URI`, `ONTOLOGY_GRAPH_STORE_ENDPOINT`, `ONTOLOGY_GRAPH_STORE_TOKEN`, `ONTOLOGY_GRAPH_STORE_USERNAME`, `ONTOLOGY_GRAPH_STORE_PASSWORD`
+- `ONTOLOGY_OPENSEARCH_ENDPOINT`, `ONTOLOGY_OPENSEARCH_TOKEN`, `ONTOLOGY_OPENSEARCH_USERNAME`, `ONTOLOGY_OPENSEARCH_PASSWORD`, `ONTOLOGY_VECTOR_INDEX`
+- `ONTOLOGY_EMBEDDING_ENDPOINT`, `ONTOLOGY_EMBEDDING_API_KEY`, `ONTOLOGY_EMBEDDING_MODEL`, `ONTOLOGY_IS_MAPPED_URI`
 
 Provider metadata is loaded from `configs/model_providers/*.yaml`. These manifests are the only source for model IDs, defaults, capabilities, parameter ranges, environment variable names, and discovery filters. The Web editor consumes `GET /model-providers` and does not maintain a second model catalog.
 
@@ -165,42 +185,14 @@ Session memory defaults to a local JSONL file at `/tmp/ontofly-session-messages.
 - M1: HTTP run API, API key auth, static DSL loading, single-node debug, SSE node events.
 - M2: session memory with full-history replay, session messages API, file fallback, and Postgres repository.
 - M3: parallel DAG scheduling with fan-out/fan-in, `max_parallel_nodes`, `fail_fast`, and `best_effort`.
-- M4: Skill registry/dispatcher, bound-skill enforcement, local `current_time` and `simple_calculator` handlers, proxy handler skeleton, and local tool loop.
-- M5: MCP tool integration. A client pool starts one stdio JSON-RPC MCP server per configured id, merges its tools with Skills into one tool set for the model (with an optional per-agent tool whitelist), and routes each tool call back to its source.
-- M6: HITL suspend/resume. The built-in `human_handoff` skill suspends the tool loop, the run snapshot (messages + pending tool + graph progress) is persisted to disk, and `POST /runs/{run_id}/resume` continues from the snapshot under the same `run_id`. HITL on a node that can run in a parallel branch is rejected at DSL validation time.
+- M4: Skill bundles inject reusable instructions and expose owned tools with bound-skill enforcement. The production bundle is `ontology_query` (`resolve_entity`, `inspect_ontology`, `query_ontology`).
+- M5: MCP client-pool infrastructure remains available for real integrations, but no mock MCP server is registered or seeded.
+- M6: HITL suspend/resume infrastructure remains available to real handlers; no mock handoff Skill is registered.
 - M7: local draft/publish/archive/rollback store and HTTP APIs. Production runtime reads the published DSL; dedicated draft debug routes read the current draft, including after HITL resume.
 - M8: node-level trace persistence and `GET /runs/{run_id}/trace`, backed by the same events streamed over SSE (including `waiting_human` and ordered Agent LLM/Skill/MCP invocation details).
 - M9: run-scoped structured variables and typed Code / If-Else / For nodes. Selectors are shared across node types, branch edges use deterministic `source_handle` routing, and For bodies aggregate isolated per-item outputs in input order.
 - M10: run-level log aggregation and query APIs, application/status/time/node filters, and a bilingual PortAI-inspired Result / Details / Trace workbench backed by persisted node events.
-
-### MCP tools (M5)
-
-`configs/app.json` ships a `demo` MCP server implemented in Go (`cmd/mcpdemo`, tools: `echo`, `system_time`) so the MCP path runs with no external dependencies. Bind it on an agent node via `mcp_server_ids` (see `examples/agent_mcp.json`):
-
-```sh
-ONTOAGENT_AGENT_DSL_PATH=examples/agent_mcp.json make run
-
-curl -N -X POST http://127.0.0.1:8080/agents/mcp-agent/run \
-  -H 'X-API-Key: dev-api-key' -H 'Content-Type: application/json' \
-  -d '{"input":"echo hello from mcp"}'
-```
-
-### HITL suspend/resume (M6)
-
-```sh
-ONTOAGENT_AGENT_DSL_PATH=examples/agent_hitl.json make run
-
-# 1) Trigger a suspend. The stream ends with a waiting_human event; note the run_id.
-curl -N -X POST http://127.0.0.1:8080/agents/hitl-agent/run \
-  -H 'X-API-Key: dev-api-key' -H 'Content-Type: application/json' \
-  -d '{"input":"please approve the delete"}'
-
-# 2) Resume with human input (works even after restarting the process,
-#    because the snapshot is persisted to snapshot_store_path).
-curl -N -X POST http://127.0.0.1:8080/runs/<run_id>/resume \
-  -H 'X-API-Key: dev-api-key' -H 'Content-Type: application/json' \
-  -d '{"human_input":"approved"}'
-```
+- M11: two-stage ontology publication with registry/version lifecycle, caller `isMapped` stripping, server-derived R2RML markers, versioned named graphs, class/property embeddings, local development stores, and Neptune/OpenSearch-compatible HTTP adapters. Agent DSLs can bind `ontology_ref` and prefer the published trusted artifacts at runtime.
 
 ## Web
 
@@ -211,6 +203,8 @@ make web
 ```
 
 Then open `http://127.0.0.1:5173`. It calls `http://127.0.0.1:8080` by default. The editor supports simplified Chinese and English and stores the selected locale in the browser. Draft edits auto-save after an 800ms debounce with hash deduplication and serialized writes; debugging and publishing wait for backend synchronization. The model configuration panel and localized capability descriptions require their backend catalogs. Debug runs expose backend errors instead of silently simulating success. See [`docs/development/draft-lifecycle.md`](docs/development/draft-lifecycle.md) for the complete lifecycle contract.
+
+Creating an Agent requires two Turtle inputs: an ontology TBox and an R2RML mapping containing `rr:TriplesMap`. The Web editor reads the pair before creation and stores it as `ontology_file` and `mapping_file` in the Agent DSL. Each embedded file includes its original file name, `text/turtle` media type, content, and SHA-256 digest; each file is limited to 20 MiB.
 
 For an explicit UI-only demo fallback, set `localStorage.setItem("ontoagent.demo.mode", "true")`. Simulated runs are labeled as local, never count as a successful debug run, and cannot unlock publishing. Remove the key or set it to `"false"` for normal development.
 

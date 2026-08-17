@@ -25,6 +25,12 @@ type SkillDispatcher interface {
 	Dispatch(ctx context.Context, request skilldto.DispatchRequest) (*skilldto.DispatchResponse, error)
 }
 
+// SkillInstructionProvider supplies non-callable workflow guidance for Skill bundles.
+// It is optional so custom test and extension dispatchers remain compatible.
+type SkillInstructionProvider interface {
+	InstructionsAllowed(ctx context.Context, allowedSkillIDs []string) (string, error)
+}
+
 // MCPTools lists and calls tools exposed by bound MCP servers.
 type MCPTools interface {
 	ListTools(ctx context.Context, serverID string) ([]MCPTool, error)
@@ -96,6 +102,10 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 		return nil, err
 	}
 
+	request.Config, err = s.configWithSkillInstructions(ctx, request.Config)
+	if err != nil {
+		return nil, err
+	}
 	messages, err := s.buildMessages(ctx, request)
 	if err != nil {
 		return nil, err
@@ -106,6 +116,7 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 	}
 	response, err := s.runToolLoop(
 		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
+		toSkillRuntime(request.ToolRuntime),
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
 	)
@@ -127,6 +138,10 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 	if err != nil {
 		return nil, err
 	}
+	request.Config, err = s.configWithSkillInstructions(ctx, request.Config)
+	if err != nil {
+		return nil, err
+	}
 	tools, routes, err := s.boundTools(ctx, request.Config)
 	if err != nil {
 		return nil, err
@@ -143,6 +158,7 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 
 	response, err := s.runToolLoop(
 		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
+		toSkillRuntime(request.ToolRuntime),
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
 	)
@@ -215,12 +231,17 @@ func (s *Service) runToolLoop(
 	messages []dto.Message,
 	tools []dto.ToolDefinition,
 	routes map[string]toolRoute,
+	toolRuntime skilldto.RuntimeContext,
 	responseFormat *dto.ResponseFormat,
 	onTextDelta dto.TextDeltaHandler,
 	onTextReset dto.TextResetHandler,
 ) (*dto.RunAgentResponse, error) {
 	invocations := []dto.Invocation{}
-	for round := 0; round < maxToolRounds; round++ {
+	roundLimit := config.MaxToolRounds
+	if roundLimit <= 0 {
+		roundLimit = maxToolRounds
+	}
+	for round := 0; round < roundLimit; round++ {
 		modelStartedAt := time.Now().UTC()
 		response, err := adapter.Invoke(ctx, dto.InvokeRequest{
 			RunID:          runID,
@@ -280,11 +301,12 @@ func (s *Service) runToolLoop(
 
 			// Record the assistant's tool-call turn before executing it.
 			messages = append(messages, dto.Message{
-				Role:          "assistant",
-				Content:       "tool_call:" + toolCall.Name,
-				ToolCallID:    toolCall.ID,
-				ToolName:      toolCall.Name,
-				ToolArguments: toolCall.Arguments,
+				Role:             "assistant",
+				Content:          "tool_call:" + toolCall.Name,
+				ReasoningContent: response.Think,
+				ToolCallID:       toolCall.ID,
+				ToolName:         toolCall.Name,
+				ToolArguments:    toolCall.Arguments,
 			})
 
 			if route.mcp {
@@ -311,6 +333,7 @@ func (s *Service) runToolLoop(
 				AllowedSkillIDs: config.SkillIDs,
 				Name:            toolCall.Name,
 				Arguments:       toolCall.Arguments,
+				Runtime:         toolRuntime,
 			})
 			if err != nil {
 				return nil, err
@@ -326,9 +349,10 @@ func (s *Service) runToolLoop(
 					Suspended:   true,
 					Invocations: append([]dto.Invocation(nil), invocations...),
 					Suspension: &dto.Suspension{
-						Messages:    append([]dto.Message(nil), messages...),
-						PendingTool: toolCall,
-						HumanPrompt: result.HumanPrompt,
+						Messages:     append([]dto.Message(nil), messages...),
+						PendingTool:  toolCall,
+						HumanPrompt:  result.HumanPrompt,
+						HumanOptions: toAgentHumanOptions(result.HumanOptions),
 					},
 				}, nil
 			}
@@ -343,7 +367,42 @@ func (s *Service) runToolLoop(
 			})
 		}
 	}
-	return nil, fmt.Errorf("tool loop exceeded %d rounds", maxToolRounds)
+	return nil, fmt.Errorf("tool loop exceeded %d rounds", roundLimit)
+}
+
+func (s *Service) configWithSkillInstructions(ctx context.Context, config dto.AgentConfig) (dto.AgentConfig, error) {
+	provider, ok := s.skillDispatcher.(SkillInstructionProvider)
+	if !ok || len(config.SkillIDs) == 0 {
+		return config, nil
+	}
+	instructions, err := provider.InstructionsAllowed(ctx, config.SkillIDs)
+	if err != nil {
+		return dto.AgentConfig{}, err
+	}
+	if strings.TrimSpace(instructions) == "" {
+		return config, nil
+	}
+	config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n[Bound Skill Instructions]\n" + instructions
+	return config, nil
+}
+
+func toSkillRuntime(runtime dto.ToolRuntimeContext) skilldto.RuntimeContext {
+	result := skilldto.RuntimeContext{
+		AgentID: runtime.AgentID, SessionID: runtime.SessionID,
+		SemanticBundleID: runtime.SemanticBundleID, SemanticBundleVersion: runtime.SemanticBundleVersion,
+		Capabilities: runtime.Capabilities,
+	}
+	if runtime.Ontology != nil {
+		result.Ontology = &skilldto.OntologyDocument{
+			FileName: runtime.Ontology.FileName, Content: runtime.Ontology.Content, SHA256: runtime.Ontology.SHA256,
+		}
+	}
+	if runtime.Mapping != nil {
+		result.Mapping = &skilldto.OntologyDocument{
+			FileName: runtime.Mapping.FileName, Content: runtime.Mapping.Content, SHA256: runtime.Mapping.SHA256,
+		}
+	}
+	return result
 }
 
 func responseFormatForRound(responseFormat *dto.ResponseFormat, tools []dto.ToolDefinition) *dto.ResponseFormat {
@@ -363,7 +422,7 @@ func (s *Service) adapterFor(provider string) (Adapter, error) {
 }
 
 func (s *Service) buildMessages(ctx context.Context, request dto.RunAgentRequest) ([]dto.Message, error) {
-	if request.SessionID == "" || s.sessionMemory == nil {
+	if (request.Config.MemoryConfigured && !request.Config.MemoryEnabled) || request.SessionID == "" || s.sessionMemory == nil {
 		return []dto.Message{
 			{
 				Role:    sessionmodel.RoleUser,
@@ -374,6 +433,14 @@ func (s *Service) buildMessages(ctx context.Context, request dto.RunAgentRequest
 	history, err := s.sessionMemory.ListMessages(ctx, request.SessionID)
 	if err != nil {
 		return nil, err
+	}
+	window := request.Config.MemoryWindowSize
+	if window <= 0 {
+		window = 6
+	}
+	maxMessages := window * 2
+	if len(history) > maxMessages {
+		history = history[len(history)-maxMessages:]
 	}
 	messages := make([]dto.Message, 0, len(history)+1)
 	for _, message := range history {
@@ -408,6 +475,17 @@ func (s *Service) persistTurn(ctx context.Context, sessionID string, input strin
 		return err
 	}
 	return nil
+}
+
+func toAgentHumanOptions(options []skilldto.HumanOption) []dto.HumanOption {
+	if len(options) == 0 {
+		return nil
+	}
+	result := make([]dto.HumanOption, len(options))
+	for i, option := range options {
+		result[i] = dto.HumanOption{ID: option.ID, Label: option.Label, Value: option.Value, AllowTextInput: option.AllowTextInput}
+	}
+	return result
 }
 
 func toSet(values []string) map[string]bool {

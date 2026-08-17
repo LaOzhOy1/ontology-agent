@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	observabilitymodel "ontofly/internal/observability/model"
+	workflowdto "ontofly/internal/workflow/dto"
 )
 
 // ResumeHandler serves POST /runs/{run_id}/resume for HITL continuation.
@@ -21,7 +22,8 @@ func NewResumeHandler(service WorkflowService, apiKey string) *ResumeHandler {
 }
 
 type resumeRequest struct {
-	HumanInput string `json:"human_input"`
+	HumanInput string                  `json:"human_input"`
+	Option     workflowdto.HumanOption `json:"option,omitempty"`
 }
 
 // ServeHTTP handles a resume request and streams the continued run over SSE.
@@ -52,7 +54,7 @@ func (h *ResumeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	events, err := h.service.Resume(r.Context(), runID, request.HumanInput)
+	events, err := h.service.Resume(r.Context(), runID, workflowdto.ResumeRequest{HumanInput: request.HumanInput, Option: request.Option})
 	if err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

@@ -12,8 +12,49 @@ import (
 	agentrundto "ontofly/internal/agentrun/dto"
 	agentrunmodel "ontofly/internal/agentrun/model"
 	observabilitymodel "ontofly/internal/observability/model"
+	ontologymodel "ontofly/internal/ontology/model"
+	skilldto "ontofly/internal/skill/dto"
 	workflowdto "ontofly/internal/workflow/dto"
 )
+
+func TestOntologyToolRuntimePrefersPublishedRegistryArtifacts(t *testing.T) {
+	store := &recordingOntologyArtifactStore{bundle: &ontologymodel.ArtifactBundle{
+		Namespace: "default", OntologyID: "business", Version: "2",
+		Ontology:     ontologymodel.TTLFile{FileName: "trusted.ttl", Content: "trusted ontology", SHA256: "trusted-hash"},
+		Mapping:      ontologymodel.TTLFile{FileName: "trusted-mapping.ttl", Content: "trusted mapping", SHA256: "mapping-hash"},
+		Capabilities: &ontologymodel.CapabilityCatalog{SchemaVersion: "1", Capabilities: []ontologymodel.QueryCapability{{ID: "capability:test"}}},
+	}}
+	service := New(nil, nil, nil).WithOntologyArtifacts(store)
+	runtime, err := service.ontologyToolRuntime(context.Background(), "agent", "session", &agentdsldto.AgentDefinition{
+		OntologyRef:  &agentdsldto.OntologyReference{Namespace: "default", OntologyID: "business", Version: "2"},
+		OntologyFile: &agentdsldto.TTLFile{FileName: "legacy.ttl", Content: "legacy"},
+		MappingFile:  &agentdsldto.TTLFile{FileName: "legacy-mapping.ttl", Content: "legacy"},
+	})
+	if err != nil {
+		t.Fatalf("ontologyToolRuntime returned error: %v", err)
+	}
+	if runtime.Ontology == nil || runtime.Ontology.Content != "trusted ontology" || runtime.Mapping.Content != "trusted mapping" {
+		t.Fatalf("runtime = %#v", runtime)
+	}
+	if runtime.Capabilities == nil || len(runtime.Capabilities.Capabilities) != 1 || runtime.Capabilities.Capabilities[0].ID != "capability:test" {
+		t.Fatalf("runtime capabilities = %#v", runtime.Capabilities)
+	}
+	if store.namespace != "default" || store.ontologyID != "business" || store.version != "2" {
+		t.Fatalf("resolved key = %s/%s@%s", store.namespace, store.ontologyID, store.version)
+	}
+}
+
+type recordingOntologyArtifactStore struct {
+	bundle                         *ontologymodel.ArtifactBundle
+	namespace, ontologyID, version string
+}
+
+func (s *recordingOntologyArtifactStore) GetArtifacts(
+	_ context.Context, namespace, ontologyID, version string,
+) (*ontologymodel.ArtifactBundle, error) {
+	s.namespace, s.ontologyID, s.version = namespace, ontologyID, version
+	return s.bundle, nil
+}
 
 func TestRunExecutesLinearChain(t *testing.T) {
 	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
@@ -51,6 +92,49 @@ func TestRunExecutesLinearChain(t *testing.T) {
 		if event.RunID != collected[0].RunID {
 			t.Fatalf("run id = %q, want %q", event.RunID, collected[0].RunID)
 		}
+	}
+}
+
+func TestRunExecutesToolNodeWithoutAgent(t *testing.T) {
+	dispatcher := &recordingWorkflowSkillDispatcher{response: &skilldto.DispatchResponse{
+		Content: `{"risk_level":"safe"}`,
+		Data:    map[string]any{"risk_level": "safe"},
+	}}
+	definition := &agentdsldto.AgentDefinition{
+		ID:                "tool-agent",
+		SemanticBundleRef: &agentdsldto.SemanticBundleReference{BundleID: "enterprise-query", Version: "1.2.0"},
+		Nodes: []agentdsldto.Node{
+			{ID: "trigger", Type: agentdsldto.NodeTypeTrigger},
+			{ID: "safety", Type: agentdsldto.NodeTypeTool, ToolConfig: &agentdsldto.ToolConfig{
+				SkillID: "input_safety", ToolName: "check_input_safety",
+				Inputs: []agentdsldto.VariableBinding{{Name: "input", Selector: agentdsldto.Selector{"sys", "input"}}},
+			}},
+			{ID: "end", Type: agentdsldto.NodeTypeEnd},
+		},
+		Edges: []agentdsldto.Edge{{From: "trigger", To: "safety"}, {From: "safety", To: "end"}},
+	}
+	service := New(staticDSLReader{definition: definition}, nil, nil).WithSkillDispatcher(dispatcher)
+	events, err := service.Run(context.Background(), definition.ID, workflowdto.RunRequest{Input: "hello", SessionID: "session-a"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	completed := findEvent(collected, "safety", observabilitymodel.EventStatusCompleted)
+	if completed == nil {
+		t.Fatalf("tool completion missing: %#v", collected)
+	}
+	output, ok := completed.Output.(map[string]any)
+	if !ok || output["content"] == nil || output["data"].(map[string]any)["risk_level"] != "safe" {
+		t.Fatalf("tool output = %#v", completed.Output)
+	}
+	if dispatcher.request.Name != "check_input_safety" || dispatcher.request.AllowedSkillIDs[0] != "input_safety" {
+		t.Fatalf("dispatch request = %#v", dispatcher.request)
+	}
+	if dispatcher.request.Arguments["input"] != "hello" {
+		t.Fatalf("tool arguments = %#v", dispatcher.request.Arguments)
+	}
+	if dispatcher.request.Runtime.SemanticBundleID != "enterprise-query" || dispatcher.request.Runtime.SemanticBundleVersion != "1.2.0" {
+		t.Fatalf("runtime bundle = %#v", dispatcher.request.Runtime)
 	}
 }
 
@@ -511,7 +595,7 @@ func TestResumeInterpolatesSystemPromptPlaceholders(t *testing.T) {
 	}}
 	service := New(dslReader, agentRunner, nil).WithSnapshotStore(store)
 
-	events, err := service.Resume(context.Background(), "run-1", "looks good")
+	events, err := service.Resume(context.Background(), "run-1", workflowdto.ResumeRequest{HumanInput: "looks good"})
 	if err != nil {
 		t.Fatalf("Resume returned error: %v", err)
 	}
@@ -521,6 +605,52 @@ func TestResumeInterpolatesSystemPromptPlaceholders(t *testing.T) {
 	if agentRunner.lastResumeRequest.Config.SystemPrompt != want {
 		t.Fatalf("resumed system prompt = %q, want %q", agentRunner.lastResumeRequest.Config.SystemPrompt, want)
 	}
+}
+
+func TestResumeAgentPreservesStructuredOutputContract(t *testing.T) {
+	definition := validWorkflowDefinition()
+	definition.Nodes[1].AgentConfig.StructuredOutput = agentdsldto.StructuredOutput{
+		Enabled: true,
+		Schema: agentdsldto.ValueSchema{
+			Type:       "map",
+			Properties: map[string]agentdsldto.ValueSchema{"answer": {Type: "string"}},
+		},
+	}
+	agentRunner := &recordingAgentRunner{responseText: `{"answer":"ok"}`}
+	store := &staticSnapshotStore{snapshot: &agentrunmodel.RunSnapshot{
+		RunID:          "run-structured-resume",
+		AgentID:        "demo-agent",
+		State:          agentrunmodel.RunStateWaitingHuman,
+		SuspendedNode:  "agent",
+		Input:          "question",
+		CompletedNodes: []string{"trigger"},
+		Outputs:        map[string]any{"trigger": "question"},
+	}}
+	service := New(staticDSLReader{definition: definition}, agentRunner, nil).WithSnapshotStore(store)
+
+	events, err := service.Resume(context.Background(), "run-structured-resume", workflowdto.ResumeRequest{HumanInput: "approved"})
+	if err != nil {
+		t.Fatalf("Resume returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	if agentRunner.lastResumeRequest.ResponseFormat == nil || agentRunner.lastResumeRequest.ResponseFormat.JSONSchema == nil {
+		t.Fatal("resumed agent did not receive its structured response format")
+	}
+	for _, event := range collected {
+		if event.NodeID != "agent" || event.Status != observabilitymodel.EventStatusCompleted {
+			continue
+		}
+		output, ok := event.Output.(map[string]any)
+		if !ok || output["text"] != `{"answer":"ok"}` {
+			t.Fatalf("resumed output = %#v", event.Output)
+		}
+		structured, ok := output["structured_output"].(map[string]any)
+		if !ok || structured["answer"] != "ok" {
+			t.Fatalf("resumed structured output = %#v", output["structured_output"])
+		}
+		return
+	}
+	t.Fatal("resumed agent completion event was not emitted")
 }
 
 func TestDraftDebugRunsUseDraftDefinition(t *testing.T) {
@@ -631,6 +761,16 @@ func TestRunRecordsTraceEvents(t *testing.T) {
 type staticDSLReader struct {
 	definition *agentdsldto.AgentDefinition
 	draft      *agentdsldto.AgentDefinition
+}
+
+type recordingWorkflowSkillDispatcher struct {
+	request  skilldto.DispatchRequest
+	response *skilldto.DispatchResponse
+}
+
+func (d *recordingWorkflowSkillDispatcher) Dispatch(_ context.Context, request skilldto.DispatchRequest) (*skilldto.DispatchResponse, error) {
+	d.request = request
+	return d.response, nil
 }
 
 type validatingDraftReader struct {

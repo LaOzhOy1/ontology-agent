@@ -92,6 +92,8 @@ func TestDeepSeekAdapterAssemblesStreamedToolCall(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: " +
+			`{"choices":[{"delta":{"reasoning_content":"inspect ontology first"}}]}` + "\n\n"))
+		_, _ = w.Write([]byte("data: " +
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"current_","arguments":"{\"zone\":"}}]}}]}` + "\n\n"))
 		_, _ = w.Write([]byte("data: " +
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"time","arguments":"\"UTC\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\n"))
@@ -115,6 +117,63 @@ func TestDeepSeekAdapterAssemblesStreamedToolCall(t *testing.T) {
 	}
 	if response.ToolCalls[0].Arguments["zone"] != "UTC" {
 		t.Fatalf("tool arguments = %#v", response.ToolCalls[0].Arguments)
+	}
+	if response.Think != "inspect ontology first" || response.FinishReason != "tool_calls" {
+		t.Fatalf("tool-call metadata = %#v", response)
+	}
+}
+
+func TestDeepSeekV4AdapterReturnsReasoningContentOnToolRoundTrip(t *testing.T) {
+	requestCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestCount++
+		var request openAIChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if requestCount == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","reasoning_content":"I need the ontology","tool_calls":[{"id":"call-1","type":"function","function":{"name":"inspect_ontology","arguments":"{\"question\":\"revenue\"}"}}]}}]}`))
+			return
+		}
+		if len(request.Messages) != 3 {
+			t.Fatalf("second request messages = %#v", request.Messages)
+		}
+		assistant := request.Messages[1]
+		if assistant.Role != "assistant" || assistant.ReasoningContent != "I need the ontology" || len(assistant.ToolCalls) != 1 {
+			t.Fatalf("assistant round trip = %#v", assistant)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	first, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:   dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-v4-flash"},
+		Messages: []dto.Message{{Role: "user", Content: "revenue"}},
+		Tools:    []dto.ToolDefinition{{Name: "inspect_ontology", Parameters: map[string]any{"type": "object"}}},
+	})
+	if err != nil {
+		t.Fatalf("first Invoke returned error: %v", err)
+	}
+	if first.Think != "I need the ontology" || len(first.ToolCalls) != 1 {
+		t.Fatalf("first response = %#v", first)
+	}
+
+	second, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config: dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-v4-flash"},
+		Messages: []dto.Message{
+			{Role: "user", Content: "revenue"},
+			{Role: "assistant", ReasoningContent: first.Think, ToolCallID: "call-1", ToolName: "inspect_ontology", ToolArguments: first.ToolCalls[0].Arguments},
+			{Role: "tool", Content: "ontology terms", ToolCallID: "call-1", ToolName: "inspect_ontology"},
+		},
+		Tools: []dto.ToolDefinition{{Name: "inspect_ontology", Parameters: map[string]any{"type": "object"}}},
+	})
+	if err != nil {
+		t.Fatalf("second Invoke returned error: %v", err)
+	}
+	if second.Text != "done" {
+		t.Fatalf("second response = %#v", second)
 	}
 }
 

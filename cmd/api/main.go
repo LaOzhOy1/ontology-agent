@@ -26,9 +26,13 @@ import (
 	observabilityhandler "ontofly/internal/observability/handler"
 	observabilityrepo "ontofly/internal/observability/repo"
 	observabilityservice "ontofly/internal/observability/service"
+	ontologyhandler "ontofly/internal/ontology/handler"
+	ontologyrepo "ontofly/internal/ontology/repo"
+	ontologyservice "ontofly/internal/ontology/service"
 	sessionhandler "ontofly/internal/session/handler"
 	sessionrepo "ontofly/internal/session/repo"
 	sessionservice "ontofly/internal/session/service"
+	skillhandler "ontofly/internal/skill/handler"
 	skillservice "ontofly/internal/skill/service"
 	"ontofly/internal/uicatalog"
 	workflowhandler "ontofly/internal/workflow/handler"
@@ -39,26 +43,33 @@ import (
 
 // Config contains process startup settings.
 type Config struct {
-	Addr                string                            `json:"addr"`
-	APIKey              string                            `json:"api_key"`
-	AgentDSLPath        string                            `json:"agent_dsl_path"`
-	DefinitionStorePath string                            `json:"definition_store_path"`
-	SessionStorePath    string                            `json:"session_store_path"`
-	ChatVarStorePath    string                            `json:"chat_var_store_path"`
-	TraceStorePath      string                            `json:"trace_store_path"`
-	SnapshotStorePath   string                            `json:"snapshot_store_path"`
-	PostgresDSN         string                            `json:"postgres_dsn"`
-	MaxParallelNodes    int                               `json:"max_parallel_nodes"`
-	MCPServers          []agentrunservice.MCPServerConfig `json:"mcp_servers"`
-	SeedDSLExtraPaths   []string                          `json:"seed_dsl_paths"`
-	ModelProviderPath   string                            `json:"model_provider_path"`
-	UICatalogPath       string                            `json:"ui_catalog_path"`
-	DemoMode            bool                              `json:"demo_mode"`
+	Addr                        string                            `json:"addr"`
+	APIKey                      string                            `json:"api_key"`
+	AgentDSLPath                string                            `json:"agent_dsl_path"`
+	DefinitionStorePath         string                            `json:"definition_store_path"`
+	SessionStorePath            string                            `json:"session_store_path"`
+	ChatVarStorePath            string                            `json:"chat_var_store_path"`
+	TraceStorePath              string                            `json:"trace_store_path"`
+	SnapshotStorePath           string                            `json:"snapshot_store_path"`
+	PostgresDSN                 string                            `json:"postgres_dsn"`
+	MaxParallelNodes            int                               `json:"max_parallel_nodes"`
+	MCPServers                  []agentrunservice.MCPServerConfig `json:"mcp_servers"`
+	SeedDSLExtraPaths           []string                          `json:"seed_dsl_paths"`
+	ModelProviderPath           string                            `json:"model_provider_path"`
+	UICatalogPath               string                            `json:"ui_catalog_path"`
+	DemoMode                    bool                              `json:"demo_mode"`
+	OntologyRegistryStorePath   string                            `json:"ontology_registry_store_path"`
+	OntologyArtifactStorePath   string                            `json:"ontology_artifact_store_path"`
+	OntologyGraphStorePath      string                            `json:"ontology_graph_store_path"`
+	OntologyVectorStorePath     string                            `json:"ontology_vector_store_path"`
+	OntologyGraphBaseURI        string                            `json:"ontology_graph_base_uri"`
+	OntologyVectorIndex         string                            `json:"ontology_vector_index"`
+	OntologyEmbeddingDimensions int                               `json:"ontology_embedding_dimensions"`
 }
 
 // SeedDSLPaths returns the DSL files used to seed the store on first run. The
 // primary AgentDSLPath comes first so it remains the runtime default, followed
-// by any extra demo agents so the space listing is non-empty.
+// by any explicitly configured additional seed definitions.
 func (c Config) SeedDSLPaths() []string {
 	paths := []string{c.AgentDSLPath}
 	paths = append(paths, c.SeedDSLExtraPaths...)
@@ -116,7 +127,7 @@ func main() {
 	chatVarService := chatvarservice.New(chatVarRepo)
 	traceRepo := observabilityrepo.NewFileRepository(config.TraceStorePath)
 	traceService := observabilityservice.New(traceRepo)
-	skillService := skillservice.NewDefault()
+	skillService := skillservice.NewStrictOntologySkills(skillservice.OntologyToolConfigFromEnv())
 	if err := uiCatalog.ValidateBindings(skillService.IDs(), mcpServerIDs(config.MCPServers)); err != nil {
 		log.Error(ctx, "validate ui catalog bindings failed", "error", err)
 		os.Exit(1)
@@ -141,6 +152,7 @@ func main() {
 	for _, provider := range providerRegistry.Providers() {
 		agentService.WithAdapter(provider.ID(), provider)
 	}
+	ontologyService := buildOntologyService(config)
 	snapshotRepo := agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
 	workflowService := workflowservice.NewWithConfig(
 		dslService,
@@ -148,7 +160,7 @@ func main() {
 		log,
 		config.MaxParallelNodes,
 		traceService,
-	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService)
+	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService).WithOntologyArtifacts(ontologyService).WithSkillDispatcher(skillService)
 	workflowHandler := workflowhandler.New(workflowService, config.APIKey)
 	resumeHandler := workflowhandler.NewResumeHandler(workflowService, config.APIKey)
 	agentDSLHandler := agentdslhandler.New(dslService, config.APIKey)
@@ -156,10 +168,15 @@ func main() {
 	traceHandler := observabilityhandler.New(traceService, config.APIKey)
 	modelHandler := modelprovider.NewModelHandler(config.APIKey, providerRegistry)
 	uiCatalogHandler := uicatalog.NewHandler(config.APIKey, uiCatalog)
+	skillDebugHandler := skillhandler.New(skillService, config.APIKey)
+	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey)
 
 	mux := http.NewServeMux()
 	mux.Handle("/model-providers", modelHandler)
 	mux.Handle("/ui-catalog", uiCatalogHandler)
+	mux.Handle("/tools/debug", skillDebugHandler)
+	mux.Handle("/ontologies", ontologyHandler)
+	mux.Handle("/ontologies/", ontologyHandler)
 	mux.Handle("/agents", agentDSLHandler) // GET /agents lists the space's agents.
 	mux.Handle("/agents/", routeAgentRequests(workflowHandler, agentDSLHandler))
 	mux.Handle("/sessions/", sessionHandler)
@@ -232,18 +249,25 @@ func loadDotEnv(path string) error {
 
 func loadConfig(path string) (Config, error) {
 	config := Config{
-		Addr:                ":8080",
-		APIKey:              "dev-api-key",
-		AgentDSLPath:        "examples/agent_linear.json",
-		DefinitionStorePath: "/tmp/ontofly-agent-definitions.json",
-		SessionStorePath:    "/tmp/ontofly-session-messages.jsonl",
-		ChatVarStorePath:    "/tmp/ontofly-chat-variables.jsonl",
-		TraceStorePath:      "/tmp/ontofly-trace-events.jsonl",
-		SnapshotStorePath:   "/tmp/ontofly-run-snapshots.json",
-		PostgresDSN:         "",
-		MaxParallelNodes:    4,
-		ModelProviderPath:   "configs/model_providers",
-		UICatalogPath:       "configs/ui_catalog.json",
+		Addr:                        ":8080",
+		APIKey:                      "dev-api-key",
+		AgentDSLPath:                "examples/default_data_query_agent.json",
+		DefinitionStorePath:         "/tmp/ontofly-agent-definitions.json",
+		SessionStorePath:            "/tmp/ontofly-session-messages.jsonl",
+		ChatVarStorePath:            "/tmp/ontofly-chat-variables.jsonl",
+		TraceStorePath:              "/tmp/ontofly-trace-events.jsonl",
+		SnapshotStorePath:           "/tmp/ontofly-run-snapshots.json",
+		PostgresDSN:                 "",
+		MaxParallelNodes:            4,
+		ModelProviderPath:           "configs/model_providers",
+		UICatalogPath:               "configs/ui_catalog.json",
+		OntologyRegistryStorePath:   "/tmp/ontofly-ontology-registry.json",
+		OntologyArtifactStorePath:   "/tmp/ontofly-ontology-artifacts",
+		OntologyGraphStorePath:      "/tmp/ontofly-ontology-graphs",
+		OntologyVectorStorePath:     "/tmp/ontofly-ontology-vectors.json",
+		OntologyGraphBaseURI:        "http://ontofly.dev/graphs",
+		OntologyVectorIndex:         "ontofly-ontology-embeddings",
+		OntologyEmbeddingDimensions: 64,
 	}
 
 	data, err := os.ReadFile(path)
@@ -283,6 +307,24 @@ func loadConfig(path string) (Config, error) {
 	if value := os.Getenv("ONTOAGENT_POSTGRES_DSN"); value != "" {
 		config.PostgresDSN = value
 	}
+	if value := os.Getenv("ONTOLOGY_REGISTRY_STORE_PATH"); value != "" {
+		config.OntologyRegistryStorePath = value
+	}
+	if value := os.Getenv("ONTOLOGY_ARTIFACT_STORE_PATH"); value != "" {
+		config.OntologyArtifactStorePath = value
+	}
+	if value := os.Getenv("ONTOLOGY_GRAPH_STORE_PATH"); value != "" {
+		config.OntologyGraphStorePath = value
+	}
+	if value := os.Getenv("ONTOLOGY_VECTOR_STORE_PATH"); value != "" {
+		config.OntologyVectorStorePath = value
+	}
+	if value := os.Getenv("ONTOLOGY_GRAPH_BASE_URI"); value != "" {
+		config.OntologyGraphBaseURI = value
+	}
+	if value := os.Getenv("ONTOLOGY_VECTOR_INDEX"); value != "" {
+		config.OntologyVectorIndex = value
+	}
 	if value := os.Getenv("ONTOAGENT_DEMO_MODE"); value != "" {
 		demoMode, parseErr := strconv.ParseBool(value)
 		if parseErr != nil {
@@ -291,6 +333,55 @@ func loadConfig(path string) (Config, error) {
 		config.DemoMode = demoMode
 	}
 	return config, nil
+}
+
+func buildOntologyService(config Config) *ontologyservice.Service {
+	registry := ontologyrepo.NewFileRepository(config.OntologyRegistryStorePath)
+	artifacts := ontologyservice.NewFileArtifactStore(config.OntologyArtifactStorePath)
+	var graphStore ontologyservice.GraphStore = ontologyservice.NewFileGraphStore(config.OntologyGraphStorePath)
+	if endpoint := strings.TrimSpace(os.Getenv("ONTOLOGY_GRAPH_STORE_ENDPOINT")); endpoint != "" {
+		graphStore = &ontologyservice.HTTPGraphStore{
+			Endpoint: endpoint,
+			Token:    strings.TrimSpace(os.Getenv("ONTOLOGY_GRAPH_STORE_TOKEN")),
+			Username: strings.TrimSpace(os.Getenv("ONTOLOGY_GRAPH_STORE_USERNAME")),
+			Password: os.Getenv("ONTOLOGY_GRAPH_STORE_PASSWORD"),
+			Client:   &http.Client{Timeout: 120 * time.Second},
+		}
+	}
+	var vectorStore ontologyservice.VectorStore = ontologyservice.NewFileVectorStore(config.OntologyVectorStorePath)
+	if endpoint := strings.TrimSpace(os.Getenv("ONTOLOGY_OPENSEARCH_ENDPOINT")); endpoint != "" {
+		vectorStore = &ontologyservice.OpenSearchVectorStore{
+			Endpoint: endpoint,
+			Token:    strings.TrimSpace(os.Getenv("ONTOLOGY_OPENSEARCH_TOKEN")),
+			Username: strings.TrimSpace(os.Getenv("ONTOLOGY_OPENSEARCH_USERNAME")),
+			Password: os.Getenv("ONTOLOGY_OPENSEARCH_PASSWORD"),
+			Client:   &http.Client{Timeout: 120 * time.Second},
+		}
+	}
+	var embedder ontologyservice.Embedder = ontologyservice.HashEmbedder{Dimensions: config.OntologyEmbeddingDimensions}
+	if endpoint := strings.TrimSpace(os.Getenv("ONTOLOGY_EMBEDDING_ENDPOINT")); endpoint != "" {
+		embedder = &ontologyservice.HTTPEmbedder{
+			Endpoint: endpoint,
+			APIKey:   os.Getenv("ONTOLOGY_EMBEDDING_API_KEY"),
+			Model:    defaultEnv("ONTOLOGY_EMBEDDING_MODEL", "text-embedding-3-small"),
+			Client:   &http.Client{Timeout: 120 * time.Second},
+		}
+	}
+	return ontologyservice.New(
+		registry, graphStore, vectorStore, embedder, artifacts,
+		ontologyservice.Config{
+			GraphBaseURI: config.OntologyGraphBaseURI,
+			VectorIndex:  config.OntologyVectorIndex,
+			IsMappedURI:  defaultEnv("ONTOLOGY_IS_MAPPED_URI", "http://ontofly.dev/vocab/ontofly#isMapped"),
+		},
+	)
+}
+
+func defaultEnv(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func buildModelProviderRegistry(manifests []modelprovider.Manifest, demoMode bool) (*modelprovider.Registry, error) {

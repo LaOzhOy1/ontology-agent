@@ -27,10 +27,12 @@ const (
 
 // SnapshotMessage is one persisted conversational turn in a suspended run.
 type SnapshotMessage struct {
-	Role       string `json:"role"`
-	Content    string `json:"content"`
-	ToolCallID string `json:"tool_call_id,omitempty"`
-	ToolName   string `json:"tool_name,omitempty"`
+	Role             string         `json:"role"`
+	Content          string         `json:"content"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	ToolCallID       string         `json:"tool_call_id,omitempty"`
+	ToolName         string         `json:"tool_name,omitempty"`
+	ToolArguments    map[string]any `json:"tool_arguments,omitempty"`
 }
 
 // SnapshotToolCall is the pending tool call captured at suspension time.
@@ -54,6 +56,7 @@ type RunSnapshot struct {
 	SuspendedNode    string            `json:"suspended_node"`
 	Input            any               `json:"input"`
 	HumanPrompt      string            `json:"human_prompt"`
+	HumanOptions     []HumanOption     `json:"human_options,omitempty"`
 	Messages         []SnapshotMessage `json:"messages"`
 	PendingTool      SnapshotToolCall  `json:"pending_tool"`
 	CompletedNodes   []string          `json:"completed_nodes,omitempty"`
@@ -61,4 +64,11 @@ type RunSnapshot struct {
 	Outputs          map[string]any    `json:"outputs,omitempty"`
 	RouteHandles     map[string]string `json:"route_handles,omitempty"`
 	CreatedAt        time.Time         `json:"created_at"`
+}
+
+type HumanOption struct {
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	Value          any    `json:"value,omitempty"`
+	AllowTextInput bool   `json:"allow_text_input,omitempty"`
 }

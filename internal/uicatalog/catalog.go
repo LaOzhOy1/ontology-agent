@@ -25,6 +25,7 @@ type CatalogItem struct {
 	DefaultName      LocalizedText `json:"default_name,omitempty"`
 	ShortDescription LocalizedText `json:"short_description,omitempty"`
 	Description      LocalizedText `json:"description"`
+	Tools            []CatalogItem `json:"tools,omitempty"`
 }
 
 // MCPServer is a localized MCP server with the tools it exposes.
@@ -132,6 +133,9 @@ func validateItems(group string, items []CatalogItem, locales []string) error {
 			return fmt.Errorf("validate ui catalog: duplicate %s id %q", group, item.ID)
 		}
 		ids[item.ID] = true
+		if err := validateItems(group+"."+item.ID+".tools", item.Tools, locales); err != nil {
+			return err
+		}
 	}
 	return nil
 }

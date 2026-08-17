@@ -1,0 +1,79 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"ontofly/internal/ontology/model"
+	"ontofly/internal/ontology/service"
+)
+
+func TestHandlerIngestAndList(t *testing.T) {
+	backend := &stubService{}
+	handler := New(backend, "secret")
+	body := `{"ontology_id":"business","ontology":{"file_name":"o.ttl","content":"ontology"},"mapping":{"file_name":"m.ttl","content":"mapping"}}`
+	request := httptest.NewRequest(http.MethodPost, "/ontologies/ingest", strings.NewReader(body))
+	request.Header.Set("X-API-Key", "secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || backend.ingested.OntologyID != "business" {
+		t.Fatalf("response=%d %s request=%#v", response.Code, response.Body.String(), backend.ingested)
+	}
+
+	listRequest := httptest.NewRequest(http.MethodGet, "/ontologies?namespace=finance", nil)
+	listRequest.Header.Set("X-API-Key", "secret")
+	listResponse := httptest.NewRecorder()
+	handler.ServeHTTP(listResponse, listRequest)
+	if listResponse.Code != http.StatusOK || backend.namespace != "finance" {
+		t.Fatalf("list response=%d %s namespace=%q", listResponse.Code, listResponse.Body.String(), backend.namespace)
+	}
+}
+
+func TestHandlerRequiresAPIKey(t *testing.T) {
+	response := httptest.NewRecorder()
+	New(&stubService{}, "secret").ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ontologies", nil))
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", response.Code)
+	}
+}
+
+func TestHandlerReturnsCompiledCapabilities(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/ontologies/business/capabilities?namespace=default&version=1", nil)
+	request.Header.Set("X-API-Key", "secret")
+	response := httptest.NewRecorder()
+	New(&stubService{}, "secret").ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"capability:test"`) {
+		t.Fatalf("response=%d %s", response.Code, response.Body.String())
+	}
+}
+
+type stubService struct {
+	ingested  service.IngestRequest
+	namespace string
+}
+
+func (s *stubService) Ingest(_ context.Context, request service.IngestRequest) (*model.Record, error) {
+	s.ingested = request
+	return &model.Record{OntologyID: request.OntologyID, Status: model.StatusPublished}, nil
+}
+
+func (s *stubService) List(_ context.Context, namespace string) ([]model.Record, error) {
+	s.namespace = namespace
+	return []model.Record{{OntologyID: "business", UpdatedAt: time.Now()}}, nil
+}
+
+func (s *stubService) Get(context.Context, string, string, string) (*model.Record, error) {
+	return &model.Record{OntologyID: "business"}, nil
+}
+
+func (s *stubService) GetArtifacts(context.Context, string, string, string) (*model.ArtifactBundle, error) {
+	return &model.ArtifactBundle{OntologyID: "business"}, nil
+}
+
+func (s *stubService) GetCapabilities(context.Context, string, string, string) (*model.CapabilityCatalog, error) {
+	return &model.CapabilityCatalog{SchemaVersion: "1", Capabilities: []model.QueryCapability{{ID: "capability:test"}}}, nil
+}

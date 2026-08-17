@@ -77,7 +77,11 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		return nil, err
 	}
 	if len(toolCalls) > 0 {
-		return &dto.RunAgentResponse{ToolCalls: toolCalls}, nil
+		return &dto.RunAgentResponse{
+			Think:        message.ReasoningContent,
+			FinishReason: response.Choices[0].FinishReason,
+			ToolCalls:    toolCalls,
+		}, nil
 	}
 	if strings.TrimSpace(message.Content) == "" {
 		return nil, fmt.Errorf("deepseek response did not contain text")
@@ -443,7 +447,11 @@ func toOpenAIMessages(request dto.InvokeRequest) []openAIChatMessage {
 		case "user":
 			messages = append(messages, openAIChatMessage{Role: "user", Content: message.Content})
 		case "assistant":
-			converted := openAIChatMessage{Role: "assistant", Content: message.Content}
+			converted := openAIChatMessage{
+				Role:             "assistant",
+				Content:          message.Content,
+				ReasoningContent: message.ReasoningContent,
+			}
 			if message.ToolCallID != "" && message.ToolName != "" {
 				arguments := "{}"
 				if len(message.ToolArguments) > 0 {

@@ -17,6 +17,8 @@ import (
 	agentrundto "ontofly/internal/agentrun/dto"
 	agentrunmodel "ontofly/internal/agentrun/model"
 	observabilitymodel "ontofly/internal/observability/model"
+	ontologymodel "ontofly/internal/ontology/model"
+	skilldto "ontofly/internal/skill/dto"
 	workflowcode "ontofly/internal/workflow/code"
 	"ontofly/internal/workflow/condition"
 	workflowdto "ontofly/internal/workflow/dto"
@@ -65,16 +67,42 @@ type ChatVariableStore interface {
 	Save(ctx context.Context, sessionID string, values map[string]any) error
 }
 
+// OntologyArtifactStore resolves an Agent's registry reference to the trusted,
+// sanitized ontology and mapping pair produced by the ingest stage.
+type OntologyArtifactStore interface {
+	GetArtifacts(ctx context.Context, namespace, ontologyID, version string) (*ontologymodel.ArtifactBundle, error)
+}
+
+// SkillDispatcher executes deterministic workflow Tool nodes through the same
+// allow-list and handlers used by Agent tool calls.
+type SkillDispatcher interface {
+	Dispatch(ctx context.Context, request skilldto.DispatchRequest) (*skilldto.DispatchResponse, error)
+}
+
 // Service coordinates workflow execution.
 type Service struct {
-	dslReader        DSLReader
-	agentRunner      AgentRunner
-	codeRunner       workflowcode.Runner
-	logger           *logger.Logger
-	maxParallelNodes int
-	eventSink        EventSink
-	snapshotStore    SnapshotStore
-	chatVarStore     ChatVariableStore
+	dslReader         DSLReader
+	agentRunner       AgentRunner
+	codeRunner        workflowcode.Runner
+	logger            *logger.Logger
+	maxParallelNodes  int
+	eventSink         EventSink
+	snapshotStore     SnapshotStore
+	chatVarStore      ChatVariableStore
+	ontologyArtifacts OntologyArtifactStore
+	skillDispatcher   SkillDispatcher
+}
+
+// WithOntologyArtifacts connects runtime Agent bindings to published registry artifacts.
+func (s *Service) WithOntologyArtifacts(store OntologyArtifactStore) *Service {
+	s.ontologyArtifacts = store
+	return s
+}
+
+// WithSkillDispatcher enables deterministic Tool nodes.
+func (s *Service) WithSkillDispatcher(dispatcher SkillDispatcher) *Service {
+	s.skillDispatcher = dispatcher
+	return s
 }
 
 // WithChatVariableStore wires conversation variable persistence. Without it,
@@ -162,11 +190,16 @@ func (s *Service) run(
 		}()
 		return events, nil
 	}
+	toolRuntime, err := s.ontologyToolRuntime(ctx, agentID, request.SessionID, definition)
+	if err != nil {
+		return nil, err
+	}
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, request.SessionID)
 	run := graphRun{
 		runID: runID, agentID: agentID, definitionSource: definitionSource,
 		sessionID: request.SessionID, input: input,
+		toolRuntime: toolRuntime,
 	}
 	s.initChatVars(ctx, &run, definition)
 	go s.executeGraph(ctx, run, definition, input, events)
@@ -257,7 +290,7 @@ func (s *Service) persistChatVars(ctx context.Context, run graphRun) {
 func (s *Service) Resume(
 	ctx context.Context,
 	runID string,
-	humanInput string,
+	request workflowdto.ResumeRequest,
 ) (<-chan observabilitymodel.Event, error) {
 	if s.snapshotStore == nil {
 		return nil, fmt.Errorf("snapshot store is not configured")
@@ -277,15 +310,35 @@ func (s *Service) Resume(
 	if err != nil {
 		return nil, err
 	}
+	toolRuntime, err := s.ontologyToolRuntime(ctx, snapshot.AgentID, snapshot.SessionID, definition)
+	if err != nil {
+		return nil, err
+	}
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, snapshot.SessionID)
 	run := graphRun{
 		runID: snapshot.RunID, agentID: snapshot.AgentID, definitionSource: definitionSource,
 		sessionID: snapshot.SessionID, input: snapshot.Input,
+		toolRuntime: toolRuntime,
 	}
 	s.initChatVars(ctx, &run, definition)
-	go s.resumeGraph(ctx, run, definition, *snapshot, humanInput, events)
+	go s.resumeGraph(ctx, run, definition, *snapshot, resumeHumanInput(request), events)
 	return events, nil
+}
+
+func resumeHumanInput(request workflowdto.ResumeRequest) string {
+	if request.Option.ID == "" && request.Option.Label == "" && request.Option.Value == nil {
+		return request.HumanInput
+	}
+	payload := map[string]any{
+		"human_input": request.HumanInput,
+		"option":      request.Option,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return request.HumanInput
+	}
+	return string(encoded)
 }
 
 // RunNode executes one node with sys.input populated from the debug request.
@@ -323,6 +376,10 @@ func (s *Service) runNodeFromSource(
 	if err != nil {
 		return nil, err
 	}
+	toolRuntime, err := s.ontologyToolRuntime(ctx, agentID, request.SessionID, definition)
+	if err != nil {
+		return nil, err
+	}
 	runID, err := s.newRunID()
 	if err != nil {
 		return nil, err
@@ -332,6 +389,7 @@ func (s *Service) runNodeFromSource(
 	run := graphRun{
 		runID: runID, agentID: agentID, definitionSource: definitionSource,
 		sessionID: request.SessionID, input: request.Input, inputOverrides: request.InputOverrides,
+		toolRuntime: toolRuntime,
 	}
 	s.initChatVars(ctx, &run, definition)
 	go s.executeNodes(ctx, run, []agentdsldto.Node{node}, request.Input, events)
@@ -362,6 +420,7 @@ type graphRun struct {
 	definitionSource agentrunmodel.DefinitionSource
 	sessionID        string
 	input            any
+	toolRuntime      agentrundto.ToolRuntimeContext
 	// inputOverrides carries user-supplied values for a node's declared input
 	// variables during single-node debug runs. It is nil for full graph runs.
 	inputOverrides map[string]any
@@ -486,9 +545,12 @@ func (s *Service) resumeGraph(
 	}
 	resolvedConfig := *config
 	resolvedConfig.SystemPrompt = interpolateSystemPrompt(config.SystemPrompt, variables.NewContextWithPools(run.input, snapshot.Outputs, run.chatSnapshot(), run.envVars))
+	responseFormat := structuredOutputResponseFormat(config.StructuredOutput)
+	resolvedConfig.SystemPrompt = appendStructuredOutputInstruction(resolvedConfig.SystemPrompt, responseFormat)
 	response, err := s.agentRunner.ResumeAgent(ctx, agentrundto.ResumeAgentRequest{
 		RunID: run.runID, NodeID: node.ID, SessionID: run.sessionID,
 		Input: s.inputText(snapshot.Input), HumanInput: humanInput, Config: toAgentConfig(resolvedConfig),
+		ToolRuntime: run.toolRuntime, ResponseFormat: responseFormat,
 		Messages: fromSnapshotMessages(snapshot.Messages), PendingTool: fromSnapshotToolCall(snapshot.PendingTool),
 		OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
 		OnTextReset: s.textResetEmitter(ctx, run, node, events),
@@ -502,10 +564,15 @@ func (s *Service) resumeGraph(
 			snapshot.CompletedNodes, snapshot.SkippedNodes, snapshot.Outputs, snapshot.RouteHandles, events, startedAt)
 		return
 	}
+	output, err := agentNodeOutput(response, config.StructuredOutput)
+	if err != nil {
+		s.emitNodeFailure(ctx, run, node, humanInput, err, time.Since(startedAt).Milliseconds(), events)
+		return
+	}
 	s.emitEvent(ctx, events, observabilitymodel.Event{
 		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusCompleted, Timestamp: time.Now().UTC(),
-		Input: map[string]any{"resumed": true}, Output: response.Text,
+		Input: map[string]any{"resumed": true}, Output: output,
 		Process: invocationProcess(response.Invocations), DurationMS: time.Since(startedAt).Milliseconds(),
 	})
 	if s.snapshotStore != nil {
@@ -515,7 +582,7 @@ func (s *Service) resumeGraph(
 	}
 	seed := graphState{
 		completed: map[string]bool{node.ID: true}, skipped: map[string]bool{},
-		outputs: map[string]any{node.ID: response.Text}, routeHandles: map[string]string{},
+		outputs: map[string]any{node.ID: output}, routeHandles: map[string]string{},
 	}
 	for _, id := range snapshot.CompletedNodes {
 		seed.completed[id] = true
@@ -764,6 +831,7 @@ func (s *Service) runNode(
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
 			Input: agentInput, Config: toAgentConfig(resolvedConfig), ResponseFormat: responseFormat,
+			ToolRuntime: run.toolRuntime,
 			OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
 			OnTextReset: s.textResetEmitter(ctx, run, node, events),
 		})
@@ -773,27 +841,13 @@ func (s *Service) runNode(
 		if response.Suspended {
 			return nodeOutcome{invocations: response.Invocations, suspension: response.Suspension}, nil
 		}
-		// text/finish_reason/think are always exposed, portai-aligned; enabling
-		// structured_output additionally parses and validates the model's JSON
-		// response against the declared schema rather than replacing them.
-		output := map[string]any{"text": response.Text}
-		if response.FinishReason != "" {
-			output["finish_reason"] = response.FinishReason
-		}
-		if response.Think != "" {
-			output["think"] = response.Think
-		}
-		if config.StructuredOutput.Enabled {
-			parsed, parseErr := parseExtractorJSON(response.Text)
-			if parseErr != nil {
-				return nodeOutcome{}, fmt.Errorf("agent structured output: model did not return valid JSON matching the schema: %w", parseErr)
-			}
-			if validateErr := validateOutputValue(parsed, config.StructuredOutput.Schema, "structured_output", 0); validateErr != nil {
-				return nodeOutcome{}, fmt.Errorf("agent structured output: %w", validateErr)
-			}
-			output["structured_output"] = parsed
+		output, err := agentNodeOutput(response, config.StructuredOutput)
+		if err != nil {
+			return nodeOutcome{}, err
 		}
 		return nodeOutcome{output: output, invocations: response.Invocations}, nil
+	case agentdsldto.NodeTypeTool:
+		return s.runToolNode(ctx, run, node, input, variableContext)
 	case agentdsldto.NodeTypeCode:
 		return s.runCodeNode(ctx, run, node, input, variableContext)
 	case agentdsldto.NodeTypeIfElse:
@@ -803,6 +857,99 @@ func (s *Service) runNode(
 	default:
 		return nodeOutcome{}, fmt.Errorf("unsupported node type %q", node.Type)
 	}
+}
+
+func agentNodeOutput(response *agentrundto.RunAgentResponse, structured agentdsldto.StructuredOutput) (map[string]any, error) {
+	// Structured output is additive: PortAI-compatible default fields remain
+	// available to downstream nodes on both initial and resumed executions.
+	output := map[string]any{"text": response.Text}
+	if response.FinishReason != "" {
+		output["finish_reason"] = response.FinishReason
+	}
+	if response.Think != "" {
+		output["think"] = response.Think
+	}
+	if !structured.Enabled {
+		return output, nil
+	}
+	parsed, err := parseExtractorJSON(response.Text)
+	if err != nil {
+		return nil, fmt.Errorf("agent structured output: model did not return valid JSON matching the schema: %w", err)
+	}
+	if err := validateOutputValue(parsed, structured.Schema, "structured_output", 0); err != nil {
+		return nil, fmt.Errorf("agent structured output: %w", err)
+	}
+	output["structured_output"] = parsed
+	return output, nil
+}
+
+func (s *Service) runToolNode(
+	ctx context.Context,
+	run graphRun,
+	node agentdsldto.Node,
+	input any,
+	variableContext *variables.Context,
+) (nodeOutcome, error) {
+	if node.ToolConfig == nil {
+		return nodeOutcome{}, fmt.Errorf("tool_config is required")
+	}
+	if s.skillDispatcher == nil {
+		return nodeOutcome{}, fmt.Errorf("skill dispatcher is not configured")
+	}
+	arguments := map[string]any{}
+	if len(node.ToolConfig.Inputs) == 0 {
+		if values, ok := input.(map[string]any); ok {
+			for name, value := range values {
+				arguments[name] = value
+			}
+		} else {
+			arguments["input"] = input
+		}
+	}
+	for _, binding := range node.ToolConfig.Inputs {
+		if override, ok := run.overrideInput(binding.Name); ok {
+			arguments[binding.Name] = override
+			continue
+		}
+		if strings.EqualFold(binding.Source, "constant") {
+			arguments[binding.Name] = binding.Value
+			continue
+		}
+		value, err := variableContext.Resolve(variables.Selector(binding.Selector))
+		if err != nil {
+			return nodeOutcome{}, fmt.Errorf("resolve tool input %q: %w", binding.Name, err)
+		}
+		arguments[binding.Name] = value
+	}
+	timeout := node.ToolConfig.TimeoutMS
+	if timeout <= 0 {
+		timeout = 30000
+	}
+	executionContext, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
+	defer cancel()
+	response, err := s.skillDispatcher.Dispatch(executionContext, skilldto.DispatchRequest{
+		AllowedSkillIDs: []string{node.ToolConfig.SkillID},
+		Name:            node.ToolConfig.ToolName,
+		Arguments:       arguments,
+		Runtime:         toSkillRuntime(run.toolRuntime),
+	})
+	if err != nil {
+		return nodeOutcome{}, err
+	}
+	if response.NeedsHuman {
+		return nodeOutcome{}, fmt.Errorf("tool %q requested human input; direct Tool nodes do not support HITL", node.ToolConfig.ToolName)
+	}
+	output := map[string]any{"content": response.Content}
+	if response.Data != nil {
+		output["data"] = response.Data
+	}
+	return nodeOutcome{
+		output: output,
+		process: map[string]any{
+			"skill_id": node.ToolConfig.SkillID, "tool_name": node.ToolConfig.ToolName,
+			"arguments": arguments,
+		},
+	}, nil
 }
 
 func (s *Service) runCodeNode(
@@ -1394,7 +1541,7 @@ func (s *Service) suspendRun(
 	snapshot := agentrunmodel.RunSnapshot{
 		RunID: run.runID, AgentID: run.agentID, DefinitionSource: run.definitionSource, SessionID: run.sessionID,
 		State: agentrunmodel.RunStateWaitingHuman, SuspendedNode: node.ID, Input: run.input,
-		HumanPrompt: suspension.HumanPrompt, Messages: toSnapshotMessages(suspension.Messages),
+		HumanPrompt: suspension.HumanPrompt, HumanOptions: toSnapshotHumanOptions(suspension.HumanOptions), Messages: toSnapshotMessages(suspension.Messages),
 		PendingTool: toSnapshotToolCall(suspension.PendingTool), CompletedNodes: completedNodes,
 		SkippedNodes: skippedNodes, Outputs: cloneAnyMap(outputs), RouteHandles: cloneStringMap(routeHandles),
 		CreatedAt: time.Now().UTC(),
@@ -1407,7 +1554,7 @@ func (s *Service) suspendRun(
 	s.emitEvent(ctx, events, observabilitymodel.Event{
 		RunID: run.runID, AgentID: run.agentID, NodeID: node.ID, NodeType: string(node.Type),
 		Status: observabilitymodel.EventStatusWaitingHuman, Timestamp: time.Now().UTC(),
-		Output:  map[string]any{"human_prompt": suspension.HumanPrompt},
+		Output:  map[string]any{"human_prompt": suspension.HumanPrompt, "options": suspension.HumanOptions},
 		Process: invocationProcess(invocations), DurationMS: time.Since(startedAt).Milliseconds(),
 	})
 }
@@ -1483,7 +1630,85 @@ func toAgentConfig(config agentdsldto.AgentConfig) agentrundto.AgentConfig {
 		Temperature: config.Temperature, Parameters: cloneParameters(config.Parameters), SkillIDs: append([]string(nil), config.SkillIDs...),
 		MCPServerIDs:     append([]string(nil), config.MCPServerIDs...),
 		MCPToolWhitelist: append([]string(nil), config.MCPToolWhitelist...), HITL: config.HITL,
+		MemoryEnabled: config.MemoryConfig.Enabled, MemoryConfigured: config.MemoryConfig.Configured, MemoryWindowSize: config.MemoryConfig.WindowSize,
+		RetryEnabled: config.RetryConfig.Enabled, MaxRetries: config.RetryConfig.MaxRetries,
+		RetryIntervalMS: config.RetryConfig.RetryIntervalMS, MaxToolRounds: config.MaxToolRounds,
 	}
+}
+
+func (s *Service) ontologyToolRuntime(
+	ctx context.Context,
+	agentID string,
+	sessionID string,
+	definition *agentdsldto.AgentDefinition,
+) (agentrundto.ToolRuntimeContext, error) {
+	runtime := agentrundto.ToolRuntimeContext{AgentID: agentID, SessionID: sessionID}
+	if definition == nil {
+		return runtime, nil
+	}
+	if definition.SemanticBundleRef != nil {
+		runtime.SemanticBundleID = definition.SemanticBundleRef.BundleID
+		runtime.SemanticBundleVersion = definition.SemanticBundleRef.Version
+	}
+	if definition.OntologyRef != nil {
+		if s.ontologyArtifacts != nil {
+			bundle, err := s.ontologyArtifacts.GetArtifacts(
+				ctx, definition.OntologyRef.Namespace, definition.OntologyRef.OntologyID, definition.OntologyRef.Version,
+			)
+			if err == nil {
+				runtime.Ontology = &agentrundto.OntologyDocument{
+					FileName: bundle.Ontology.FileName, Content: bundle.Ontology.Content, SHA256: bundle.Ontology.SHA256,
+				}
+				runtime.Mapping = &agentrundto.OntologyDocument{
+					FileName: bundle.Mapping.FileName, Content: bundle.Mapping.Content, SHA256: bundle.Mapping.SHA256,
+				}
+				runtime.Capabilities = bundle.Capabilities
+				return runtime, nil
+			}
+			if definition.OntologyFile == nil || definition.MappingFile == nil {
+				return runtime, fmt.Errorf(
+					"resolve ontology_ref %s/%s@%s: %w",
+					definition.OntologyRef.Namespace, definition.OntologyRef.OntologyID, definition.OntologyRef.Version, err,
+				)
+			}
+		} else if definition.OntologyFile == nil || definition.MappingFile == nil {
+			return runtime, fmt.Errorf("ontology artifact store is not configured")
+		}
+	}
+	if definition.OntologyFile != nil {
+		runtime.Ontology = &agentrundto.OntologyDocument{
+			FileName: definition.OntologyFile.FileName,
+			Content:  definition.OntologyFile.Content,
+			SHA256:   definition.OntologyFile.SHA256,
+		}
+	}
+	if definition.MappingFile != nil {
+		runtime.Mapping = &agentrundto.OntologyDocument{
+			FileName: definition.MappingFile.FileName,
+			Content:  definition.MappingFile.Content,
+			SHA256:   definition.MappingFile.SHA256,
+		}
+	}
+	return runtime, nil
+}
+
+func toSkillRuntime(runtime agentrundto.ToolRuntimeContext) skilldto.RuntimeContext {
+	result := skilldto.RuntimeContext{
+		AgentID: runtime.AgentID, SessionID: runtime.SessionID,
+		SemanticBundleID: runtime.SemanticBundleID, SemanticBundleVersion: runtime.SemanticBundleVersion,
+		Capabilities: runtime.Capabilities,
+	}
+	if runtime.Ontology != nil {
+		result.Ontology = &skilldto.OntologyDocument{
+			FileName: runtime.Ontology.FileName, Content: runtime.Ontology.Content, SHA256: runtime.Ontology.SHA256,
+		}
+	}
+	if runtime.Mapping != nil {
+		result.Mapping = &skilldto.OntologyDocument{
+			FileName: runtime.Mapping.FileName, Content: runtime.Mapping.Content, SHA256: runtime.Mapping.SHA256,
+		}
+	}
+	return result
 }
 
 func cloneParameters(values map[string]float64) map[string]float64 {
@@ -1636,7 +1861,8 @@ func toSnapshotMessages(messages []agentrundto.Message) []agentrunmodel.Snapshot
 	result := make([]agentrunmodel.SnapshotMessage, 0, len(messages))
 	for _, message := range messages {
 		result = append(result, agentrunmodel.SnapshotMessage{
-			Role: message.Role, Content: message.Content, ToolCallID: message.ToolCallID, ToolName: message.ToolName,
+			Role: message.Role, Content: message.Content, ReasoningContent: message.ReasoningContent,
+			ToolCallID: message.ToolCallID, ToolName: message.ToolName, ToolArguments: message.ToolArguments,
 		})
 	}
 	return result
@@ -1646,7 +1872,21 @@ func fromSnapshotMessages(messages []agentrunmodel.SnapshotMessage) []agentrundt
 	result := make([]agentrundto.Message, 0, len(messages))
 	for _, message := range messages {
 		result = append(result, agentrundto.Message{
-			Role: message.Role, Content: message.Content, ToolCallID: message.ToolCallID, ToolName: message.ToolName,
+			Role: message.Role, Content: message.Content, ReasoningContent: message.ReasoningContent,
+			ToolCallID: message.ToolCallID, ToolName: message.ToolName, ToolArguments: message.ToolArguments,
+		})
+	}
+	return result
+}
+
+func toSnapshotHumanOptions(options []agentrundto.HumanOption) []agentrunmodel.HumanOption {
+	if len(options) == 0 {
+		return nil
+	}
+	result := make([]agentrunmodel.HumanOption, 0, len(options))
+	for _, option := range options {
+		result = append(result, agentrunmodel.HumanOption{
+			ID: option.ID, Label: option.Label, Value: option.Value, AllowTextInput: option.AllowTextInput,
 		})
 	}
 	return result

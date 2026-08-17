@@ -290,7 +290,7 @@
       <div class="editor-context-bar">
         <div class="context-field">
           <span data-i18n="editor.agentID">应用 ID</span>
-          <input id="agentIdInput" class="compact-input" value="demo-agent" aria-label="应用 ID" data-i18n-aria-label="editor.agentID" />
+          <input id="agentIdInput" class="compact-input" value="default-data-query-agent" aria-label="应用 ID" data-i18n-aria-label="editor.agentID" />
         </div>
         <div class="context-field">
           <span data-i18n="editor.sessionID">会话 ID</span>
@@ -326,6 +326,10 @@
             <button class="node-palette agent" draggable="true" data-node-type="agent" type="button">
               <span class="node-icon"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3" /><path d="M12 4v3M9 12h.01M15 12h.01M9 15h6" /></svg></span>
               <span><strong data-node-catalog="name">Agent</strong><small data-node-catalog="short">模型推理</small></span>
+            </button>
+            <button class="node-palette tool" draggable="true" data-node-type="tool" type="button">
+              <span class="node-icon"><svg viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-3-3z" /></svg></span>
+              <span><strong data-node-catalog="name">工具</strong><small data-node-catalog="short">确定性调用</small></span>
             </button>
             <button class="node-palette code" draggable="true" data-node-type="code" type="button">
               <span class="node-icon"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14" /></svg></span>
@@ -461,6 +465,22 @@
             <svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>
           </button>
         </div>
+        <fieldset class="create-source-files">
+          <legend data-i18n="create.sourcesTitle">本体数据源（必填）</legend>
+          <p data-i18n="create.sourcesDescription">创建前读取本体 TBox 与 R2RML 映射；可参考 OntoBiz 的 合并new4.ttl 和 kk_fixed.ttl。</p>
+          <div class="create-source-grid">
+            <label class="create-source-field">
+              <span data-i18n="create.ontologyFile">TTL 本体文件</span>
+              <input id="ontologyFileInput" type="file" accept=".ttl,text/turtle" required="required" />
+              <small data-i18n="create.ontologyHint">应包含 owl:Class、owl:ObjectProperty 等本体声明。</small>
+            </label>
+            <label class="create-source-field">
+              <span data-i18n="create.mappingFile">Mapping 映射文件</span>
+              <input id="mappingFileInput" type="file" accept=".ttl,text/turtle" required="required" />
+              <small data-i18n="create.mappingHint">应为包含 rr:TriplesMap 的 R2RML Turtle 文件。</small>
+            </label>
+          </div>
+        </fieldset>
         <div class="create-options">
           <button class="create-option featured" type="button" data-create-action="template">
             <span class="create-option-icon">
@@ -518,7 +538,7 @@
         </div>
       </header>
       <div class="workflow-debug-context">
-        <span><span data-i18n="workflowRun.application">应用</span><strong id="workflowRunAgentMeta">demo-agent</strong></span>
+        <span><span data-i18n="workflowRun.application">应用</span><strong id="workflowRunAgentMeta">default-data-query-agent</strong></span>
         <span><span data-i18n="workflowRun.session">会话</span><strong id="workflowRunSessionMeta">session-a</strong></span>
       </div>
       <div class="workflow-chat-body">

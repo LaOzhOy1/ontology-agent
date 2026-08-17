@@ -1,0 +1,215 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: ontofly-dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  nfs:
+    server: 10.12.0.20
+    path: /data/k8s/dev-109
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ontofly-data
+  namespace: dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+spec:
+  storageClassName: ""
+  volumeName: ontofly-dev-109
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ontofly-api
+  namespace: dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+    app.kubernetes.io/component: api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ontofly
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ontofly
+        app.kubernetes.io/component: api
+    spec:
+      securityContext:
+        fsGroup: 100
+      initContainers:
+        - name: prepare-data-directory
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-capabilities-20260814-3
+          command: ["/bin/sh", "-c", "mkdir -p /data/ontofly && chown 100:100 /data/ontofly"]
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: api
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-capabilities-20260814-3
+          imagePullPolicy: Always
+          envFrom:
+            - secretRef:
+                name: ontofly-runtime
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: ONTOAGENT_DEFINITION_STORE_PATH
+              value: /data/ontofly/agent-definitions.json
+            - name: ONTOAGENT_SESSION_STORE_PATH
+              value: /data/ontofly/session-messages.jsonl
+            - name: ONTOAGENT_TRACE_STORE_PATH
+              value: /data/ontofly/trace-events.jsonl
+            - name: ONTOAGENT_SNAPSHOT_STORE_PATH
+              value: /data/ontofly/run-snapshots.json
+            - name: ONTOLOGY_REGISTRY_STORE_PATH
+              value: /data/ontofly/ontology-registry.json
+            - name: ONTOLOGY_ARTIFACT_STORE_PATH
+              value: /data/ontofly/ontology-artifacts
+            - name: ONTOLOGY_GRAPH_STORE_PATH
+              value: /data/ontofly/ontology-graphs
+            - name: ONTOLOGY_VECTOR_STORE_PATH
+              value: /data/ontofly/ontology-vectors.json
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: X-API-Key
+                  value: dev-api-key
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: X-API-Key
+                  value: dev-api-key
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ontofly-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ontofly-api
+  namespace: dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    app.kubernetes.io/name: ontofly
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ontofly-web
+  namespace: dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+    app.kubernetes.io/component: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ontofly
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ontofly
+        app.kubernetes.io/component: web
+    spec:
+      containers:
+        - name: web
+          image: 10.12.0.78:5000/jewel-dev/ontofly-web:dev-109-capabilities-20260814-1
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ontofly-web
+  namespace: dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+    app.kubernetes.io/component: web
+spec:
+  selector:
+    app.kubernetes.io/name: ontofly
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ontofly
+  namespace: dev-109
+  labels:
+    app.kubernetes.io/name: ontofly
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: ontofly-dev-109.base.trustbe.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ontofly-web
+                port:
+                  name: http

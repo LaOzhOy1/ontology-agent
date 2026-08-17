@@ -28,7 +28,7 @@ type WorkflowService interface {
 		nodeID string,
 		request workflowdto.RunRequest,
 	) (<-chan observabilitymodel.Event, error)
-	Resume(ctx context.Context, runID string, humanInput string) (<-chan observabilitymodel.Event, error)
+	Resume(ctx context.Context, runID string, request workflowdto.ResumeRequest) (<-chan observabilitymodel.Event, error)
 }
 
 // Handler routes M1 workflow HTTP requests.

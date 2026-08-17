@@ -15,6 +15,9 @@ export function normalizeAgentConfig(config) {
     mcp_server_ids: Array.isArray(config.mcp_server_ids) ? config.mcp_server_ids : [],
     mcp_tool_whitelist: Array.isArray(config.mcp_tool_whitelist) ? config.mcp_tool_whitelist.map(String).filter(Boolean) : [],
     hitl: Boolean(config.hitl),
+    memory_config: { configured: config.memory_config?.configured === true, enabled: Boolean(config.memory_config?.enabled), window_size: Number.isInteger(config.memory_config?.window_size) ? config.memory_config.window_size : 6 },
+    retry_config: { enabled: Boolean(config.retry_config?.enabled), max_retries: Number.isInteger(config.retry_config?.max_retries) ? config.retry_config.max_retries : 0, retry_interval_ms: Number.isInteger(config.retry_config?.retry_interval_ms) ? config.retry_config.retry_interval_ms : 300 },
+    max_tool_rounds: Number.isInteger(config.max_tool_rounds) ? config.max_tool_rounds : 0,
   };
   return reconcileAgentModelConfig(normalized);
 }
@@ -29,6 +32,15 @@ export function normalizeCodeConfig(config = {}) {
     outputs: config.outputs && typeof config.outputs === "object" ? config.outputs : { result: { type: "any" } },
     result_variable: String(config.result_variable ?? "result"),
     timeout_ms: Number.isFinite(config.timeout_ms) ? config.timeout_ms : 5000,
+  };
+}
+
+export function normalizeToolConfig(config = {}) {
+  return {
+    skill_id: String(config.skill_id ?? ""),
+    tool_name: String(config.tool_name ?? ""),
+    inputs: normalizeInputMappings(config.inputs),
+    timeout_ms: Number.isFinite(config.timeout_ms) ? config.timeout_ms : 30000,
   };
 }
 
@@ -79,6 +91,7 @@ export function normalizeEndConfig(config = {}) {
 export function normalizeNodeConfig(node) {
   if (node.type === "trigger") return normalizeTriggerConfig(node.trigger_config ?? node.config ?? {});
   if (node.type === "agent") return normalizeAgentConfig(node.agent_config ?? node.config ?? {});
+  if (node.type === "tool") return normalizeToolConfig(node.tool_config ?? node.config ?? {});
   if (node.type === "code") return normalizeCodeConfig(node.code_config ?? node.config ?? {});
   if (node.type === "if_else") return normalizeIfElseConfig(node.if_else_config ?? node.config ?? {});
   if (node.type === "variable_aggregator") return normalizeAggregatorConfig(node.aggregator_config ?? node.config ?? {});
@@ -167,6 +180,10 @@ export function draftPayload(state) {
       id: state.agentId,
       execution: { failure_strategy: state.failureStrategy ?? "fail_fast" },
       viewport: normalizeViewport(state.viewport),
+      ...(state.semanticBundleRef ? { semantic_bundle_ref: normalizeSemanticBundleRef(state.semanticBundleRef) } : {}),
+      ...(state.ontologyRef ? { ontology_ref: normalizeOntologyRef(state.ontologyRef) } : {}),
+      ...(state.ontologyFile ? { ontology_file: normalizeTTLFile(state.ontologyFile) } : {}),
+      ...(state.mappingFile ? { mapping_file: normalizeTTLFile(state.mappingFile) } : {}),
       ...((state.chatVariables ?? []).length ? { chat_variables: normalizeChatVariables(state.chatVariables) } : {}),
       nodes: state.nodes.map(toDslNode),
       edges: state.edges.map((edge) => ({
@@ -175,6 +192,21 @@ export function draftPayload(state) {
         ...(edge.sourceHandle ? { source_handle: edge.sourceHandle } : {}),
       })),
     },
+  };
+}
+
+function normalizeSemanticBundleRef(reference = {}) {
+  return {
+    bundle_id: String(reference.bundle_id ?? "").trim(),
+    version: String(reference.version ?? "").trim(),
+  };
+}
+
+function normalizeOntologyRef(reference = {}) {
+  return {
+    namespace: String(reference.namespace ?? "default").trim() || "default",
+    ontology_id: String(reference.ontology_id ?? "").trim(),
+    version: String(reference.version ?? "1").trim() || "1",
   };
 }
 
@@ -199,6 +231,8 @@ export function toDslNode(node) {
     if ((node.config.mcp_tool_whitelist ?? []).length) config.mcp_tool_whitelist = node.config.mcp_tool_whitelist;
     if (node.config.hitl) config.hitl = true;
     result.agent_config = config;
+  } else if (node.type === "tool") {
+    result.tool_config = structuredClone(node.config);
   } else if (node.type === "trigger") {
     result.trigger_config = structuredClone(node.config);
   } else if (node.type === "code") {
@@ -230,10 +264,13 @@ export async function contentHash(value) {
 }
 
 export function normalizeState(nextState) {
-  if (!nextState.agentId || nextState.agentId === "demo") nextState.agentId = "demo-agent";
+  if (!nextState.agentId || nextState.agentId === "demo") nextState.agentId = "default-data-query-agent";
   if (!("sessionId" in nextState)) nextState.sessionId = "session-a";
   if (!("debugInput" in nextState)) nextState.debugInput = "hello";
   if (!("failureStrategy" in nextState)) nextState.failureStrategy = "fail_fast";
+  if (!("semanticBundleRef" in nextState)) nextState.semanticBundleRef = null;
+  nextState.ontologyFile = normalizeTTLFile(nextState.ontologyFile);
+  nextState.mappingFile = normalizeTTLFile(nextState.mappingFile);
   nextState.chatVariables = normalizeChatVariables(nextState.chatVariables);
   nextState.viewport = normalizeViewport(nextState.viewport);
   for (const node of nextState.nodes ?? []) {
@@ -246,6 +283,16 @@ export function normalizeState(nextState) {
       delete node.config.model;
     }
   }
+}
+
+function normalizeTTLFile(file) {
+  if (!file || typeof file !== "object") return null;
+  return {
+    file_name: String(file.file_name ?? ""),
+    content: String(file.content ?? ""),
+    media_type: String(file.media_type ?? "text/turtle"),
+    sha256: String(file.sha256 ?? ""),
+  };
 }
 
 export function normalizeChatVariables(value) {

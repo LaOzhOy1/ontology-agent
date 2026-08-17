@@ -1,7 +1,7 @@
 import { conditionOperatorNeedsValue, isSupportedConditionOperator, canonicalizeConditionOperator } from "./if-else-config.js";
 import { upstreamNodeIDs } from "./variable-selectors.js";
 
-const NODE_TYPES = new Set(["trigger", "agent", "code", "if_else", "variable_aggregator", "assigner", "parameter_extractor", "end"]);
+const NODE_TYPES = new Set(["trigger", "agent", "tool", "code", "if_else", "variable_aggregator", "assigner", "parameter_extractor", "end"]);
 const VALUE_TYPES = new Set(["any", "null", "boolean", "number", "string", "list", "map"]);
 
 export function validateWorkflow(state, options = {}) {
@@ -145,12 +145,38 @@ function validateNode(node, issues, context) {
   }
   const config = configOf(node);
   if (node.type === "agent") validateAgent(nodeID, config, issues, context);
+  if (node.type === "tool") validateTool(nodeID, config, issues);
   if (node.type === "code") validateCode(nodeID, config, issues);
   if (node.type === "if_else") validateIfElse(nodeID, config, issues, context);
   if (node.type === "variable_aggregator") validateAggregator(nodeID, config, issues, context);
   if (node.type === "assigner") validateAssigner(nodeID, config, issues, context);
   if (node.type === "parameter_extractor") validateParameterExtractor(nodeID, config, issues);
   if (node.type === "end") validateEnd(nodeID, config, issues, context);
+}
+
+function validateTool(nodeID, config, issues) {
+  if (!config) {
+    addIssue(issues, "config.tool.required", nodeID);
+    return;
+  }
+  if (!String(config.skill_id ?? "").trim() || !String(config.tool_name ?? "").trim()) {
+    addIssue(issues, "config.tool.selection", nodeID);
+  }
+  const timeout = Number(config.timeout_ms ?? 30000);
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 120000) {
+    addIssue(issues, "config.tool.timeout", nodeID);
+  }
+  const seen = new Set();
+  for (const input of config.inputs ?? []) {
+    const name = String(input?.name ?? "").trim();
+    const constant = String(input?.source ?? "variable") === "constant";
+    if (!name || (!constant && (!Array.isArray(input?.selector) || input.selector.length === 0))) {
+      addIssue(issues, "config.tool.input", nodeID);
+    } else if (seen.has(name)) {
+      addIssue(issues, "config.tool.duplicateInput", nodeID, { name });
+    }
+    if (name) seen.add(name);
+  }
 }
 
 function validateParameterExtractor(nodeID, config, issues) {
@@ -375,17 +401,100 @@ function validateHITLPlacement(nodes, edges, issues) {
   const normalizedEdges = edges.map((edge) => ({ source: edge.source ?? edge.from, target: edge.target ?? edge.to }));
   const successors = adjacency(normalizedEdges, "source", "target");
   const closures = new Map(nodes.map((node) => [node.id, traverse(node.id, successors)]));
+  const branchContexts = buildBranchContexts(nodes, edges);
   for (const node of hitlNodes) {
     const conflict = nodes.find(
-      (other) => other.id !== node.id && !closures.get(node.id)?.has(other.id) && !closures.get(other.id)?.has(node.id),
+      (other) =>
+        other.id !== node.id
+        && !closures.get(node.id)?.has(other.id)
+        && !closures.get(other.id)?.has(node.id)
+        && !areBranchesMutuallyExclusive(branchContexts.get(node.id), branchContexts.get(other.id)),
     );
     if (conflict) addIssue(issues, "graph.hitlParallel", node.id, { node: conflict.id });
   }
 }
 
+function buildBranchContexts(nodes, edges) {
+  const nodeByID = new Map(nodes.map((node) => [node.id, node]));
+  const normalizedEdges = edges
+    .map((edge, index) => ({
+      id: edge.id ?? `edge-${index}`,
+      source: edge.source ?? edge.from,
+      target: edge.target ?? edge.to,
+      sourceHandle: String(edge.sourceHandle ?? edge.source_handle ?? ""),
+    }))
+    .filter((edge) => edge.source && edge.target && nodeByID.has(edge.source) && nodeByID.has(edge.target));
+  const successors = adjacency(normalizedEdges, "source", "target");
+  const indegree = new Map(nodes.map((node) => [node.id, 0]));
+  for (const edge of normalizedEdges) {
+    indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1);
+  }
+  const contexts = new Map(nodes.map((node) => [node.id, new Set()]));
+  const trigger = nodes.find((node) => node.type === "trigger");
+  if (trigger) contexts.get(trigger.id)?.add(serializeBranchContext({}));
+  const queue = nodes.filter((node) => (indegree.get(node.id) ?? 0) === 0).map((node) => node.id);
+  while (queue.length) {
+    const current = queue.shift();
+    const currentNode = nodeByID.get(current);
+    const currentContexts = contexts.get(current);
+    if (!currentNode || !currentContexts || currentContexts.size === 0) continue;
+    for (const next of successors.get(current) ?? []) {
+      const edge = normalizedEdges.find((candidate) => candidate.source === current && candidate.target === next);
+      if (!edge) continue;
+      const nextContexts = contexts.get(next);
+      for (const signature of currentContexts) {
+        const context = parseBranchContext(signature);
+        if (currentNode.type === "if_else" && edge.sourceHandle) {
+          context[currentNode.id] = edge.sourceHandle;
+        }
+        nextContexts.add(serializeBranchContext(context));
+      }
+      indegree.set(next, (indegree.get(next) ?? 0) - 1);
+      if (indegree.get(next) === 0) queue.push(next);
+    }
+  }
+  return contexts;
+}
+
+function areBranchesMutuallyExclusive(contextsA, contextsB) {
+  if (!contextsA?.size || !contextsB?.size) return false;
+  for (const signatureA of contextsA) {
+    const contextA = parseBranchContext(signatureA);
+    for (const signatureB of contextsB) {
+      const contextB = parseBranchContext(signatureB);
+      if (!branchContextHasConflict(contextA, contextB)) return false;
+    }
+  }
+  return true;
+}
+
+function branchContextHasConflict(contextA, contextB) {
+  const keys = new Set([...Object.keys(contextA), ...Object.keys(contextB)]);
+  for (const key of keys) {
+    if (contextA[key] && contextB[key] && contextA[key] !== contextB[key]) return true;
+  }
+  return false;
+}
+
+function serializeBranchContext(context) {
+  return JSON.stringify(Object.keys(context).sort().map((key) => [key, context[key]]));
+}
+
+function parseBranchContext(signature) {
+  const context = {};
+  if (!signature) return context;
+  try {
+    for (const [key, value] of JSON.parse(signature)) context[key] = value;
+  } catch {
+    return context;
+  }
+  return context;
+}
+
 function configOf(node) {
   if (node.config) return node.config;
   if (node.type === "agent") return node.agent_config ?? node.config;
+  if (node.type === "tool") return node.tool_config;
   if (node.type === "code") return node.code_config;
   if (node.type === "if_else") return node.if_else_config;
   if (node.type === "variable_aggregator") return node.aggregator_config;

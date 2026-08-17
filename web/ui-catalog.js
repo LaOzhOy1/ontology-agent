@@ -11,7 +11,7 @@ export function listCatalogLocales() {
 }
 
 export function listSkills() {
-  return localizeItems(catalog?.skills);
+  return localizeItems(catalog?.skills).map((skill) => ({ ...skill, tools: localizeItems((catalog?.skills ?? []).find((item) => item.id === skill.id)?.tools) }));
 }
 
 export function listMCPServers() {

@@ -169,6 +169,32 @@ test("HITL is rejected when another node can run concurrently", () => {
   assert.ok(validateWorkflow(state).issues.some((issue) => issue.code === "graph.hitlParallel"));
 });
 
+test("HITL is allowed on a mutually exclusive If/Else branch", () => {
+  const state = validState();
+  state.nodes.splice(2, 0, {
+    id: "route",
+    type: "if_else",
+    config: {
+      cases: [{ id: "safe", logical_operator: "and", conditions: [{ selector: ["sys", "input"], operator: "is", value: "safe" }] }],
+      else_case_id: "danger",
+    },
+  });
+  state.nodes[1].config.hitl = true;
+  state.nodes.splice(3, 0, {
+    id: "danger",
+    type: "agent",
+    config: { provider: "anthropic", model_id: "claude", temperature: 0.3 },
+  });
+  state.edges = [
+    { source: "start", target: "route" },
+    { source: "route", target: "agent", sourceHandle: "safe" },
+    { source: "route", target: "danger", sourceHandle: "danger" },
+    { source: "agent", target: "end" },
+    { source: "danger", target: "end" },
+  ];
+  assert.ok(!validateWorkflow(state).issues.some((issue) => issue.code === "graph.hitlParallel"));
+});
+
 test("Agent selection is checked against the configured provider catalog", () => {
   const state = validState();
   const modelProviders = [{
@@ -263,4 +289,27 @@ test("a valid parameter_extractor passes preflight", () => {
     { source: "extract", target: "end" },
   ];
   assert.deepEqual(validateWorkflow(state).issues, []);
+});
+
+test("a valid tool node passes preflight and invalid selection fails", () => {
+  const state = validState();
+  const tool = {
+    id: "safety",
+    type: "tool",
+    config: {
+      skill_id: "input_safety",
+      tool_name: "check_input_safety",
+      inputs: [{ name: "input", source: "variable", selector: ["sys", "input"] }],
+      timeout_ms: 30000,
+    },
+  };
+  state.nodes.splice(1, 0, tool);
+  state.edges = [
+    { source: "start", target: "safety" },
+    { source: "safety", target: "agent" },
+    { source: "agent", target: "end" },
+  ];
+  assert.deepEqual(validateWorkflow(state).issues, []);
+  tool.config.tool_name = "";
+  assert.ok(validateWorkflow(state).issues.some((issue) => issue.code === "config.tool.selection"));
 });

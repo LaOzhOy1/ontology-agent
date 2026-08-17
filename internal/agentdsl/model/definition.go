@@ -7,6 +7,7 @@ type NodeType string
 const (
 	NodeTypeTrigger    NodeType = "trigger"
 	NodeTypeAgent      NodeType = "agent"
+	NodeTypeTool       NodeType = "tool"
 	NodeTypeCode       NodeType = "code"
 	NodeTypeIfElse     NodeType = "if_else"
 	NodeTypeFor        NodeType = "for"
@@ -26,13 +27,42 @@ const (
 
 // AgentDefinition is the root DSL document.
 type AgentDefinition struct {
-	ID                   string             `json:"id"`
-	Execution            ExecutionConfig    `json:"execution,omitempty"`
-	Viewport             *Viewport          `json:"viewport,omitempty"`
-	ChatVariables        []ChatVariableDecl `json:"chat_variables,omitempty"`
-	EnvironmentVariables []EnvVariableDecl  `json:"environment_variables,omitempty"`
-	Nodes                []Node             `json:"nodes"`
-	Edges                []Edge             `json:"edges"`
+	ID                   string                   `json:"id"`
+	Execution            ExecutionConfig          `json:"execution,omitempty"`
+	Viewport             *Viewport                `json:"viewport,omitempty"`
+	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"`
+	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`
+	OntologyFile         *TTLFile                 `json:"ontology_file,omitempty"`
+	MappingFile          *TTLFile                 `json:"mapping_file,omitempty"`
+	ChatVariables        []ChatVariableDecl       `json:"chat_variables,omitempty"`
+	EnvironmentVariables []EnvVariableDecl        `json:"environment_variables,omitempty"`
+	Nodes                []Node                   `json:"nodes"`
+	Edges                []Edge                   `json:"edges"`
+}
+
+// SemanticBundleReference locks one workflow to a published, immutable
+// ontology + mapping + ruleset combination. OntologyRef remains available as
+// a migration fallback while bundle publication is introduced.
+type SemanticBundleReference struct {
+	BundleID string `json:"bundle_id"`
+	Version  string `json:"version"`
+}
+
+// OntologyReference binds an Agent to one published registry version. Embedded
+// files may coexist temporarily as a migration fallback.
+type OntologyReference struct {
+	Namespace  string `json:"namespace"`
+	OntologyID string `json:"ontology_id"`
+	Version    string `json:"version"`
+}
+
+// TTLFile stores one uploaded Turtle source with integrity metadata. Agent
+// creation supplies an ontology TBox and an R2RML mapping as a required pair.
+type TTLFile struct {
+	FileName  string `json:"file_name"`
+	Content   string `json:"content"`
+	MediaType string `json:"media_type,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // ChatVariableDecl declares a conversation variable at the workflow top level.
@@ -75,6 +105,7 @@ type Node struct {
 	Position         *Position               `json:"position,omitempty"`
 	TriggerConfig    *TriggerConfig          `json:"trigger_config,omitempty"`
 	AgentConfig      *AgentConfig            `json:"agent_config,omitempty"`
+	ToolConfig       *ToolConfig             `json:"tool_config,omitempty"`
 	CodeConfig       *CodeConfig             `json:"code_config,omitempty"`
 	IfElseConfig     *IfElseConfig           `json:"if_else_config,omitempty"`
 	ForConfig        *ForConfig              `json:"for_config,omitempty"`
@@ -83,6 +114,15 @@ type Node struct {
 	ParamExtrConfig  *ParameterExtractConfig `json:"parameter_extractor_config,omitempty"`
 	EndConfig        *EndConfig              `json:"end_config,omitempty"`
 	LegacyConfig     *AgentConfig            `json:"config,omitempty"`
+}
+
+// ToolConfig invokes one Skill tool deterministically without an LLM tool
+// selection round. The output always exposes content and data.
+type ToolConfig struct {
+	SkillID   string            `json:"skill_id"`
+	ToolName  string            `json:"tool_name"`
+	Inputs    []VariableBinding `json:"inputs,omitempty"`
+	TimeoutMS int               `json:"timeout_ms,omitempty"`
 }
 
 // TriggerConfig describes the workflow input exposed to downstream nodes.
@@ -142,6 +182,23 @@ type AgentConfig struct {
 	MCPServerIDs     []string           `json:"mcp_server_ids,omitempty"`
 	MCPToolWhitelist []string           `json:"mcp_tool_whitelist,omitempty"`
 	HITL             bool               `json:"hitl,omitempty"`
+	MemoryConfig     MemoryConfig       `json:"memory_config,omitempty"`
+	RetryConfig      RetryConfig        `json:"retry_config,omitempty"`
+	MaxToolRounds    int                `json:"max_tool_rounds,omitempty"`
+}
+
+// MemoryConfig controls optional short-term session memory for one Agent node.
+type MemoryConfig struct {
+	Configured bool `json:"configured,omitempty"`
+	Enabled    bool `json:"enabled,omitempty"`
+	WindowSize int  `json:"window_size,omitempty"`
+}
+
+// RetryConfig controls bounded retries for agent/tool execution nodes.
+type RetryConfig struct {
+	Enabled         bool `json:"enabled,omitempty"`
+	MaxRetries      int  `json:"max_retries,omitempty"`
+	RetryIntervalMS int  `json:"retry_interval_ms,omitempty"`
 }
 
 // ValueSchema describes a JSON-compatible output value.
@@ -153,6 +210,7 @@ type ValueSchema struct {
 
 // CodeConfig defines executable JavaScript and its workflow bindings.
 type CodeConfig struct {
+	Operation      string                 `json:"operation,omitempty"`
 	Language       string                 `json:"language"`
 	Code           string                 `json:"code"`
 	Inputs         []VariableBinding      `json:"inputs,omitempty"`

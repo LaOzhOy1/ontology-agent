@@ -3,9 +3,13 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"ontofly/internal/agentdsl/dto"
 	"ontofly/internal/agentdsl/model"
@@ -19,6 +23,7 @@ type DefinitionRepository interface {
 // DraftRepository manages draft, published, and archived Agent definitions.
 type DraftRepository interface {
 	GetDraft(ctx context.Context, agentID string) (*model.AgentDefinition, error)
+	DraftExists(ctx context.Context, agentID string) (bool, error)
 	UpdateDraft(ctx context.Context, agentID string, definition model.AgentDefinition) error
 	Publish(ctx context.Context, agentID string) (*model.DefinitionRecord, error)
 	ListVersions(ctx context.Context, agentID string) ([]model.DefinitionRecord, error)
@@ -98,10 +103,103 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	}
 	definition := s.toModel(request.Definition)
 	definition.ID = agentID
+	exists, err := repo.DraftExists(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if !exists && definition.OntologyRef == nil && definition.OntologyFile == nil && definition.MappingFile == nil {
+		return nil, fmt.Errorf("ontology_ref or ontology_file and mapping_file are required when creating an agent")
+	}
+	if err := normalizeOntologyReference(definition.OntologyRef); err != nil {
+		return nil, err
+	}
+	if err := normalizeAndValidateTTLFiles(&definition); err != nil {
+		return nil, err
+	}
 	if err := repo.UpdateDraft(ctx, agentID, definition); err != nil {
 		return nil, err
 	}
 	return s.toDTO(&definition), nil
+}
+
+func normalizeOntologyReference(reference *model.OntologyReference) error {
+	if reference == nil {
+		return nil
+	}
+	reference.Namespace = strings.TrimSpace(reference.Namespace)
+	reference.OntologyID = strings.TrimSpace(reference.OntologyID)
+	reference.Version = strings.TrimSpace(reference.Version)
+	if reference.Namespace == "" {
+		reference.Namespace = "default"
+	}
+	if reference.Version == "" {
+		reference.Version = "1"
+	}
+	if reference.OntologyID == "" {
+		return fmt.Errorf("ontology_ref.ontology_id is required")
+	}
+	return nil
+}
+
+const maxTTLFileBytes = 20 << 20
+
+func normalizeAndValidateTTLFiles(definition *model.AgentDefinition) error {
+	if definition.OntologyFile == nil && definition.MappingFile == nil {
+		// Definitions created before ontology-backed Agents remain editable.
+		return nil
+	}
+	if definition.OntologyFile == nil {
+		return fmt.Errorf("ontology_file is required when mapping_file is provided")
+	}
+	if definition.MappingFile == nil {
+		return fmt.Errorf("mapping_file is required when ontology_file is provided")
+	}
+	if err := normalizeTTLFile(definition.OntologyFile, "ontology_file"); err != nil {
+		return err
+	}
+	if err := normalizeTTLFile(definition.MappingFile, "mapping_file"); err != nil {
+		return err
+	}
+
+	ontology := strings.ToLower(definition.OntologyFile.Content)
+	if !strings.Contains(ontology, "owl:class") &&
+		!strings.Contains(ontology, "owl:ontology") &&
+		!strings.Contains(ontology, "owl:objectproperty") &&
+		!strings.Contains(ontology, "owl:datatypeproperty") &&
+		!strings.Contains(ontology, "rdfs:class") {
+		return fmt.Errorf("ontology_file does not contain recognizable ontology declarations")
+	}
+	mapping := strings.ToLower(definition.MappingFile.Content)
+	if !strings.Contains(mapping, "http://www.w3.org/ns/r2rml#") || !strings.Contains(mapping, "triplesmap") {
+		return fmt.Errorf("mapping_file must be an R2RML Turtle document containing rr:TriplesMap")
+	}
+	return nil
+}
+
+func normalizeTTLFile(file *model.TTLFile, field string) error {
+	file.FileName = strings.TrimSpace(file.FileName)
+	if file.FileName == "" {
+		return fmt.Errorf("%s.file_name is required", field)
+	}
+	if strings.ContainsAny(file.FileName, "/\\\x00") || !strings.EqualFold(filepath.Ext(file.FileName), ".ttl") {
+		return fmt.Errorf("%s.file_name must be a plain .ttl file name", field)
+	}
+	if file.Content == "" {
+		return fmt.Errorf("%s.content is required", field)
+	}
+	if len(file.Content) > maxTTLFileBytes {
+		return fmt.Errorf("%s exceeds the 20 MiB size limit", field)
+	}
+	if !utf8.ValidString(file.Content) {
+		return fmt.Errorf("%s.content must be valid UTF-8", field)
+	}
+	lower := strings.ToLower(file.Content)
+	if !strings.Contains(lower, "@prefix") && !strings.Contains(lower, "prefix ") {
+		return fmt.Errorf("%s.content is not recognizable Turtle", field)
+	}
+	file.MediaType = "text/turtle"
+	file.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(file.Content)))
+	return nil
 }
 
 // Publish archives the previous published DSL and promotes the current draft.
@@ -194,8 +292,16 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 	if definition == nil {
 		return fmt.Errorf("agent definition is empty")
 	}
+	if err := normalizeAndValidateTTLFiles(definition); err != nil {
+		return err
+	}
 	if definition.ID == "" {
 		return fmt.Errorf("agent definition id is required")
+	}
+	if definition.SemanticBundleRef != nil {
+		if strings.TrimSpace(definition.SemanticBundleRef.BundleID) == "" || strings.TrimSpace(definition.SemanticBundleRef.Version) == "" {
+			return fmt.Errorf("semantic_bundle_ref requires bundle_id and version")
+		}
 	}
 	if definition.Execution.FailureStrategy == "" {
 		definition.Execution.FailureStrategy = model.FailureStrategyFailFast
@@ -337,6 +443,8 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 			} else {
 				err = s.validateAgentConfig(*node.AgentConfig)
 			}
+		case model.NodeTypeTool:
+			err = validateToolConfig(node.ToolConfig)
 		case model.NodeTypeCode:
 			err = validateCodeConfig(node.CodeConfig)
 		case model.NodeTypeIfElse:
@@ -352,6 +460,9 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 	}
 	if typeCount[model.NodeTypeTrigger] != 1 || typeCount[model.NodeTypeEnd] != 1 {
 		return fmt.Errorf("workflow requires exactly one trigger and one end node")
+	}
+	if err := validateIfElseStructuredOutputSelectors(nodes, nodeByID); err != nil {
+		return err
 	}
 
 	seenEdges := map[string]bool{}
@@ -415,6 +526,39 @@ func (s *Service) validateGraph(nodes []model.Node, edges []model.Edge, nested b
 	}
 	if err := validateConnected(nodes, edges); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateToolConfig(config *model.ToolConfig) error {
+	if config == nil {
+		return fmt.Errorf("tool_config is required")
+	}
+	if strings.TrimSpace(config.SkillID) == "" {
+		return fmt.Errorf("skill_id is required")
+	}
+	if strings.TrimSpace(config.ToolName) == "" {
+		return fmt.Errorf("tool_name is required")
+	}
+	if config.TimeoutMS < 0 {
+		return fmt.Errorf("timeout_ms must not be negative")
+	}
+	seen := map[string]bool{}
+	for _, input := range config.Inputs {
+		name := strings.TrimSpace(input.Name)
+		if name == "" {
+			return fmt.Errorf("tool input name is required")
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate tool input %q", name)
+		}
+		seen[name] = true
+		if strings.EqualFold(input.Source, "constant") {
+			continue
+		}
+		if len(input.Selector) == 0 {
+			return fmt.Errorf("tool input %q selector is required", name)
+		}
 	}
 	return nil
 }
@@ -612,6 +756,65 @@ func validateIfElseConfig(config *model.IfElseConfig) error {
 	return nil
 }
 
+func validateIfElseStructuredOutputSelectors(nodes []model.Node, nodeByID map[string]model.Node) error {
+	for _, node := range nodes {
+		if node.Type != model.NodeTypeIfElse || node.IfElseConfig == nil {
+			continue
+		}
+		for _, conditionCase := range node.IfElseConfig.Cases {
+			for _, condition := range conditionCase.Conditions {
+				if err := validateStructuredOutputSelector(condition.Selector, nodeByID); err != nil {
+					return fmt.Errorf("node %q case %q condition selector invalid: %w", node.ID, conditionCase.ID, err)
+				}
+				if len(condition.ValueSelector) > 0 {
+					if err := validateStructuredOutputSelector(condition.ValueSelector, nodeByID); err != nil {
+						return fmt.Errorf("node %q case %q value selector invalid: %w", node.ID, conditionCase.ID, err)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateStructuredOutputSelector(selector model.Selector, nodeByID map[string]model.Node) error {
+	if len(selector) < 2 || selector[0] == "sys" || selector[0] == "chat" || selector[0] == "env" {
+		return nil
+	}
+	source, ok := nodeByID[selector[0]]
+	if !ok || source.Type != model.NodeTypeAgent || selector[1] != "structured_output" {
+		return nil
+	}
+	if source.AgentConfig == nil || !source.AgentConfig.StructuredOutput.Enabled {
+		return fmt.Errorf("selector %v references structured_output but agent %q has not enabled structured_output", []string(selector), selector[0])
+	}
+	if len(selector) == 2 {
+		return nil
+	}
+	if !valueSchemaHasPath(source.AgentConfig.StructuredOutput.Schema, selector[2:]) {
+		return fmt.Errorf("selector %v is not declared in agent %q structured_output schema", []string(selector), selector[0])
+	}
+	return nil
+}
+
+func valueSchemaHasPath(schema model.ValueSchema, path []string) bool {
+	if len(path) == 0 {
+		return true
+	}
+	switch schema.Type {
+	case "map":
+		child, ok := schema.Properties[path[0]]
+		return ok && valueSchemaHasPath(child, path[1:])
+	case "list":
+		if schema.Items == nil || path[0] != "0" {
+			return false
+		}
+		return valueSchemaHasPath(*schema.Items, path[1:])
+	default:
+		return false
+	}
+}
+
 func nonLoopBackEdges(nodes []model.Node, edges []model.Edge) []model.Edge {
 	byID := make(map[string]model.Node, len(nodes))
 	for _, node := range nodes {
@@ -787,8 +990,9 @@ func traverse(start string, adjacency map[string][]string) map[string]bool {
 
 // validateHITLPlacement rejects HITL on any node that can run concurrently with
 // another node. Two nodes are concurrent when neither is reachable from the
-// other in the DAG; a HITL suspend point inside a parallel branch is disallowed
-// by design, so this is caught at validation time rather than at runtime.
+// other in the DAG, unless they only live on mutually exclusive If/Else
+// branches. A HITL suspend point inside a true parallel branch is disallowed by
+// design, so this is caught at validation time rather than at runtime.
 func (s *Service) validateHITLPlacement(definition *model.AgentDefinition) error {
 	hasHITL := false
 	for _, node := range definition.Nodes {
@@ -802,6 +1006,7 @@ func (s *Service) validateHITLPlacement(definition *model.AgentDefinition) error
 	}
 
 	reachable := reachabilityClosure(definition)
+	branchContexts := branchContextsByNode(definition)
 	for _, node := range definition.Nodes {
 		if node.Type != model.NodeTypeAgent || node.AgentConfig == nil || !node.AgentConfig.HITL {
 			continue
@@ -810,7 +1015,16 @@ func (s *Service) validateHITLPlacement(definition *model.AgentDefinition) error
 			if other.ID == node.ID {
 				continue
 			}
-			if !reachable[node.ID][other.ID] && !reachable[other.ID][node.ID] {
+			// A HITL agent may sit on one side of an exclusive conditional
+			// alongside code/branch/join nodes.  What is unsafe is another
+			// independently runnable agent that could suspend concurrently.
+			if other.Type != model.NodeTypeAgent {
+				continue
+			}
+			// Reject only when the two agents can share at least one branch
+			// execution context.  Different handles of the same If/Else node
+			// have no compatible context and are therefore mutually exclusive.
+			if !reachable[node.ID][other.ID] && !reachable[other.ID][node.ID] && branchContextsCompatible(branchContexts[node.ID], branchContexts[other.ID]) {
 				return fmt.Errorf(
 					"node %q has hitl enabled but can run concurrently with %q; hitl is not allowed inside parallel branches",
 					node.ID, other.ID,
@@ -845,6 +1059,139 @@ func reachabilityClosure(definition *model.AgentDefinition) map[string]map[strin
 		reachable[node.ID] = visited
 	}
 	return reachable
+}
+
+type branchContext map[string]string
+
+func branchContextsByNode(definition *model.AgentDefinition) map[string]map[string]struct{} {
+	nodeByID := make(map[string]model.Node, len(definition.Nodes))
+	for _, node := range definition.Nodes {
+		nodeByID[node.ID] = node
+	}
+	successors := make(map[string][]model.Edge, len(definition.Nodes))
+	for _, edge := range definition.Edges {
+		successors[edge.From] = append(successors[edge.From], edge)
+	}
+	triggerID := ""
+	for _, node := range definition.Nodes {
+		if node.Type == model.NodeTypeTrigger {
+			triggerID = node.ID
+			break
+		}
+	}
+	contexts := make(map[string]map[string]struct{}, len(definition.Nodes))
+	if triggerID == "" {
+		return contexts
+	}
+	type state struct {
+		nodeID  string
+		context branchContext
+	}
+	queue := []state{{nodeID: triggerID, context: branchContext{}}}
+	seen := map[string]map[string]bool{}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		sig := serializeBranchContext(current.context)
+		if seen[current.nodeID] == nil {
+			seen[current.nodeID] = map[string]bool{}
+		}
+		if seen[current.nodeID][sig] {
+			continue
+		}
+		seen[current.nodeID][sig] = true
+		if contexts[current.nodeID] == nil {
+			contexts[current.nodeID] = map[string]struct{}{}
+		}
+		contexts[current.nodeID][sig] = struct{}{}
+
+		node := nodeByID[current.nodeID]
+		for _, edge := range successors[current.nodeID] {
+			nextContext := cloneBranchContext(current.context)
+			if node.Type == model.NodeTypeIfElse && strings.TrimSpace(edge.SourceHandle) != "" {
+				nextContext[node.ID] = edge.SourceHandle
+			}
+			queue = append(queue, state{nodeID: edge.To, context: nextContext})
+		}
+	}
+	return contexts
+}
+
+func branchContextsCompatible(a, b map[string]struct{}) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return true
+	}
+	for signatureA := range a {
+		contextA := parseBranchContext(signatureA)
+		for signatureB := range b {
+			contextB := parseBranchContext(signatureB)
+			if branchContextCompatible(contextA, contextB) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func branchContextCompatible(a, b branchContext) bool {
+	for key, valueA := range a {
+		if valueB, ok := b[key]; ok && valueB != valueA {
+			return false
+		}
+	}
+	for key, valueB := range b {
+		if valueA, ok := a[key]; ok && valueA != valueB {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneBranchContext(source branchContext) branchContext {
+	if len(source) == 0 {
+		return branchContext{}
+	}
+	clone := make(branchContext, len(source))
+	for key, value := range source {
+		clone[key] = value
+	}
+	return clone
+}
+
+func serializeBranchContext(context branchContext) string {
+	if len(context) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(context))
+	for key := range context {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var builder strings.Builder
+	for index, key := range keys {
+		if index > 0 {
+			builder.WriteByte('\x1f')
+		}
+		builder.WriteString(key)
+		builder.WriteByte('\x1e')
+		builder.WriteString(context[key])
+	}
+	return builder.String()
+}
+
+func parseBranchContext(signature string) branchContext {
+	context := branchContext{}
+	if signature == "" {
+		return context
+	}
+	for _, pair := range strings.Split(signature, "\x1f") {
+		key, value, found := strings.Cut(pair, "\x1e")
+		if !found {
+			continue
+		}
+		context[key] = value
+	}
+	return context
 }
 
 func (s *Service) validateAgentConfig(config model.AgentConfig) error {

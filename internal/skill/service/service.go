@@ -3,12 +3,9 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
 	"ontofly/internal/skill/dto"
 	"ontofly/internal/skill/model"
@@ -16,7 +13,7 @@ import (
 
 // Handler executes one Skill.
 type Handler interface {
-	Execute(ctx context.Context, arguments map[string]any) (model.Result, error)
+	Execute(ctx context.Context, arguments map[string]any, runtime dto.RuntimeContext) (model.Result, error)
 }
 
 // ProxyHandler forwards Skill execution to an external service.
@@ -27,6 +24,7 @@ type ProxyHandler interface {
 // Service stores Skill metadata and dispatches calls to handlers.
 type Service struct {
 	skills   map[string]model.Skill
+	tools    map[string]model.Tool
 	handlers map[string]Handler
 }
 
@@ -43,218 +41,127 @@ func (s *Service) IDs() []string {
 // New creates a Skill service.
 func New(skills []model.Skill, handlers map[string]Handler) *Service {
 	byName := make(map[string]model.Skill, len(skills))
+	tools := map[string]model.Tool{}
 	for _, skill := range skills {
 		byName[skill.Name] = skill
+		for _, tool := range skill.Tools {
+			tools[tool.Name] = tool
+		}
 	}
 	return &Service{
 		skills:   byName,
+		tools:    tools,
 		handlers: handlers,
 	}
 }
 
-// NewDefault creates the built-in local Skill registry.
+// NewDefault creates the production ontology-query Skill registry.
 func NewDefault() *Service {
-	return New([]model.Skill{
-		{
-			Name:        "current_time",
-			Description: "Returns the current server time.",
-			Parameters: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-			HandlerRef: "local.current_time",
-		},
-		{
-			Name:        "simple_calculator",
-			Description: "Evaluates a simple arithmetic expression with two operands.",
-			Parameters: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"expression": map[string]any{
-						"type":        "string",
-						"description": "Expression such as 2+3, 8-5, 4*6, or 9/3.",
-					},
-				},
-				"required": []string{"expression"},
-			},
-			HandlerRef: "local.simple_calculator",
-		},
-		{
-			Name:        "human_handoff",
-			Description: "Pauses the run and asks a human to confirm or provide input before continuing.",
-			Parameters: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"prompt": map[string]any{
-						"type":        "string",
-						"description": "The question or confirmation shown to the human operator.",
-					},
-				},
-			},
-			HandlerRef: "local.human_handoff",
-		},
-	}, map[string]Handler{
-		"local.current_time":       CurrentTimeHandler{},
-		"local.simple_calculator":  SimpleCalculatorHandler{},
-		"local.human_handoff":      HumanHandoffHandler{},
-		"proxy.external.unhandled": ProxyPlaceholderHandler{},
-	})
+	return NewOntologyQuery(OntologyToolConfigFromEnv())
 }
 
 // ListAllowed returns Skill definitions filtered by Agent binding.
 func (s *Service) ListAllowed(ctx context.Context, allowedSkillIDs []string) ([]dto.Skill, error) {
 	_ = ctx
 	result := []dto.Skill{}
-	for _, name := range allowedSkillIDs {
-		skill, ok := s.skills[name]
+	seen := map[string]bool{}
+	for _, skillID := range allowedSkillIDs {
+		skill, ok := s.skills[skillID]
 		if !ok {
-			return nil, fmt.Errorf("skill %q not found", name)
+			return nil, fmt.Errorf("skill %q not found", skillID)
 		}
-		result = append(result, dto.Skill{
-			Name:        skill.Name,
-			Description: skill.Description,
-			Parameters:  skill.Parameters,
-		})
+		for _, tool := range skill.Tools {
+			if seen[tool.Name] {
+				continue
+			}
+			seen[tool.Name] = true
+			result = append(result, dto.Skill{
+				Name: tool.Name, Description: tool.Description, Parameters: tool.Parameters,
+			})
+		}
 	}
 	return result, nil
 }
 
+// InstructionsAllowed returns the guidance injected for the bound Skill bundles.
+func (s *Service) InstructionsAllowed(ctx context.Context, allowedSkillIDs []string) (string, error) {
+	_ = ctx
+	parts := []string{}
+	for _, skillID := range allowedSkillIDs {
+		skill, ok := s.skills[skillID]
+		if !ok {
+			return "", fmt.Errorf("skill %q not found", skillID)
+		}
+		if instructions := strings.TrimSpace(skill.Instructions); instructions != "" {
+			parts = append(parts, instructions)
+		}
+	}
+	return strings.Join(parts, "\n\n"), nil
+}
+
 // Dispatch executes one allowed Skill by name.
 func (s *Service) Dispatch(ctx context.Context, request dto.DispatchRequest) (*dto.DispatchResponse, error) {
-	if !contains(request.AllowedSkillIDs, request.Name) {
+	if !s.toolAllowed(request.AllowedSkillIDs, request.Name) {
 		return nil, fmt.Errorf("skill %q is not bound to this agent", request.Name)
 	}
-	skill, ok := s.skills[request.Name]
+	tool, ok := s.tools[request.Name]
 	if !ok {
-		return nil, fmt.Errorf("skill %q not found", request.Name)
+		return nil, fmt.Errorf("tool %q not found", request.Name)
 	}
-	handler, ok := s.handlers[skill.HandlerRef]
+	handler, ok := s.handlers[tool.HandlerRef]
 	if !ok {
-		return nil, fmt.Errorf("handler %q not found", skill.HandlerRef)
+		return nil, fmt.Errorf("handler %q not found", tool.HandlerRef)
 	}
-	result, err := handler.Execute(ctx, request.Arguments)
+	result, err := handler.Execute(ctx, request.Arguments, request.Runtime)
 	if err != nil {
 		return nil, err
 	}
 	return &dto.DispatchResponse{
-		Content:     result.Content,
-		Data:        result.Data,
-		NeedsHuman:  result.NeedsHuman,
-		HumanPrompt: result.HumanPrompt,
+		Content:      result.Content,
+		Data:         result.Data,
+		NeedsHuman:   result.NeedsHuman,
+		HumanPrompt:  result.HumanPrompt,
+		HumanOptions: toDTOHumanOptions(result.HumanOptions),
 	}, nil
 }
 
-// HumanHandoffHandler suspends the tool loop and requests human input (HITL).
-type HumanHandoffHandler struct{}
-
-// Execute returns a NeedsHuman result carrying the prompt shown to the operator.
-func (h HumanHandoffHandler) Execute(ctx context.Context, arguments map[string]any) (model.Result, error) {
-	_ = ctx
-	prompt, _ := arguments["prompt"].(string)
-	if strings.TrimSpace(prompt) == "" {
-		prompt = "Human confirmation required to continue."
+// Debug executes a registered tool directly for the editor's tool-debug panel.
+// It still uses the same handler and runtime validation as normal Agent calls;
+// the caller only bypasses model tool selection, never the tool safety gates.
+func (s *Service) Debug(ctx context.Context, name string, arguments map[string]any, runtime dto.RuntimeContext) (*dto.DispatchResponse, error) {
+	tool, ok := s.tools[name]
+	if !ok {
+		return nil, fmt.Errorf("tool %q not found", name)
 	}
-	return model.Result{
-		Content:     "waiting for human input: " + prompt,
-		NeedsHuman:  true,
-		HumanPrompt: prompt,
-	}, nil
-}
-
-// CurrentTimeHandler returns the current server time.
-type CurrentTimeHandler struct{}
-
-// Execute returns the current time in RFC3339 format.
-func (h CurrentTimeHandler) Execute(ctx context.Context, arguments map[string]any) (model.Result, error) {
-	_ = ctx
-	_ = arguments
-	now := time.Now().UTC().Format(time.RFC3339)
-	return model.Result{
-		Content: now,
-		Data: map[string]string{
-			"time": now,
-		},
-	}, nil
-}
-
-// SimpleCalculatorHandler evaluates a basic binary arithmetic expression.
-type SimpleCalculatorHandler struct{}
-
-// Execute evaluates simple expressions like 2+3, 8-5, 4*6, or 9/3.
-func (h SimpleCalculatorHandler) Execute(ctx context.Context, arguments map[string]any) (model.Result, error) {
-	_ = ctx
-	expression, ok := arguments["expression"].(string)
-	if !ok || strings.TrimSpace(expression) == "" {
-		return model.Result{}, fmt.Errorf("expression is required")
+	handler, ok := s.handlers[tool.HandlerRef]
+	if !ok {
+		return nil, fmt.Errorf("handler %q not found", tool.HandlerRef)
 	}
-	value, err := evaluateSimpleExpression(expression)
+	result, err := handler.Execute(ctx, arguments, runtime)
 	if err != nil {
-		return model.Result{}, err
+		return nil, err
 	}
-	encoded, err := json.Marshal(map[string]any{
-		"expression": expression,
-		"value":      value,
-	})
-	if err != nil {
-		return model.Result{}, fmt.Errorf("encode calculator result: %w", err)
-	}
-	return model.Result{
-		Content: string(encoded),
-		Data: map[string]any{
-			"expression": expression,
-			"value":      value,
-		},
-	}, nil
+	return &dto.DispatchResponse{Content: result.Content, Data: result.Data, NeedsHuman: result.NeedsHuman, HumanPrompt: result.HumanPrompt, HumanOptions: toDTOHumanOptions(result.HumanOptions)}, nil
 }
 
-// ProxyPlaceholderHandler is the external-service handler skeleton for later wiring.
-type ProxyPlaceholderHandler struct{}
-
-// Execute rejects calls until a concrete external service endpoint is configured.
-func (h ProxyPlaceholderHandler) Execute(ctx context.Context, arguments map[string]any) (model.Result, error) {
-	_ = ctx
-	_ = arguments
-	return model.Result{}, fmt.Errorf("proxy skill handler is not configured")
+func toDTOHumanOptions(options []model.HumanOption) []dto.HumanOption {
+	if len(options) == 0 {
+		return nil
+	}
+	result := make([]dto.HumanOption, len(options))
+	for i, option := range options {
+		result[i] = dto.HumanOption{ID: option.ID, Label: option.Label, Value: option.Value, AllowTextInput: option.AllowTextInput}
+	}
+	return result
 }
 
-func contains(values []string, expected string) bool {
-	for _, value := range values {
-		if value == expected {
-			return true
+func (s *Service) toolAllowed(skillIDs []string, toolName string) bool {
+	for _, skillID := range skillIDs {
+		for _, tool := range s.skills[skillID].Tools {
+			if tool.Name == toolName {
+				return true
+			}
 		}
 	}
 	return false
-}
-
-func evaluateSimpleExpression(expression string) (float64, error) {
-	clean := strings.ReplaceAll(expression, " ", "")
-	for _, operator := range []string{"+", "-", "*", "/"} {
-		index := strings.Index(clean[1:], operator)
-		if index < 0 {
-			continue
-		}
-		index++
-		left, err := strconv.ParseFloat(clean[:index], 64)
-		if err != nil {
-			return 0, fmt.Errorf("invalid left operand: %w", err)
-		}
-		right, err := strconv.ParseFloat(clean[index+1:], 64)
-		if err != nil {
-			return 0, fmt.Errorf("invalid right operand: %w", err)
-		}
-		switch operator {
-		case "+":
-			return left + right, nil
-		case "-":
-			return left - right, nil
-		case "*":
-			return left * right, nil
-		case "/":
-			if right == 0 {
-				return 0, fmt.Errorf("division by zero")
-			}
-			return left / right, nil
-		}
-	}
-	return 0, fmt.Errorf("unsupported expression %q", expression)
 }

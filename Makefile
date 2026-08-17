@@ -1,10 +1,7 @@
-.PHONY: run test build mcpdemo web check
+.PHONY: run test build web check
 
 run:
 	go run ./cmd/api
-
-mcpdemo:
-	go run ./cmd/mcpdemo
 
 web:
 	cd web && python3 -m http.server 5173

@@ -4,6 +4,18 @@ export function createAPI(baseURL, apiKey) {
     listAgents: () => requestJSON(`${baseURL}/agents`, { headers: jsonHeaders }),
     listModelProviders: () => requestJSON(`${baseURL}/model-providers`, { headers: jsonHeaders }),
     getUICatalog: () => requestJSON(`${baseURL}/ui-catalog`, { headers: jsonHeaders }),
+    debugTool: (tool, arguments_, options = {}) => requestJSON(`${baseURL}/tools/debug`, {
+      method: "POST",
+      headers: { ...jsonHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tool,
+        arguments: arguments_,
+        agent_id: options.agentID,
+        session_id: options.sessionID,
+        ontology: options.ontology,
+        mapping: options.mapping,
+      }),
+    }),
     listRuns: (query = new URLSearchParams()) => {
       const search = query.toString();
       return requestJSON(`${baseURL}/logs/runs${search ? `?${search}` : ""}`, { headers: jsonHeaders });
@@ -46,8 +58,8 @@ export function createAPI(baseURL, apiKey) {
         apiKey,
       );
     },
-    resumeRun: (runID, humanInput) =>
-      requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput }, apiKey),
+    resumeRun: (runID, humanInput, option) =>
+      requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput, option }, apiKey),
   };
 }
 
