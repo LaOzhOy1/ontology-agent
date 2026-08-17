@@ -3,7 +3,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -25,17 +24,15 @@ func main() {
 	flag.Parse()
 
 	if *ontologyPath == "" || *mappingPath == "" {
-		fatalf("both -ontology and -mapping are required")
+		fatalf("both -ontology and -mapping are required (used only to verify paths exist)")
 	}
-	ontology := mustRead(*ontologyPath)
-	mapping := mustRead(*mappingPath)
+	_ = mustRead(*ontologyPath) // Verify file exists
+	_ = mustRead(*mappingPath)  // Verify file exists
 	definition := model.AgentDefinition{
 		ID:                "default-data-query-agent",
 		Viewport:          &model.Viewport{X: 80, Y: 160, Zoom: 1},
 		SemanticBundleRef: &model.SemanticBundleReference{BundleID: "ontobiz-enterprise-query", Version: "1"},
 		OntologyRef:       &model.OntologyReference{Namespace: "default", OntologyID: "ontobiz-enterprise", Version: "1"},
-		OntologyFile:      turtleFile(*ontologyPath, ontology),
-		MappingFile:       turtleFile(*mappingPath, mapping),
 		Nodes: []model.Node{
 			{
 				ID: "trigger", Type: model.NodeTypeTrigger, Position: &model.Position{X: 80, Y: 220},
@@ -75,13 +72,6 @@ func mustRead(path string) []byte {
 		fatalf("read %s: %v", path, err)
 	}
 	return content
-}
-
-func turtleFile(path string, content []byte) *model.TTLFile {
-	digest := sha256.Sum256(content)
-	return &model.TTLFile{
-		FileName: filepath.Base(path), Content: string(content), MediaType: "text/turtle", SHA256: fmt.Sprintf("%x", digest),
-	}
 }
 
 func fatalf(format string, arguments ...any) {

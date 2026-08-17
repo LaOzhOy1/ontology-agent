@@ -109,8 +109,11 @@ func TestDefaultDataQueryAgentArtifactsProduceMappedVocabulary(t *testing.T) {
 	if err := json.Unmarshal(data, &definition); err != nil {
 		t.Fatalf("decode default Agent: %v", err)
 	}
-	if definition.OntologyFile == nil || definition.MappingFile == nil {
-		t.Fatal("default Agent is missing ontology artifacts")
+	if definition.OntologyRef == nil {
+		t.Fatal("default Agent is missing ontology_ref")
+	}
+	if definition.OntologyRef.Namespace != "default" || definition.OntologyRef.OntologyID != "ontobiz-enterprise" || definition.OntologyRef.Version != "1" {
+		t.Fatalf("ontology_ref = %#v, want default/ontobiz-enterprise@1", definition.OntologyRef)
 	}
 	var entityResolution, queryPlan, validateQuery, executeQuery *agentmodel.Node
 	for index := range definition.Nodes {
