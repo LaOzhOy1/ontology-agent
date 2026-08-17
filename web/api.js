@@ -84,7 +84,20 @@ export function createAPI(baseURL, apiKey) {
         headers: { ...jsonHeaders, "Content-Type": "application/json" },
         body: JSON.stringify({ rule, ontology_id: ontologyID }),
       }),
+    getOntologyArtifacts: (ontologyID, options = {}) =>
+      requestJSON(`${baseURL}/ontologies/${encodeURIComponent(ontologyID)}/artifacts${ontologyQuery(options)}`, { headers: jsonHeaders }),
+    getOntologyCapabilities: (ontologyID, options = {}) =>
+      requestJSON(`${baseURL}/ontologies/${encodeURIComponent(ontologyID)}/capabilities${ontologyQuery(options)}`, { headers: jsonHeaders }),
   };
+}
+
+function ontologyQuery({ namespace, version, applyRules } = {}) {
+  const query = new URLSearchParams();
+  if (namespace) query.set("namespace", namespace);
+  if (version) query.set("version", version);
+  if (applyRules) query.set("apply_rules", "true");
+  const text = query.toString();
+  return text ? `?${text}` : "";
 }
 
 function hasOverrides(overrides) {

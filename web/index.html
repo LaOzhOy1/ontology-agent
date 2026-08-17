@@ -286,34 +286,87 @@
           <p data-i18n="ontology.subtitle">管理本体、映射、能力与动态业务规则。</p>
         </div>
 
+        <div class="ontology-context-bar">
+          <label class="ontology-context-field">
+            <span data-i18n="ontology.contextNamespace">命名空间</span>
+            <input id="ontCtxNamespace" type="text" value="default" />
+          </label>
+          <label class="ontology-context-field ontology-context-id">
+            <span data-i18n="ontology.contextID">本体 ID</span>
+            <input id="ontCtxOntology" type="text" value="ontobiz-enterprise" />
+          </label>
+          <label class="ontology-context-field ontology-context-version">
+            <span data-i18n="ontology.contextVersion">版本</span>
+            <input id="ontCtxVersion" type="text" value="1" />
+          </label>
+          <button id="ontCtxLoad" class="button secondary" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M7.5 7.5A7 7 0 0 1 19 10M5 14a7 7 0 0 0 11.5 2.5" /></svg>
+            <span data-i18n="ontology.contextLoad">加载</span>
+          </button>
+        </div>
+
+        <section id="archBanner" aria-label="架构总览" data-i18n-aria-label="banner.title"></section>
+
         <div class="tabs ontology-tabs" role="tablist" aria-label="本体管理标签" data-i18n-aria-label="ontology.tabsLabel">
-          <button class="tab" type="button" role="tab" aria-selected="false" data-ontology-tab="ontology" data-i18n="ontology.tabOntology">本体</button>
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-ontology-tab="ontology" data-i18n="ontology.tabOntology">本体</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-ontology-tab="mapping" data-i18n="ontology.tabMapping">映射</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-ontology-tab="capability" data-i18n="ontology.tabCapability">能力</button>
-          <button class="tab active" type="button" role="tab" aria-selected="true" data-ontology-tab="rules" data-i18n="ontology.tabRules">规则</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-ontology-tab="rules" data-i18n="ontology.tabRules">规则</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-ontology-tab="permission" data-i18n="ontology.tabPermission">权限（预留）</button>
         </div>
 
-        <section class="ontology-panel" data-ontology-panel="ontology">
-          <div class="ontology-placeholder">
-            <strong data-i18n="ontology.comingSoonTitle">即将推出</strong>
-            <p data-i18n="ontology.comingSoonDescription">该功能正在规划中，敬请期待。</p>
+        <section class="ontology-panel active" data-ontology-panel="ontology">
+          <div class="graph-toolbar">
+            <label class="graph-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.8" /><path d="m15.2 15.2 4 4" /></svg>
+              <input id="ontologySearch" type="search" placeholder="搜索类名或 IRI" data-i18n-placeholder="ontology.searchPlaceholder" />
+            </label>
+            <span class="graph-legend">
+              <i class="legend-dot mapped"></i><span data-i18n="ontology.legendMapped">已映射类</span>
+              <i class="legend-dot unmapped"></i><span data-i18n="ontology.legendUnmapped">未映射类</span>
+              <i class="legend-line subclass"></i><span data-i18n="ontology.legendSubclass">subClassOf</span>
+            </span>
+            <span class="graph-toolbar-spacer"></span>
+            <button id="ontologyTTLToggle" class="button secondary compact-button" type="button" data-i18n="ontology.viewTTL">查看原始 TTL</button>
           </div>
+          <div class="graph-stage" id="ontologyStage">
+            <div id="ontologyGraph" class="graph-canvas"></div>
+            <aside id="ontologyDetail" class="graph-detail">
+              <div class="graph-detail-empty" data-i18n="ontology.selectNode">点击类节点查看详情</div>
+            </aside>
+          </div>
+          <pre id="ontologyTTLView" class="ttl-view" hidden="hidden"></pre>
+          <div id="ontologyState" class="graph-state" hidden="hidden"></div>
         </section>
         <section class="ontology-panel" data-ontology-panel="mapping">
-          <div class="ontology-placeholder">
-            <strong data-i18n="ontology.comingSoonTitle">即将推出</strong>
-            <p data-i18n="ontology.comingSoonDescription">该功能正在规划中，敬请期待。</p>
+          <div class="graph-toolbar">
+            <span class="graph-hint" data-i18n="mapping.hint">左列为数据库表与列，右列为本体类与谓词；虚线为 JOIN 条件，点击谓词可跳转本体视图。</span>
           </div>
+          <div class="graph-stage mapping-stage">
+            <div id="mappingGraph" class="graph-canvas mapping-canvas"></div>
+          </div>
+          <div id="mappingState" class="graph-state" hidden="hidden"></div>
         </section>
         <section class="ontology-panel" data-ontology-panel="capability">
-          <div class="ontology-placeholder">
-            <strong data-i18n="ontology.comingSoonTitle">即将推出</strong>
-            <p data-i18n="ontology.comingSoonDescription">该功能正在规划中，敬请期待。</p>
+          <div class="graph-toolbar">
+            <label class="rule-effect-toggle">
+              <input id="applyRulesToggle" type="checkbox" />
+              <span data-i18n="capability.showEnhanced">显示规则生效后视图</span>
+            </label>
+            <span id="appliedRulesBadge" class="applied-rules-badge" hidden="hidden"></span>
+            <span class="graph-toolbar-spacer"></span>
+            <span class="graph-hint" data-i18n="capability.hint">红色虚线为未验证路径；点击类节点查看能力详情。</span>
           </div>
+          <div class="graph-stage">
+            <div id="capabilityGraph" class="graph-canvas"></div>
+            <aside id="capabilityDetail" class="graph-detail">
+              <div class="graph-detail-empty" data-i18n="capability.selectNode">点击类节点查看能力详情</div>
+            </aside>
+          </div>
+          <div id="capabilityState" class="graph-state" hidden="hidden"></div>
         </section>
 
-        <section class="ontology-panel active" data-ontology-panel="rules">
+        <section class="ontology-panel" data-ontology-panel="rules">
           <div class="rule-workbench">
             <div class="rule-list-panel">
               <div class="rule-list-header">
@@ -366,10 +419,16 @@
                 <div class="rule-form-section">
                   <div class="rule-form-section-head">
                     <span data-i18n="rules.targetIRIs">目标 IRI</span>
-                    <button id="addRuleTargetIRI" class="button secondary compact-button" type="button">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-                      <span data-i18n="rules.addTargetIRI">添加 IRI</span>
-                    </button>
+                    <span class="rule-form-section-actions">
+                      <button id="pickRuleTargetIRI" class="button secondary compact-button" type="button">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2" /><circle cx="18" cy="12" r="2" /><circle cx="8" cy="18" r="2" /><path d="M8 7.2 16 11M16.2 13.2 9.8 16.8" /></svg>
+                        <span data-i18n="rules.pickFromGraph">从图中选择</span>
+                      </button>
+                      <button id="addRuleTargetIRI" class="button secondary compact-button" type="button">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                        <span data-i18n="rules.addTargetIRI">添加 IRI</span>
+                      </button>
+                    </span>
                   </div>
                   <div id="ruleTargetIRIList" class="rule-iri-list"></div>
                 </div>
@@ -765,7 +824,33 @@
       </section>
     </div>
 
+    <div id="graphPickDialog" class="dialog-backdrop" hidden="hidden">
+      <section class="graph-pick-dialog" role="dialog" aria-modal="true" aria-labelledby="graphPickTitle">
+        <div class="dialog-header">
+          <div>
+            <span class="dialog-kicker" data-i18n="picker.kicker">GRAPH PICKER</span>
+            <h2 id="graphPickTitle" data-i18n="picker.title">从图中选择</h2>
+            <p id="graphPickHint"></p>
+          </div>
+          <button id="graphPickClose" class="icon-button dialog-close" type="button" aria-label="关闭" data-i18n-aria-label="common.close">
+            <svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>
+          </button>
+        </div>
+        <div class="graph-pick-body">
+          <div id="graphPickCanvas" class="graph-canvas"></div>
+          <div id="graphPickList" class="graph-pick-list"></div>
+        </div>
+        <div class="graph-pick-footer">
+          <span id="graphPickSelection" class="graph-pick-selection" data-i18n="picker.empty">尚未选择</span>
+          <span class="rule-editor-actions-spacer"></span>
+          <button id="graphPickCancel" class="button secondary" type="button" data-i18n="common.cancel">取消</button>
+          <button id="graphPickConfirm" class="button primary" type="button" disabled="disabled" data-i18n="picker.confirm">确认选择</button>
+        </div>
+      </section>
+    </div>
+
     <div id="toast" class="toast" role="status" aria-live="polite" hidden="hidden"></div>
+    <script src="./vendor/d3.min.js"></script>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

@@ -340,6 +340,7 @@ function changeLocale(nextLocale) {
   refreshRunSummaryLocale();
   refreshOpenDialogLocale();
   runLogsView.localeChanged();
+  ontologyView.localeChanged?.();
   els.runDebugButtonLabel.textContent = activeRunMode === "workflow" ? t("editor.running") : t("editor.debugRun");
   if (els.spaceView.classList.contains("active")) renderAgentList(els.agentSearch.value);
 }
