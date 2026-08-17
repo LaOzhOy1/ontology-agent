@@ -21,14 +21,28 @@ OntoFly 能力编译器的核心使命是将声明式的本体（TBox）和 R2RM
 
 **目标读者**：负责实现或扩展 `internal/ontology/service/capability_compiler.go` 推理逻辑的工程师
 
-## 当前状态（截至 commit e525e36）
+## 当前状态（截至 commit 657f29f）
 
 ### 已实现的推理规则
 
-当前实现仅支持 **RDFS subClassOf 传递闭包**：
+当前实现已完成计划中的所有 RDFS/OWL 2 RL schema 级推理规则：
+
+| 推理规则 | 实现状态 | 代码位置 | 测试位置 |
+|---------|---------|---------|---------|
+| **RDFS subClassOf 传递闭包** | ✅ 已实现 | `capability_compiler.go:532-550` | `capability_compiler_test.go:107-127` |
+| **RDFS subPropertyOf 传递闭包** | ✅ 已实现 | `capability_compiler.go:554-572` | `capability_compiler_test.go:139-169` |
+| **owl:equivalentClass 归一化** | ✅ 已实现 | `capability_compiler.go:593-622` | `capability_compiler_test.go:203-217` |
+| **owl:equivalentProperty 归一化** | ✅ 已实现 | `capability_compiler.go:593-622` | `capability_compiler_test.go:219-230` |
+| **owl:inverseOf 反向路径** | ✅ 已实现 | `capability_compiler.go:706-729` | `capability_compiler_test.go:232-393` |
+| **domain/range 继承** | ✅ 已实现 | `capability_compiler.go:636-701` | `capability_compiler_test.go:181-201` |
+| **循环检测** | ✅ 已实现 | 所有推理函数的 `visited` 参数 | 各测试的 CycleDetection 用例 |
+
+### 核心推理函数
+
+**1. 类层次推理**
 
 ```go
-// 位置：internal/ontology/service/capability_compiler.go:453-467
+// 位置：internal/ontology/service/capability_compiler.go:532-550
 func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTerm, visited map[string]bool) bool {
     if classURI == target {
         return true
@@ -37,7 +51,11 @@ func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTe
         return false  // 循环检测
     }
     visited[classURI] = true
-    for _, parent := range terms[classURI].SuperClasses {
+    term, ok := terms[classURI]
+    if !ok {
+        return false
+    }
+    for _, parent := range term.SuperClasses {
         if classIsOrExtends(parent, target, terms, visited) {
             return true
         }
@@ -46,61 +64,121 @@ func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTe
 }
 ```
 
-**功能**：判断 `classURI` 是否是 `target` 的子类（包括传递性）
+**功能**：判断 `classURI` 是否是 `target` 的子类（含传递性和等价性）
 
-**对应 RDFS 规则**：
-- `rdfs9`: `(?x rdfs:subClassOf ?y) ∧ (?a rdf:type ?x) → (?a rdf:type ?y)`
-- 通过递归实现传递性：`(?x rdfs:subClassOf ?y) ∧ (?y rdfs:subClassOf ?z) → (?x rdfs:subClassOf ?z)`
+**对应 RDFS/OWL 规则**：
+- `rdfs11`: `(?x rdfs:subClassOf ?y) ∧ (?y rdfs:subClassOf ?z) → (?x rdfs:subClassOf ?z)` (传递性)
+- `rdfs9`: `(?x rdfs:subClassOf ?y) ∧ (?a rdf:type ?x) → (?a rdf:type ?y)` (类型继承)
+- `scm-eqc1/2`: `owl:equivalentClass` 归一化为双向 `rdfs:subClassOf`
 
-### 使用场景
-
-此推理逻辑用于验证 R2RML 映射的 **domain/range 一致性**：
+**2. 属性层次推理**
 
 ```go
-// 验证谓词的 domain 是否匹配主体类
-func classMatchesAnyDomain(classURI string, domains []string, terms map[string]model.SemanticTerm) bool {
-    if len(domains) == 0 {
-        return true  // 无约束
-    }
-    for _, domain := range domains {
-        if classIsOrExtends(classURI, domain, terms, map[string]bool{}) {
-            return true  // 主体类是 domain 的子类，满足约束
-        }
-    }
-    return false
+// 位置：internal/ontology/service/capability_compiler.go:554-572
+func propertyIsOrExtends(propURI, target string, terms map[string]model.SemanticTerm, visited map[string]bool) bool {
+    // 与 classIsOrExtends 对称实现，针对属性层次
 }
 ```
 
-**示例**：
-- 本体定义：`Company rdfs:subClassOf Organization`，`hasEmployee rdfs:domain Organization`
-- 映射：`TriplesMap(Company) → hasEmployee`
-- 验证：`classIsOrExtends("Company", "Organization", ...)` → `true` ✅
+**对应 RDFS/OWL 规则**：
+- `rdfs5`: `(?p rdfs:subPropertyOf ?q) ∧ (?q rdfs:subPropertyOf ?r) → (?p rdfs:subPropertyOf ?r)`
+- `rdfs7`: `(?p rdfs:subPropertyOf ?q) ∧ (?x ?p ?y) → (?x ?q ?y)` (属性继承)
+- `scm-eqp1/2`: `owl:equivalentProperty` 归一化为双向 `rdfs:subPropertyOf`
 
-### 局限性
+**3. domain/range 继承**
 
-**未实现的 RDFS 特性**：
-- `rdfs:subPropertyOf` 传递（属性层次）
-- `rdfs:domain` 和 `rdfs:range` 的推理传播
+```go
+// 位置：internal/ontology/service/capability_compiler.go:636-701
+func effectiveDomains(propURI string, terms map[string]model.SemanticTerm) []string
+func effectiveRanges(propURI string, terms map[string]model.SemanticTerm) []string
+```
 
-**未实现的 OWL 特性**：
-- `owl:equivalentClass` / `owl:sameAs`（等价类/实例）
-- `owl:inverseOf`（逆属性）
-- `owl:TransitiveProperty`（传递属性）
-- `owl:SymmetricProperty`（对称属性）
-- `owl:FunctionalProperty`（函数属性，最多一个值）
-- `owl:propertyChainAxiom`（属性链推理）
-- 不相交类、属性基数约束等
+**功能**：递归收集属性及其所有父属性的 domain/range，支持 `prp-dom` / `prp-rng` 规则
 
-**实现策略**：
-- ✅ 当前是**最小可行推理**，满足 R2RML domain/range 验证需求
-- ✅ 不尝试完整 OWL DL 推理（计算复杂度高，不适合实时编译）
-- ⚠️ 如果未来需要更复杂推理，优先考虑引入成熟推理器而非自实现
+**4. 反向属性推导**
+
+```go
+// 位置：internal/ontology/service/capability_compiler.go:706-729
+func inversePredicates(propURI string, terms map[string]model.SemanticTerm) []string
+```
+
+**功能**：查找 `owl:inverseOf` 声明，生成反向 QueryPath（双向查找：A inverse B 或 B inverse A）
+
+**对应 OWL 规则**：`prp-inv1/2`
+
+### 使用场景
+
+这些推理规则在编译阶段用于：
+
+1. **domain/range 验证**（capability_compiler.go:128-133, 195-199）
+   ```go
+   domains := effectiveDomains(binding.PredicateURI, termByURI)
+   if !classMatchesAnyDomain(fromClass, domains, termByURI) {
+       issues = append(issues, "source class does not satisfy predicate domain")
+   }
+   ```
+
+2. **反向路径生成**（capability_compiler.go:146-166）
+   ```go
+   for _, inversePred := range inversePredicates(binding.PredicateURI, termByURI) {
+       // 为 owl:inverseOf 声明自动生成反向 QueryPath
+       paths = append(paths, model.QueryPath{Direction: "inverse", ...})
+   }
+   ```
+
+3. **等价类/属性归一化**（capability_compiler.go:98）
+   ```go
+   termByURI = expandEquivalents(termByURI)
+   // 在推理前将 equivalentClass/Property 转换为双向 subClassOf/subPropertyOf
+   ```
+
+### 完整推理流程
+
+```
+parseAndSanitize (parser.go)
+  ↓ 提取本体结构
+compileCapabilityCatalog (capability_compiler.go)
+  ↓
+expandEquivalents(...) // 归一化等价类/属性
+  ↓
+foreach R2RML binding:
+  ├─ effectiveDomains(predicate) // 递归收集父属性 domain
+  ├─ classMatchesAnyDomain(...) // 用 classIsOrExtends 验证
+  ├─ effectiveRanges(predicate)  // 递归收集父属性 range
+  ├─ classMatchesAnyRange(...)   // 用 classIsOrExtends 验证
+  └─ inversePredicates(...)      // 生成反向路径
+  ↓
+输出 CapabilityCatalog (含验证状态)
+```
+
+### 推理边界与未实现特性
+
+**已实现**（OntoFly Semantic Profile 1.0）：
+- ✅ RDFS 1.1 类和属性层次（subClassOf, subPropertyOf 传递闭包）
+- ✅ OWL 2 QL 命名类、对象属性、数据属性
+- ✅ OWL 2 RL schema 规则：scm-sco, scm-spo, scm-eqc1/2, scm-eqp1/2, prp-inv1/2, prp-dom, prp-rng
+- ✅ 循环本体检测和安全处理
+
+**明确不实现**（设计决策，见 `ontology-standards.md`）：
+- ❌ `owl:sameAs`（实例等价，会造成实体合并和事实爆炸）
+- ❌ `owl:TransitiveProperty` / `owl:SymmetricProperty`（属性特征，实例级物化成本高）
+- ❌ `owl:FunctionalProperty` / `owl:InverseFunctionalProperty`（基数约束）
+- ❌ `owl:propertyChainAxiom`（属性链，复杂度高，需要多段 JOIN 验证）
+- ❌ 实例级闭包（`rdfs2/3` 实例类型推导，ABox 推理）
+- ❌ 复杂类表达式（union, intersection, complement）
+- ❌ 不相交类检测、属性基数约束
+
+**实现理由**：
+- ✅ 当前推理范围满足 R2RML domain/range 验证需求
+- ✅ schema 级推理确定性强、性能可控（典型本体 < 100ms）
+- ✅ 不尝试完整 OWL DL/RL 推理（计算复杂度高，与 Ontop 职责重叠）
+- ⚠️ 如果未来需要完整推理，优先引入外部推理器（Apache Jena / RDFox）而非自实现
 
 ---
 
 ## 扩展需求评估
 
-### 场景 1：subPropertyOf 传递（中优先级）
+### 场景 1：subPropertyOf 传递（已实现）
 
 **业务需求**：
 ```turtle
@@ -122,7 +200,9 @@ func classMatchesAnyDomain(classURI string, domains []string, terms map[string]m
 
 **成本估算**：小（~50行代码）
 
-### 场景 2：owl:equivalentClass（低优先级）
+> 注：已通过 `effectiveDomains` / `effectiveRanges` 在 domain/range 验证时继承父属性。
+
+### 场景 2：owl:equivalentClass（已实现）
 
 **业务需求**：
 ```turtle
@@ -141,6 +221,8 @@ func classMatchesAnyDomain(classURI string, domains []string, terms map[string]m
 3. 或者在预处理阶段展开等价类，为每个类添加所有等价类的 super classes
 
 **成本估算**：中（~100行代码 + 测试复杂度增加）
+
+> 注：已实现为预处理阶段展开等价类/属性为双向 subClassOf / subPropertyOf。
 
 ### 场景 3：owl:propertyChainAxiom（中优先级）
 
@@ -185,53 +267,64 @@ func classMatchesAnyDomain(classURI string, domains []string, terms map[string]m
 
 ## 推荐实现路径
 
-### Phase 1：文档化现状 ✅（本文档）
+### Phase 1：核心推理能力实现 ✅（已完成于 commit 657f29f）
 
-**目标**：明确当前推理边界，避免误解
+**目标**：实现 RDFS/OWL 2 RL Compile-Time Subset 推理规则
 
 **交付物**：
-- ✅ 本文档
-- ✅ 在代码中添加注释说明推理范围
+- ✅ `classIsOrExtends` - RDFS subClassOf 传递闭包
+- ✅ `propertyIsOrExtends` - RDFS subPropertyOf 传递闭包  
+- ✅ `expandEquivalents` - owl:equivalentClass/Property 归一化
+- ✅ `inversePredicates` - owl:inverseOf 反向路径生成
+- ✅ `effectiveDomains/Ranges` - domain/range 继承
+- ✅ 循环检测和完整测试覆盖
+- ✅ 代码注释说明推理范围和设计决策
 
-### Phase 2：添加代码注释（立即执行）
+**状态**：所有计划的 schema 级推理已完整实现并通过测试。
 
-在 `capability_compiler.go` 中添加明确的推理范围说明：
+### Phase 2：文档完善 ✅（本文档）
 
-```go
-// classIsOrExtends implements RDFS subClassOf transitive closure for domain/range validation.
-//
-// Supported:
-//   - rdfs:subClassOf transitivity
-//   - Cycle detection via visited map
-//
-// NOT supported (deliberately):
-//   - owl:equivalentClass / owl:sameAs
-//   - owl:inverseOf, owl:TransitiveProperty, owl:SymmetricProperty
-//   - Property chain axioms (owl:propertyChainAxiom)
-//   - Cardinality restrictions, disjoint classes
-//
-// Rationale: This is a minimal inference engine optimized for R2RML validation.
-// Full OWL reasoning is deferred to external reasoners if needed (see docs/ontology-reasoning.md).
-func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTerm, visited map[string]bool) bool {
-    // ... existing implementation
-}
-```
+**目标**：明确推理边界和扩展指南
 
-### Phase 3：按需扩展（未来）
+**交付物**：
+- ✅ `ontology-reasoning.md` - 推理规范和扩展需求评估
+- ✅ `ontology-reasoning-implementation.md` - 编码指南
+- ✅ `ontology-standards.md` - 标准支持边界
 
-**触发条件**：业务需求明确需要某项推理能力
+### Phase 3：性能优化（按需）
+
+**触发条件**：性能监控发现编译耗时超过 500ms，或属性层次深度 > 10 层
+
+**可选优化**：
+1. **预计算属性 domain/range**：在 `compileCapabilityCatalog` 开始时缓存 `effectiveDomains/Ranges`
+2. **反向属性索引**：构建 `inverseIndex map[string][]string` 避免 O(n) 扫描
+3. **类祖先预计算**：对于非常深的类层次（20+ 层），考虑预计算传递闭包
+
+**决策指南**：
+- 当前实现对典型本体（< 150 类，< 500 属性，< 10 层深度）性能已足够（< 100ms）
+- 只在真实场景遇到性能瓶颈时才优化，避免过早优化
+
+### Phase 4：扩展推理（未来）
+
+**触发条件**：业务需求明确需要某项扩展推理能力
 
 **决策流程**：
 1. **评估必要性**：是否可以通过本体设计规范避免？
-   - 例如：强制要求使用 `rdfs:subClassOf` 而不是 `owl:equivalentClass`
+   - 例如：强制要求使用 `rdfs:subClassOf` 而不是复杂类表达式
    
 2. **评估范围**：只需要一个特定规则，还是需要完整推理？
-   - 单一规则 → 自实现（如 subPropertyOf）
-   - 多规则/复杂推理 → 外部推理器
+   - 单一规则（如 `owl:TransitiveProperty`）→ 评估自实现成本
+   - 多规则/复杂推理 → 优先考虑外部推理器（Apache Jena / RDFox）
 
 3. **性能评估**：编译时推理还是摄取时推理？
    - 编译时：必须在毫秒级完成（当前 `compileCapabilityCatalog` < 100ms）
    - 摄取时：可以接受秒级（一次性推理，结果缓存）
+
+**重要**：任何扩展都必须：
+- ✅ 在 `docs/ontology-reasoning.md` 文档化推理范围
+- ✅ 包含完整测试（传递性、循环检测、负例、空输入）
+- ✅ 性能基准测试证明不影响编译耗时
+- ✅ 更新 `ontology-standards.md` 标准支持状态
 
 ---
 
@@ -395,8 +488,8 @@ OntoFly Semantic Profile 1.0
 |------|------|-------------|
 | **rdfs2** | `(?p rdfs:domain ?c) ∧ (?x ?p ?y) → (?x rdf:type ?c)` | ⚠️ 部分（仅验证，不推导三元组） |
 | **rdfs3** | `(?p rdfs:range ?c) ∧ (?x ?p ?y) → (?y rdf:type ?c)` | ⚠️ 部分（仅验证，不推导三元组） |
-| **rdfs5** | `(?p rdfs:subPropertyOf ?q) ∧ (?q rdfs:subPropertyOf ?r) → (?p rdfs:subPropertyOf ?r)` | 📝 规划中 |
-| **rdfs7** | `(?p rdfs:subPropertyOf ?q) ∧ (?x ?p ?y) → (?x ?q ?y)` | 📝 规划中 |
+| **rdfs5** | `(?p rdfs:subPropertyOf ?q) ∧ (?q rdfs:subPropertyOf ?r) → (?p rdfs:subPropertyOf ?r)` | ✅ 实现（传递闭包） |
+| **rdfs7** | `(?p rdfs:subPropertyOf ?q) ∧ (?x ?p ?y) → (?x ?q ?y)` | ⚠️ 部分（用于 domain/range 继承，不推导三元组） |
 | **rdfs9** | `(?c rdfs:subClassOf ?d) ∧ (?x rdf:type ?c) → (?x rdf:type ?d)` | ✅ 实现（用于验证） |
 | **rdfs11** | `(?c rdfs:subClassOf ?d) ∧ (?d rdfs:subClassOf ?e) → (?c rdfs:subClassOf ?e)` | ✅ 实现（传递闭包） |
 
@@ -407,10 +500,10 @@ OntoFly Semantic Profile 1.0
 | 规则 | 说明 | 优先级 | 实现复杂度 |
 |------|------|--------|-----------|
 | **scm-sco** | `subClassOf` 传递 | 高 | 已实现 |
-| **scm-spo** | `subPropertyOf` 传递 | 高 | 低（复用模式） |
-| **scm-eqc1/2** | `owl:equivalentClass` 转双向子类 | 中 | 中（需要并查集） |
-| **scm-eqp1/2** | `owl:equivalentProperty` 转双向子属性 | 中 | 中（需要并查集） |
-| **prp-inv1/2** | `owl:inverseOf` 逆属性路径 | 中 | 中 |
+| **scm-spo** | `subPropertyOf` 传递 | 高 | 已实现 |
+| **scm-eqc1/2** | `owl:equivalentClass` 转双向子类 | 中 | 已实现 |
+| **scm-eqp1/2** | `owl:equivalentProperty` 转双向子属性 | 中 | 已实现 |
+| **prp-inv1/2** | `owl:inverseOf` 逆属性路径 | 中 | 已实现 |
 | **prp-dom** | 属性 domain 校验和适用性 | 高 | 部分实现 |
 | **prp-rng** | 属性 range 校验和适用性 | 高 | 部分实现 |
 

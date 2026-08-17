@@ -12,18 +12,24 @@
 
 ## 快速开始
 
-### 当前推理能力
+### 当前推理能力（截至 commit 657f29f）
 
-**已实现**：
-- ✅ RDFS `subClassOf` 传递闭包
-- ✅ 循环检测
-- ✅ Domain/Range 适用性验证
+**✅ 已完整实现**（OntoFly Semantic Profile 1.0）：
+- ✅ RDFS `subClassOf` 传递闭包 - `capability_compiler.go:532-550`
+- ✅ RDFS `subPropertyOf` 传递闭包 - `capability_compiler.go:554-572`
+- ✅ OWL `equivalentClass` / `equivalentProperty` 归一化 - `capability_compiler.go:593-622`
+- ✅ OWL `inverseOf` 反向 QueryPath 推导 - `capability_compiler.go:706-729`
+- ✅ Domain/Range 继承和适用性验证 - `capability_compiler.go:636-701`
+- ✅ 循环检测 - 所有推理函数内置 `visited` 参数
+- ✅ 完整测试覆盖 - `capability_compiler_test.go:107-435`
 
-**规划中**（优先级从高到低）：
-- 📝 RDFS `subPropertyOf` 传递
-- 📝 OWL `equivalentClass` 归一化
-- 📝 OWL `equivalentProperty` 归一化
-- 📝 OWL `inverseOf` 路径推导
+**📝 按需扩展特性**（明确不在当前范围，见 `ontology-standards.md`）：
+- ⚠️ OWL `TransitiveProperty` / `SymmetricProperty` - 实例级物化成本高
+- ⚠️ OWL `propertyChainAxiom` - 需要多段 JOIN 验证，复杂度高
+- ⚠️ 实例级闭包与 `owl:sameAs` - 需外部推理器，当前不自行实现
+
+**设计决策**：
+当前实现范围已覆盖 R2RML 映射验证的所有核心需求。扩展特性仅在有明确业务需求时考虑，优先通过外部推理器（Apache Jena/RDFox）而非自实现。
 
 ### 核心代码位置
 
@@ -89,7 +95,7 @@ func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTe
 - 空间复杂度：O(最大深度)
 - 典型耗时：< 1ms（150 类，10 层深度）
 
-### 模式 2：属性层次推理（规划实现）
+### 模式 2：属性层次推理（已实现）
 
 **用于**：`subPropertyOf` 传递
 
@@ -174,7 +180,7 @@ func propertyMatchesAnyExpected(propURI string, expected []string, terms map[str
 }
 ```
 
-### 模式 3：等价类归一化（规划实现）
+### 模式 3：等价类归一化（已实现）
 
 **用于**：`owl:equivalentClass` 处理
 
@@ -291,7 +297,7 @@ if predicate == "http://www.w3.org/2002/07/owl#equivalentClass" {
 }
 ```
 
-### 模式 4：反向属性路径（规划实现）
+### 模式 4：反向属性路径（已实现）
 
 **用于**：`owl:inverseOf` 支持
 
