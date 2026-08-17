@@ -36,6 +36,19 @@ type compiledTriplesMap struct {
 	bindings        []model.MappingBinding
 }
 
+// compileCapabilityCatalog transforms an ontology+R2RML pair into a deterministic,
+// verified catalog of query capabilities and paths. This is the ONLY place where
+// ontology reasoning happens; the result is cached and used at runtime without re-inference.
+//
+// Reasoning scope:
+//   - RDFS subClassOf transitive closure (for domain/range validation)
+//   - Does NOT perform full OWL reasoning (equivalentClass, propertyChain, etc.)
+//   - See docs/ontology-reasoning.md for supported rules and extension guidelines
+//
+// Output guarantees:
+//   - Deterministic: same input always produces byte-identical output
+//   - Verified: every QueryCapability has structural validation status
+//   - Self-contained: runtime needs no access to raw ontology/mapping text
 func compileCapabilityCatalog(
 	namespace, ontologyID, version, ontologySHA256, mappingSHA256, mapping string,
 	parsed parsedOntology,
@@ -450,6 +463,22 @@ func classMatchesAnyRange(classURI string, ranges []string, terms map[string]mod
 	return false
 }
 
+// classIsOrExtends implements RDFS subClassOf transitive closure for domain/range validation.
+//
+// Supported inference rules:
+//   - rdfs:subClassOf transitivity (rdfs11): A→B→C implies A→C
+//   - Cycle detection via visited map (prevents infinite loops)
+//
+// NOT supported (by design):
+//   - owl:equivalentClass / owl:sameAs (class/instance equivalence)
+//   - rdfs:subPropertyOf (property hierarchy)
+//   - owl:inverseOf, owl:TransitiveProperty, owl:SymmetricProperty
+//   - owl:propertyChainAxiom (multi-hop reasoning)
+//   - Cardinality restrictions, disjoint classes, etc.
+//
+// Rationale: This is a minimal inference engine optimized for R2RML domain/range validation
+// during capability compilation. Full OWL reasoning is deferred to external reasoners if needed.
+// See docs/ontology-reasoning.md for extension guidelines.
 func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTerm, visited map[string]bool) bool {
 	if classURI == target {
 		return true
