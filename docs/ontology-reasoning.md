@@ -1,5 +1,17 @@
 # 本体推理实现规范
 
+## 首要目标
+
+**把本体和 R2RML 编译成可执行的、可验证 QueryCapability 的首要和因由**：
+
+OntoFly 能力编译器的核心使命是将声明式的本体（TBox）和 R2RML 映射转换为可执行的查询能力目录（Query Capability Catalog）。这个编译过程需要本体推理来确保：
+
+1. **语义完整性**：通过 RDFS/OWL 推理补全类层次关系，使得查询规划器能够识别所有合法的查询路径
+2. **映射验证**：验证 R2RML 映射的 domain/range 约束是否符合本体定义，拒绝不一致的映射
+3. **确定性保障**：推理结果必须可重现，避免非确定性行为导致的查询不稳定
+
+本文档明确推理边界，指导工程师在确定性、性能和表达力之间取得平衡。
+
 ## 文档目的
 
 本文档规范 OntoFly 能力编译器中的本体推理逻辑实现要求，确保：
@@ -338,6 +350,43 @@ func TestClassIsOrExtendsCycleDetection(t *testing.T) {
 
 ---
 
+## 标准对齐与支持策略
+
+OntoFly 的语义标准支持策略遵循以下原则：
+
+> **OWL 2 QL 作为本体建模和查询编写基线，RDFS/OWL 2 RL 的确定性安全子集用于摄取期能力推导。**
+
+详细的标准边界定义请参阅 [`docs/ontology-standards.md`](./ontology-standards.md)。
+
+### 当前定位
+
+```
+OntoFly Semantic Profile 1.0
+  = RDFS Query Subset
+  + OWL 2 QL Query Subset
+  + OWL 2 RL Compile-Time Subset
+```
+
+**关键策略**：
+
+- ✅ 以 **OWL 2 QL** 为主：面向 OBDA、适合 Ontop 和 R2RML
+- ✅ 支持 **RDFS/OWL 2 RL 子集**：仅与 QueryCapability 编译直接相关的 schema 规则
+- ❌ **不承诺完整 OWL 2 RL**：避免实例级规则物化和事实爆炸
+- ❌ **不自行实现 OWL 2 DL**：复杂推理交给外部推理器
+
+### 为什么不实现完整 OWL 2 RL
+
+核心原因：
+
+1. **目标不同**：我们的目标是编译 QueryCapability，不是完整 RDF 图推理
+2. **事实膨胀风险**：实例级闭包可能造成三元组数量显著增长
+3. **身份管理复杂性**：`owl:sameAs` 会改变实体身份，容易导致信息串扰
+4. **属性特征影响**：传递属性可能产生接近平方级的关系扩展
+5. **与 Ontop 职责重叠**：需要明确边界，避免推导不一致
+6. **标准测试义务**：完整兼容意味着 W3C 测试集和语义一致性验证
+
+详细讨论请参阅 [`docs/ontology-standards.md`](./ontology-standards.md) 的"为什么不实现完整 RL 规则集"章节。
+
 ## 与业界标准的对比
 
 ### RDFS Entailment（W3C 标准）
@@ -346,28 +395,29 @@ func TestClassIsOrExtendsCycleDetection(t *testing.T) {
 |------|------|-------------|
 | **rdfs2** | `(?p rdfs:domain ?c) ∧ (?x ?p ?y) → (?x rdf:type ?c)` | ⚠️ 部分（仅验证，不推导三元组） |
 | **rdfs3** | `(?p rdfs:range ?c) ∧ (?x ?p ?y) → (?y rdf:type ?c)` | ⚠️ 部分（仅验证，不推导三元组） |
-| **rdfs5** | `(?p rdfs:subPropertyOf ?q) ∧ (?q rdfs:subPropertyOf ?r) → (?p rdfs:subPropertyOf ?r)` | ❌ 未实现 |
-| **rdfs7** | `(?p rdfs:subPropertyOf ?q) ∧ (?x ?p ?y) → (?x ?q ?y)` | ❌ 未实现 |
+| **rdfs5** | `(?p rdfs:subPropertyOf ?q) ∧ (?q rdfs:subPropertyOf ?r) → (?p rdfs:subPropertyOf ?r)` | 📝 规划中 |
+| **rdfs7** | `(?p rdfs:subPropertyOf ?q) ∧ (?x ?p ?y) → (?x ?q ?y)` | 📝 规划中 |
 | **rdfs9** | `(?c rdfs:subClassOf ?d) ∧ (?x rdf:type ?c) → (?x rdf:type ?d)` | ✅ 实现（用于验证） |
 | **rdfs11** | `(?c rdfs:subClassOf ?d) ∧ (?d rdfs:subClassOf ?e) → (?c rdfs:subClassOf ?e)` | ✅ 实现（传递闭包） |
 
-### OWL RL 规则子集（推荐扩展目标）
+### OWL 2 RL 规则子集（Schema 层面）
 
-如果未来扩展，优先考虑以下 OWL RL 规则（低成本高价值）：
+如果未来扩展，优先考虑以下 OWL 2 RL schema 规则：
 
 | 规则 | 说明 | 优先级 | 实现复杂度 |
 |------|------|--------|-----------|
-| **scm-spo** | `(?p1 rdfs:subPropertyOf ?p2)` 传递 | 中 | 低（复用 classIsOrExtends 模式） |
-| **prp-spo1** | 子属性继承父属性的三元组 | 中 | 低 |
-| **cax-sco** | 子类实例继承父类类型 | 低 | 已实现 |
-| **scm-eqc1/2** | `owl:equivalentClass` 等价关系 | 低 | 中（需要并查集） |
-| **prp-inv1/2** | `owl:inverseOf` 逆属性 | 低 | 中 |
-| **prp-trp** | `owl:TransitiveProperty` 传递属性 | 低 | 高（需要图遍历） |
+| **scm-sco** | `subClassOf` 传递 | 高 | 已实现 |
+| **scm-spo** | `subPropertyOf` 传递 | 高 | 低（复用模式） |
+| **scm-eqc1/2** | `owl:equivalentClass` 转双向子类 | 中 | 中（需要并查集） |
+| **scm-eqp1/2** | `owl:equivalentProperty` 转双向子属性 | 中 | 中（需要并查集） |
+| **prp-inv1/2** | `owl:inverseOf` 逆属性路径 | 中 | 中 |
+| **prp-dom** | 属性 domain 校验和适用性 | 高 | 部分实现 |
+| **prp-rng** | 属性 range 校验和适用性 | 高 | 部分实现 |
 
 **不推荐实现**（成本/收益比低）：
 - 基数约束（`owl:minCardinality` 等）
-- 不相交类检测（`owl:disjointWith`）
-- 属性链推理（`owl:propertyChainAxiom`）
+- 不相交类检测（`owl:disjointWith`）：仅诊断，不推导
+- 属性链推理（`owl:propertyChainAxiom`）：成本高，验证复杂
 
 ---
 
