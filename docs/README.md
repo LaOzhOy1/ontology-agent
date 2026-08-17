@@ -1,5 +1,9 @@
 # OntoFly 文档索引
 
+## 部署
+
+- [部署指南](deployment/README.md) - 生产环境部署流程和本体摄取前置要求
+
 ## 当前规范
 
 - [模型 Provider 接入与配置规范](model-provider-guide.md)

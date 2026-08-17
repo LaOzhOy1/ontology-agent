@@ -19,6 +19,7 @@ import (
 	agentrunservice "ontofly/internal/agentrun/service"
 	chatvarrepo "ontofly/internal/chatvar/repo"
 	chatvarservice "ontofly/internal/chatvar/service"
+	healthhandler "ontofly/internal/health"
 	"ontofly/internal/modelprovider"
 	anthropicprovider "ontofly/internal/modelprovider/anthropic"
 	deepseekprovider "ontofly/internal/modelprovider/deepseek"
@@ -152,7 +153,7 @@ func main() {
 	for _, provider := range providerRegistry.Providers() {
 		agentService.WithAdapter(provider.ID(), provider)
 	}
-	ontologyService := buildOntologyService(config)
+	ontologyService, ontologyArtifacts := buildOntologyService(config)
 	snapshotRepo := agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
 	workflowService := workflowservice.NewWithConfig(
 		dslService,
@@ -170,8 +171,11 @@ func main() {
 	uiCatalogHandler := uicatalog.NewHandler(config.APIKey, uiCatalog)
 	skillDebugHandler := skillhandler.New(skillService, config.APIKey)
 	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey)
+	healthHandler := healthhandler.New(ontologyArtifacts)
 
 	mux := http.NewServeMux()
+	mux.Handle("/health", healthHandler)
+	mux.Handle("/health/", healthHandler)
 	mux.Handle("/model-providers", modelHandler)
 	mux.Handle("/ui-catalog", uiCatalogHandler)
 	mux.Handle("/tools/debug", skillDebugHandler)
@@ -335,7 +339,7 @@ func loadConfig(path string) (Config, error) {
 	return config, nil
 }
 
-func buildOntologyService(config Config) *ontologyservice.Service {
+func buildOntologyService(config Config) (*ontologyservice.Service, ontologyservice.ArtifactStore) {
 	registry := ontologyrepo.NewFileRepository(config.OntologyRegistryStorePath)
 	artifacts := ontologyservice.NewFileArtifactStore(config.OntologyArtifactStorePath)
 	var graphStore ontologyservice.GraphStore = ontologyservice.NewFileGraphStore(config.OntologyGraphStorePath)
@@ -367,7 +371,7 @@ func buildOntologyService(config Config) *ontologyservice.Service {
 			Client:   &http.Client{Timeout: 120 * time.Second},
 		}
 	}
-	return ontologyservice.New(
+	service := ontologyservice.New(
 		registry, graphStore, vectorStore, embedder, artifacts,
 		ontologyservice.Config{
 			GraphBaseURI: config.OntologyGraphBaseURI,
@@ -375,6 +379,7 @@ func buildOntologyService(config Config) *ontologyservice.Service {
 			IsMappedURI:  defaultEnv("ONTOLOGY_IS_MAPPED_URI", "http://ontofly.dev/vocab/ontofly#isMapped"),
 		},
 	)
+	return service, artifacts
 }
 
 func defaultEnv(key, fallback string) string {
