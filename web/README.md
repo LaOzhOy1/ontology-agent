@@ -26,6 +26,7 @@ Runtime modules:
 - `run-logs-view.js`: run log table and Result / Details / Trace workbench lifecycle;
 - `auto-save.js`: debounced revision tracking and serialized draft writes;
 - `workflow-state.js`: DSL, layout, compatibility normalization, and content hashing.
+- `rule-config.js`: ontology management view tabs plus business rule list, dynamic editor form, and preview panel.
 - `canvas-viewport.js`: workflow/screen coordinates, zoom anchoring, and fit-view geometry.
 - `workflow-connections.js`: ports, edge geometry, and connection validation.
 - `workflow-validation.js`: node configuration, graph topology, and preflight validation.

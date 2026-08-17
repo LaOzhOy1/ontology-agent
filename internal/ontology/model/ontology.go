@@ -66,26 +66,38 @@ type ArtifactBundle struct {
 // one ontology and R2RML version. Runtime skills consume this structure rather
 // than asking a model to infer queryability from raw Turtle.
 type CapabilityCatalog struct {
-	SchemaVersion   string            `json:"schema_version"`
-	CompilerVersion string            `json:"compiler_version"`
-	Namespace       string            `json:"namespace"`
-	OntologyID      string            `json:"ontology_id"`
-	Version         string            `json:"version"`
-	OntologySHA256  string            `json:"ontology_sha256"`
-	MappingSHA256   string            `json:"mapping_sha256"`
-	Terms           []SemanticTerm    `json:"terms"`
-	Mappings        []MappingBinding  `json:"mappings"`
-	QueryPaths      []QueryPath       `json:"query_paths"`
-	Capabilities    []QueryCapability `json:"capabilities"`
+	SchemaVersion   string             `json:"schema_version"`
+	CompilerVersion string             `json:"compiler_version"`
+	Namespace       string             `json:"namespace"`
+	OntologyID      string             `json:"ontology_id"`
+	Version         string             `json:"version"`
+	OntologySHA256  string             `json:"ontology_sha256"`
+	MappingSHA256   string             `json:"mapping_sha256"`
+	Terms           []SemanticTerm     `json:"terms"`
+	Mappings        []MappingBinding   `json:"mappings"`
+	QueryPaths      []QueryPath        `json:"query_paths"`
+	Capabilities    []QueryCapability  `json:"capabilities"`
+	AppliedRules    []AppliedRuleEntry `json:"applied_rules,omitempty"`
+}
+
+// AppliedRuleEntry is the audit record of one business rule that was applied
+// to this catalog at runtime. It is a plain struct (no dependency on the rule
+// package) so ontology/model stays import-cycle free. For hide-type rules
+// Affected holds the hidden URIs, consumed by the SPARQL validator blacklist.
+type AppliedRuleEntry struct {
+	RuleID   string   `json:"rule_id"`
+	RuleName string   `json:"rule_name"`
+	Type     string   `json:"type"`
+	Affected []string `json:"affected,omitempty"`
 }
 
 // SemanticTerm is a normalized class or property with the structural facts
 // needed for deterministic domain/range and mapping validation.
 type SemanticTerm struct {
-	URI          string   `json:"uri"`
-	Kind         string   `json:"kind"`
-	Label        string   `json:"label,omitempty"`
-	Comment      string   `json:"comment,omitempty"`
+	URI                  string   `json:"uri"`
+	Kind                 string   `json:"kind"`
+	Label                string   `json:"label,omitempty"`
+	Comment              string   `json:"comment,omitempty"`
 	Domains              []string `json:"domains,omitempty"`
 	Ranges               []string `json:"ranges,omitempty"`
 	SuperClasses         []string `json:"super_classes,omitempty"`
@@ -146,6 +158,13 @@ type QueryCapability struct {
 	Projections     []CapabilityProjection `json:"projections,omitempty"`
 	QueryPathIDs    []string               `json:"query_path_ids,omitempty"`
 	Verification    CapabilityVerification `json:"verification"`
+	// RequiredFilters holds projection URIs that business rules force to be
+	// present as filters at query time (inject_filter rule).
+	RequiredFilters []string `json:"required_filters,omitempty"`
+	// Deprecated marks a capability retired by governance; reserved for
+	// future rule types, not set by the current engine.
+	Deprecated      bool   `json:"deprecated,omitempty"`
+	DeprecateReason string `json:"deprecate_reason,omitempty"`
 }
 
 type CapabilityParameter struct {
@@ -160,6 +179,9 @@ type CapabilityProjection struct {
 	DatatypeURI  string `json:"datatype_uri,omitempty"`
 	BindingID    string `json:"binding_id"`
 	Filterable   bool   `json:"filterable"`
+	// FilterDisabledReason explains why a forbid_filter rule disabled
+	// filtering on this projection.
+	FilterDisabledReason string `json:"filter_disabled_reason,omitempty"`
 }
 
 type CapabilityVerification struct {

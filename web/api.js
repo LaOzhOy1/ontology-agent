@@ -60,6 +60,30 @@ export function createAPI(baseURL, apiKey) {
     },
     resumeRun: (runID, humanInput, option) =>
       requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput, option }, apiKey),
+    listRules: () => requestJSON(`${baseURL}/rules`, { headers: jsonHeaders }),
+    getRule: (ruleID) => requestJSON(`${baseURL}/rules/${encodeURIComponent(ruleID)}`, { headers: jsonHeaders }),
+    createRule: (rule) =>
+      requestJSON(`${baseURL}/rules`, {
+        method: "POST",
+        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify(rule),
+      }),
+    updateRule: (ruleID, rule) =>
+      requestJSON(`${baseURL}/rules/${encodeURIComponent(ruleID)}`, {
+        method: "PUT",
+        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify(rule),
+      }),
+    deleteRule: (ruleID) =>
+      requestNoContent(`${baseURL}/rules/${encodeURIComponent(ruleID)}`, { method: "DELETE", headers: jsonHeaders }),
+    toggleRule: (ruleID) =>
+      requestJSON(`${baseURL}/rules/${encodeURIComponent(ruleID)}/toggle`, { method: "POST", headers: jsonHeaders }),
+    previewRule: (rule, ontologyID) =>
+      requestJSON(`${baseURL}/rules/preview`, {
+        method: "POST",
+        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ rule, ontology_id: ontologyID }),
+      }),
   };
 }
 
@@ -91,6 +115,14 @@ async function requestJSON(url, options) {
     throw new Error(payload.error ?? `HTTP ${response.status}`);
   }
   return response.json();
+}
+
+async function requestNoContent(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.error ?? `HTTP ${response.status}`);
+  }
 }
 
 async function requestEventStream(url, payload, apiKey) {

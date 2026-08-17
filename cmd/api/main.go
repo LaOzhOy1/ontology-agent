@@ -30,6 +30,8 @@ import (
 	ontologyhandler "ontofly/internal/ontology/handler"
 	ontologyrepo "ontofly/internal/ontology/repo"
 	ontologyservice "ontofly/internal/ontology/service"
+	rulehandler "ontofly/internal/rule/handler"
+	rulerepo "ontofly/internal/rule/repo"
 	sessionhandler "ontofly/internal/session/handler"
 	sessionrepo "ontofly/internal/session/repo"
 	sessionservice "ontofly/internal/session/service"
@@ -66,6 +68,7 @@ type Config struct {
 	OntologyGraphBaseURI        string                            `json:"ontology_graph_base_uri"`
 	OntologyVectorIndex         string                            `json:"ontology_vector_index"`
 	OntologyEmbeddingDimensions int                               `json:"ontology_embedding_dimensions"`
+	RuleStorePath               string                            `json:"rule_store_path"`
 }
 
 // SeedDSLPaths returns the DSL files used to seed the store on first run. The
@@ -154,6 +157,7 @@ func main() {
 		agentService.WithAdapter(provider.ID(), provider)
 	}
 	ontologyService, ontologyArtifacts := buildOntologyService(config)
+	ruleRepo := rulerepo.NewFileRepository(config.RuleStorePath)
 	snapshotRepo := agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
 	workflowService := workflowservice.NewWithConfig(
 		dslService,
@@ -161,7 +165,7 @@ func main() {
 		log,
 		config.MaxParallelNodes,
 		traceService,
-	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService).WithOntologyArtifacts(ontologyService).WithSkillDispatcher(skillService)
+	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService).WithOntologyArtifacts(ontologyService).WithSkillDispatcher(skillService).WithRuleRepository(ruleRepo)
 	workflowHandler := workflowhandler.New(workflowService, config.APIKey)
 	resumeHandler := workflowhandler.NewResumeHandler(workflowService, config.APIKey)
 	agentDSLHandler := agentdslhandler.New(dslService, config.APIKey)
@@ -171,6 +175,7 @@ func main() {
 	uiCatalogHandler := uicatalog.NewHandler(config.APIKey, uiCatalog)
 	skillDebugHandler := skillhandler.New(skillService, config.APIKey)
 	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey)
+	ruleHandler := rulehandler.New(ruleRepo, ontologyService, config.APIKey)
 	healthHandler := healthhandler.New(ontologyArtifacts)
 
 	mux := http.NewServeMux()
@@ -181,6 +186,8 @@ func main() {
 	mux.Handle("/tools/debug", skillDebugHandler)
 	mux.Handle("/ontologies", ontologyHandler)
 	mux.Handle("/ontologies/", ontologyHandler)
+	mux.Handle("/rules", ruleHandler)
+	mux.Handle("/rules/", ruleHandler)
 	mux.Handle("/agents", agentDSLHandler) // GET /agents lists the space's agents.
 	mux.Handle("/agents/", routeAgentRequests(workflowHandler, agentDSLHandler))
 	mux.Handle("/sessions/", sessionHandler)
@@ -272,6 +279,7 @@ func loadConfig(path string) (Config, error) {
 		OntologyGraphBaseURI:        "http://ontofly.dev/graphs",
 		OntologyVectorIndex:         "ontofly-ontology-embeddings",
 		OntologyEmbeddingDimensions: 64,
+		RuleStorePath:               "/tmp/ontofly-rules",
 	}
 
 	data, err := os.ReadFile(path)
@@ -328,6 +336,9 @@ func loadConfig(path string) (Config, error) {
 	}
 	if value := os.Getenv("ONTOLOGY_VECTOR_INDEX"); value != "" {
 		config.OntologyVectorIndex = value
+	}
+	if value := os.Getenv("ONTOLOGY_RULE_STORE_PATH"); value != "" {
+		config.RuleStorePath = value
 	}
 	if value := os.Getenv("ONTOAGENT_DEMO_MODE"); value != "" {
 		demoMode, parseErr := strconv.ParseBool(value)

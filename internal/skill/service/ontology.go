@@ -19,6 +19,7 @@ import (
 
 	ontologymodel "ontofly/internal/ontology/model"
 	ontologyservice "ontofly/internal/ontology/service"
+	rulemodel "ontofly/internal/rule/model"
 	"ontofly/internal/skill/dto"
 	"ontofly/internal/skill/model"
 )
@@ -731,6 +732,31 @@ func validateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 		return fmt.Errorf("rdfs:label is ontology metadata and is not an allowed instance projection for capability %q", capabilityID)
 	}
 
+	usedIRIs := make([]string, 0, len(used))
+	for iri := range used {
+		usedIRIs = append(usedIRIs, iri)
+	}
+	sort.Strings(usedIRIs)
+
+	// Check B (spec 7.4): blacklist re-check. Any IRI recorded by a hide-type
+	// business rule in catalog.AppliedRules is rejected outright, so a query
+	// fails closed even when the rule engine failed to remove the entry from
+	// the catalog projections/paths.
+	hiddenURIs := map[string]bool{}
+	for _, entry := range catalog.AppliedRules {
+		switch entry.Type {
+		case string(rulemodel.RuleTypeHideProjection), string(rulemodel.RuleTypeHidePath), string(rulemodel.RuleTypeHideCapability):
+			for _, uri := range entry.Affected {
+				hiddenURIs[uri] = true
+			}
+		}
+	}
+	for _, iri := range usedIRIs {
+		if hiddenURIs[iri] {
+			return fmt.Errorf("IRI %q is restricted by business rule", iri)
+		}
+	}
+
 	termByURI := map[string]ontologymodel.SemanticTerm{}
 	customBases := map[string]bool{}
 	for _, term := range catalog.Terms {
@@ -767,11 +793,6 @@ func validateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 		pathAllowances = append(pathAllowances, capabilityPathAllowance{path: path, targetPredicates: targetPredicates})
 	}
 
-	usedIRIs := make([]string, 0, len(used))
-	for iri := range used {
-		usedIRIs = append(usedIRIs, iri)
-	}
-	sort.Strings(usedIRIs)
 	for _, iri := range usedIRIs {
 		term, known := termByURI[iri]
 		if !known {
@@ -803,7 +824,67 @@ func validateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 		}
 		return fmt.Errorf("predicate %q is not an allowed projection or verified path for capability %q", iri, capabilityID)
 	}
+
+	// Check A (spec 7.4): predicate allowlist. Every predicate used in a
+	// triple pattern must be granted by the selected capability — its own
+	// projections, the predicates of its verified query paths, or the
+	// projections of the path target capabilities. This rejects predicates the
+	// catalog does not know at all (e.g. guessed URIs from other namespaces),
+	// which the per-term loop above intentionally skips.
+	allowedPredicates := map[string]bool{}
+	for predicate := range allowedSourcePredicates {
+		allowedPredicates[predicate] = true
+	}
+	for _, allowance := range pathAllowances {
+		allowedPredicates[allowance.path.PredicateURI] = true
+		for predicate := range allowance.targetPredicates {
+			allowedPredicates[predicate] = true
+		}
+	}
+	queryPredicates := extractPredicateURIs(query)
+	sortedPredicates := make([]string, 0, len(queryPredicates))
+	for predicate := range queryPredicates {
+		sortedPredicates = append(sortedPredicates, predicate)
+	}
+	sort.Strings(sortedPredicates)
+	for _, predicate := range sortedPredicates {
+		if !allowedPredicates[predicate] {
+			return fmt.Errorf("predicate %q is not permitted by capability %s", predicate, capabilityID)
+		}
+	}
 	return nil
+}
+
+// rdfTypeURI is the expanded form of the SPARQL "a" shorthand; rdf:type is a
+// built-in structural predicate and never part of the capability allowlist.
+const rdfTypeURI = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+
+var (
+	// predicateAfterSubjectPattern captures the predicate token of a triple
+	// pattern written as "subject predicate object".
+	predicateAfterSubjectPattern = regexp.MustCompile(`(?:\?\w+|<[^>]+>|[A-Za-z][\w-]*:[A-Za-z_][\w.-]*)\s+(a|<[^>]+>|[A-Za-z][\w-]*:[A-Za-z_][\w.-]*)`)
+	// predicateAfterSemicolonPattern captures predicates of "; predicate
+	// object" continuations in compact triple lists.
+	predicateAfterSemicolonPattern = regexp.MustCompile(`;\s*(a|<[^>]+>|[A-Za-z][\w-]*:[A-Za-z_][\w.-]*)`)
+)
+
+// extractPredicateURIs returns the resolved URIs of the predicates used in
+// the query's triple patterns. The rdf:type shorthand ("a") and the expanded
+// rdf:type URI are excluded because they constrain classes, not projections.
+func extractPredicateURIs(query string) map[string]bool {
+	prefixes := parsePrefixes(query)
+	result := map[string]bool{}
+	for _, pattern := range []*regexp.Regexp{predicateAfterSubjectPattern, predicateAfterSemicolonPattern} {
+		for _, match := range pattern.FindAllStringSubmatch(query, -1) {
+			if match[1] == "a" {
+				continue
+			}
+			if iri := resolveToken(match[1], prefixes); iri != "" && iri != rdfTypeURI {
+				result[iri] = true
+			}
+		}
+	}
+	return result
 }
 
 func queryIRISet(query string) map[string]bool {

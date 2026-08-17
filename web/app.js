@@ -54,6 +54,7 @@ import {
 import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
 import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
 import { createRunLogsView } from "./run-logs-view.js";
+import { createOntologyView } from "./rule-config.js";
 import { createAutoSaveController } from "./auto-save.js";
 
 const NODE_DEFS = Object.fromEntries(
@@ -153,12 +154,14 @@ const initialState = {
 const els = {
   spaceView: document.querySelector("#spaceView"),
   logsView: document.querySelector("#logsView"),
+  ontologyView: document.querySelector("#ontologyView"),
   editorView: document.querySelector("#editorView"),
   agentList: document.querySelector("#agentList"),
   agentCountLabel: document.querySelector("#agentCountLabel"),
   agentSearch: document.querySelector("#agentSearch"),
   newAgentButton: document.querySelector("#newAgentButton"),
   openRunLogsButton: document.querySelector("#openRunLogsButton"),
+  openOntologyButton: document.querySelector("#openOntologyButton"),
   statusFilter: document.querySelector("#statusFilter"),
   sortFilter: document.querySelector("#sortFilter"),
   createDialog: document.querySelector("#createDialog"),
@@ -282,6 +285,7 @@ let workflowChatMode = "debug";
 let agentSummaries = [];
 let pendingCreationFiles = null;
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
+const ontologyView = createOntologyView({ api, onBack: showSpace, onToast: showToast });
 let toastTimer = null;
 const storedBackendSave = storedDraft?.saveHistory?.filter((record) => record.source === "backend").at(-1);
 const storedSavedAt = Date.parse(storedBackendSave?.saved_at ?? "");
@@ -370,6 +374,7 @@ function bindSpaceEvents() {
   els.backButton.addEventListener("click", showSpace);
   els.newAgentButton.addEventListener("click", openCreateDialog);
   els.openRunLogsButton.addEventListener("click", () => showRunLogs("logs"));
+  els.openOntologyButton.addEventListener("click", () => showOntology());
   els.closeCreateDialog.addEventListener("click", closeCreateDialog);
   els.createDialog.addEventListener("click", (event) => {
     if (event.target === els.createDialog) closeCreateDialog();
@@ -462,6 +467,7 @@ async function showSpace() {
   closeNodeRunDialog();
   els.spaceView.classList.add("active");
   els.logsView.classList.remove("active");
+  els.ontologyView.classList.remove("active");
   els.editorView.classList.remove("active");
   fetchAgents();
 }
@@ -470,7 +476,19 @@ function showEditor() {
   els.editorView.classList.add("active");
   els.spaceView.classList.remove("active");
   els.logsView.classList.remove("active");
+  els.ontologyView.classList.remove("active");
   render();
+}
+
+function showOntology() {
+  closeCreateDialog();
+  closeWorkflowRunDialog();
+  closeNodeRunDialog();
+  els.ontologyView.classList.add("active");
+  els.spaceView.classList.remove("active");
+  els.logsView.classList.remove("active");
+  els.editorView.classList.remove("active");
+  void ontologyView.activate();
 }
 
 function showRunLogs(mode) {
@@ -479,6 +497,7 @@ function showRunLogs(mode) {
   closeNodeRunDialog();
   els.logsView.classList.add("active");
   els.spaceView.classList.remove("active");
+  els.ontologyView.classList.remove("active");
   els.editorView.classList.remove("active");
   runLogsView.setAgents(agentSummaries);
   runLogsView.activate(mode);
@@ -490,6 +509,7 @@ async function showRunLogDetail(runId) {
   closeNodeRunDialog();
   els.logsView.classList.add("active");
   els.spaceView.classList.remove("active");
+  els.ontologyView.classList.remove("active");
   els.editorView.classList.remove("active");
   runLogsView.setAgents(agentSummaries);
   await runLogsView.openRun(runId);
@@ -724,6 +744,7 @@ function openWorkflowRunDialog(mode = "debug") {
   if (workflowChatMode === "published") {
     els.spaceView.classList.remove("active");
     els.logsView.classList.remove("active");
+    els.ontologyView.classList.remove("active");
     els.editorView.classList.remove("active");
     document.body.classList.add("published-chat-page");
   }
@@ -758,6 +779,7 @@ function closeWorkflowRunDialog() {
   if (wasPublished) {
     els.spaceView.classList.add("active");
     els.logsView.classList.remove("active");
+    els.ontologyView.classList.remove("active");
     els.editorView.classList.remove("active");
     fetchAgents();
   }

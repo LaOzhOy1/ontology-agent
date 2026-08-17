@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	ontologymodel "ontofly/internal/ontology/model"
+	ruleengine "ontofly/internal/rule/engine"
+	rulemodel "ontofly/internal/rule/model"
 	"ontofly/internal/skill/dto"
 )
 
@@ -124,6 +126,81 @@ SELECT ?name WHERE { ?e a onto:Enterprise ; onto:entity_name ?name . FILTER(?nam
 	unknown := `SELECT ?name WHERE { ?e <http://ontofly.dev/ontology/unknown> ?name . FILTER(?name = "测试企业") }`
 	if _, err := validateOntologyQueryForCapability(unknown, "capability:enterprise", runtime); err == nil {
 		t.Fatal("unknown term below a bound prefix base was accepted")
+	}
+}
+
+// compiledTestCatalogWithSalary extends compiledTestCatalog with a salary
+// projection on the enterprise capability, used to exercise the rule-engine
+// defense-in-depth checks.
+func compiledTestCatalogWithSalary() *ontologymodel.CapabilityCatalog {
+	catalog := compiledTestCatalog()
+	catalog.Terms = append(catalog.Terms, ontologymodel.SemanticTerm{
+		URI: "http://ontofly.dev/ontology/salary", Kind: "datatype_property", Label: "薪资",
+		Domains: []string{"http://ontofly.dev/ontology/Enterprise"}, Mapped: true,
+	})
+	catalog.Capabilities[0].Projections = append(catalog.Capabilities[0].Projections, ontologymodel.CapabilityProjection{
+		Name: "salary", PredicateURI: "http://ontofly.dev/ontology/salary", BindingID: "binding:salary", Filterable: true,
+	})
+	return catalog
+}
+
+func TestValidateCompiledCapabilityQueryRejectsRuleHiddenPredicates(t *testing.T) {
+	salaryQuery := `SELECT ?salary WHERE {
+  ?e a <http://ontofly.dev/ontology/Enterprise> ;
+    <http://ontofly.dev/ontology/salary> ?salary .
+  FILTER(?salary > 1000)
+}`
+	hideRule := rulemodel.Rule{
+		ID: "rule_hide_salary", Name: "隐藏薪资", Type: rulemodel.RuleTypeHideProjection,
+		Status: rulemodel.RuleStatusActive, Priority: 100,
+		TargetIRIs: []string{"http://ontofly.dev/ontology/salary"},
+	}
+
+	// Sanity: without any rule the salary projection is queryable.
+	if _, err := validateOntologyQueryForCapability(salaryQuery, "capability:enterprise", dto.RuntimeContext{Capabilities: compiledTestCatalogWithSalary()}); err != nil {
+		t.Fatalf("salary query without rules was rejected: %v", err)
+	}
+
+	// hide_projection applied through the engine: the salary query is
+	// rejected by the AppliedRules blacklist.
+	enhanced := ruleengine.ApplyRules(compiledTestCatalogWithSalary(), []rulemodel.Rule{hideRule})
+	if _, err := validateOntologyQueryForCapability(salaryQuery, "capability:enterprise", dto.RuntimeContext{Capabilities: enhanced}); err == nil ||
+		!strings.Contains(err.Error(), "is restricted by business rule") {
+		t.Fatalf("hidden salary query error = %v, want business rule rejection", err)
+	}
+
+	// A hand-written SPARQL that uses the hidden URI without going through
+	// inspect_ontology is rejected the same way.
+	handWritten := `PREFIX onto: <http://ontofly.dev/ontology/>
+SELECT ?salary WHERE { ?e a onto:Enterprise ; onto:salary ?salary . FILTER(?salary > 1000) }`
+	if _, err := validateOntologyQueryForCapability(handWritten, "capability:enterprise", dto.RuntimeContext{Capabilities: enhanced}); err == nil ||
+		!strings.Contains(err.Error(), "is restricted by business rule") {
+		t.Fatalf("hand-written hidden salary query error = %v, want business rule rejection", err)
+	}
+
+	// Even when an engine bug leaves the projection in place, the blacklist
+	// recorded in AppliedRules still blocks the hidden URI.
+	buggy := compiledTestCatalogWithSalary()
+	buggy.AppliedRules = []ontologymodel.AppliedRuleEntry{{
+		RuleID: hideRule.ID, RuleName: hideRule.Name, Type: string(hideRule.Type),
+		Affected: []string{"http://ontofly.dev/ontology/salary"},
+	}}
+	if _, err := validateOntologyQueryForCapability(salaryQuery, "capability:enterprise", dto.RuntimeContext{Capabilities: buggy}); err == nil ||
+		!strings.Contains(err.Error(), "is restricted by business rule") {
+		t.Fatalf("buggy engine salary query error = %v, want business rule rejection", err)
+	}
+}
+
+func TestValidateCompiledCapabilityQueryRejectsPredicatesOutsideCapability(t *testing.T) {
+	runtime := dto.RuntimeContext{Capabilities: compiledTestCatalog()}
+	query := `SELECT ?secret WHERE {
+  ?e a <http://ontofly.dev/ontology/Enterprise> ;
+    <http://evil.example.com/secret> ?secret .
+  FILTER(?secret = "abc")
+}`
+	if _, err := validateOntologyQueryForCapability(query, "capability:enterprise", runtime); err == nil ||
+		!strings.Contains(err.Error(), "is not permitted by capability") {
+		t.Fatalf("foreign predicate error = %v, want allowlist rejection", err)
 	}
 }
 

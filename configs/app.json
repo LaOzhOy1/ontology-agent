@@ -13,6 +13,7 @@
   "ontology_graph_base_uri": "http://ontofly.dev/graphs",
   "ontology_vector_index": "ontofly-ontology-embeddings",
   "ontology_embedding_dimensions": 64,
+  "rule_store_path": "/tmp/ontofly-rules",
   "postgres_dsn": "",
   "max_parallel_nodes": 4,
   "demo_mode": false,

@@ -18,6 +18,7 @@ import (
 	agentrunmodel "ontofly/internal/agentrun/model"
 	observabilitymodel "ontofly/internal/observability/model"
 	ontologymodel "ontofly/internal/ontology/model"
+	ruleengine "ontofly/internal/rule/engine"
 	skilldto "ontofly/internal/skill/dto"
 	workflowcode "ontofly/internal/workflow/code"
 	"ontofly/internal/workflow/condition"
@@ -91,6 +92,7 @@ type Service struct {
 	chatVarStore      ChatVariableStore
 	ontologyArtifacts OntologyArtifactStore
 	skillDispatcher   SkillDispatcher
+	ruleRepo          ruleengine.ActiveRuleLister
 }
 
 // WithOntologyArtifacts connects runtime Agent bindings to published registry artifacts.
@@ -102,6 +104,14 @@ func (s *Service) WithOntologyArtifacts(store OntologyArtifactStore) *Service {
 // WithSkillDispatcher enables deterministic Tool nodes.
 func (s *Service) WithSkillDispatcher(dispatcher SkillDispatcher) *Service {
 	s.skillDispatcher = dispatcher
+	return s
+}
+
+// WithRuleRepository connects the business rule store. Once wired, every
+// capability catalog handed to a runtime context is passed through the rule
+// engine, so handlers always see the rule-enhanced catalog.
+func (s *Service) WithRuleRepository(lister ruleengine.ActiveRuleLister) *Service {
+	s.ruleRepo = lister
 	return s
 }
 
@@ -1669,7 +1679,7 @@ func (s *Service) ontologyToolRuntime(
 		runtime.Mapping = &agentrundto.OntologyDocument{
 			FileName: bundle.Mapping.FileName, Content: bundle.Mapping.Content, SHA256: bundle.Mapping.SHA256,
 		}
-		runtime.Capabilities = bundle.Capabilities
+		runtime.Capabilities = ruleengine.EnhanceCatalog(ctx, bundle.Capabilities, s.ruleRepo)
 	}
 	return runtime, nil
 }
