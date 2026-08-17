@@ -102,33 +102,27 @@ func compiledTestCatalog() *ontologymodel.CapabilityCatalog {
 }
 
 func TestValidateOntologyQueryRejectsMutationAndUnfilteredScan(t *testing.T) {
-	runtime := dto.RuntimeContext{
-		Ontology: &dto.OntologyDocument{Content: testOntology},
-		Mapping:  &dto.OntologyDocument{Content: testMapping},
-	}
+	runtime := dto.RuntimeContext{Capabilities: compiledTestCatalog()}
 	for _, query := range []string{
 		"DELETE WHERE { ?s ?p ?o }",
 		"SELECT ?s WHERE { ?s a <http://ontofly.dev/ontology/Enterprise> }",
 		`SELECT ?s WHERE { ?s a <http://ontofly.dev/ontology/Unknown> . FILTER(?s = "x") }`,
 	} {
-		if _, err := validateOntologyQuery(query, runtime); err == nil {
+		if _, err := validateOntologyQueryForCapability(query, "capability:enterprise", runtime); err == nil {
 			t.Fatalf("validateOntologyQuery(%q) accepted unsafe query", query)
 		}
 	}
 }
 
 func TestValidateOntologyQueryAllowsBoundPrefixBaseButRejectsUnknownTerms(t *testing.T) {
-	runtime := dto.RuntimeContext{
-		Ontology: &dto.OntologyDocument{Content: testOntology},
-		Mapping:  &dto.OntologyDocument{Content: testMapping},
-	}
+	runtime := dto.RuntimeContext{Capabilities: compiledTestCatalog()}
 	query := `PREFIX onto: <http://ontofly.dev/ontology/>
 SELECT ?name WHERE { ?e a onto:Enterprise ; onto:entity_name ?name . FILTER(?name = "测试企业") }`
-	if _, err := validateOntologyQuery(query, runtime); err != nil {
+	if _, err := validateOntologyQueryForCapability(query, "capability:enterprise", runtime); err != nil {
 		t.Fatalf("bound prefix base was rejected: %v", err)
 	}
 	unknown := `SELECT ?name WHERE { ?e <http://ontofly.dev/ontology/unknown> ?name . FILTER(?name = "测试企业") }`
-	if _, err := validateOntologyQuery(unknown, runtime); err == nil {
+	if _, err := validateOntologyQueryForCapability(unknown, "capability:enterprise", runtime); err == nil {
 		t.Fatal("unknown term below a bound prefix base was accepted")
 	}
 }
@@ -147,12 +141,11 @@ func TestQueryOntologyExecutesGuardedSelect(t *testing.T) {
 	response, err := service.Dispatch(context.Background(), dto.DispatchRequest{
 		AllowedSkillIDs: []string{"ontology_query"}, Name: "query_ontology",
 		Arguments: map[string]any{
-			"purpose": "企业基本信息",
-			"sparql":  `SELECT ?name WHERE { ?e a <http://ontofly.dev/ontology/Enterprise> ; <http://ontofly.dev/ontology/entity_name> ?name . FILTER(?name = "测试企业") }`,
+			"purpose":       "企业基本信息",
+			"capability_id": "capability:enterprise",
+			"sparql":        `SELECT ?name WHERE { ?e a <http://ontofly.dev/ontology/Enterprise> ; <http://ontofly.dev/ontology/entity_name> ?name . FILTER(?name = "测试企业") }`,
 		},
-		Runtime: dto.RuntimeContext{
-			Ontology: &dto.OntologyDocument{Content: testOntology}, Mapping: &dto.OntologyDocument{Content: testMapping},
-		},
+		Runtime: dto.RuntimeContext{Capabilities: compiledTestCatalog()},
 	})
 	if err != nil {
 		t.Fatalf("Dispatch returned error: %v", err)
@@ -166,7 +159,7 @@ func TestStrictSemanticSkillsReturnBundleContextAndValidateWithoutExecuting(t *t
 	service := NewStrictOntologySkills(OntologyToolConfig{})
 	runtime := dto.RuntimeContext{
 		SemanticBundleID: "enterprise-query", SemanticBundleVersion: "1.2.0",
-		Ontology: &dto.OntologyDocument{Content: testOntology}, Mapping: &dto.OntologyDocument{Content: testMapping},
+		Capabilities:     compiledTestCatalog(),
 	}
 	contextResult, err := service.Dispatch(context.Background(), dto.DispatchRequest{
 		AllowedSkillIDs: []string{"semantic_context"}, Name: "get_semantic_context",
@@ -175,15 +168,16 @@ func TestStrictSemanticSkillsReturnBundleContextAndValidateWithoutExecuting(t *t
 	if err != nil {
 		t.Fatalf("get_semantic_context returned error: %v", err)
 	}
-	if !strings.Contains(contextResult.Content, `"bundle_id":"enterprise-query"`) || !strings.Contains(contextResult.Content, `"only_mapped_terms"`) {
+	if !strings.Contains(contextResult.Content, `"bundle_id":"enterprise-query"`) || !strings.Contains(contextResult.Content, `"compiled_capability_required"`) {
 		t.Fatalf("semantic context = %s", contextResult.Content)
 	}
 
 	validation, err := service.Dispatch(context.Background(), dto.DispatchRequest{
 		AllowedSkillIDs: []string{"semantic_query"}, Name: "validate_semantic_query",
 		Arguments: map[string]any{
-			"purpose": "企业名称",
-			"sparql":  `SELECT ?name WHERE { ?e a <http://ontofly.dev/ontology/Enterprise> ; <http://ontofly.dev/ontology/entity_name> ?name . FILTER(?name = "测试企业") }`,
+			"purpose":       "企业名称",
+			"capability_id": "capability:enterprise",
+			"sparql":        `SELECT ?name WHERE { ?e a <http://ontofly.dev/ontology/Enterprise> ; <http://ontofly.dev/ontology/entity_name> ?name . FILTER(?name = "测试企业") }`,
 		}, Runtime: runtime,
 	})
 	if err != nil {

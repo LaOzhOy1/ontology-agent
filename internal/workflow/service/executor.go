@@ -1651,43 +1651,25 @@ func (s *Service) ontologyToolRuntime(
 		runtime.SemanticBundleVersion = definition.SemanticBundleRef.Version
 	}
 	if definition.OntologyRef != nil {
-		if s.ontologyArtifacts != nil {
-			bundle, err := s.ontologyArtifacts.GetArtifacts(
-				ctx, definition.OntologyRef.Namespace, definition.OntologyRef.OntologyID, definition.OntologyRef.Version,
-			)
-			if err == nil {
-				runtime.Ontology = &agentrundto.OntologyDocument{
-					FileName: bundle.Ontology.FileName, Content: bundle.Ontology.Content, SHA256: bundle.Ontology.SHA256,
-				}
-				runtime.Mapping = &agentrundto.OntologyDocument{
-					FileName: bundle.Mapping.FileName, Content: bundle.Mapping.Content, SHA256: bundle.Mapping.SHA256,
-				}
-				runtime.Capabilities = bundle.Capabilities
-				return runtime, nil
-			}
-			if definition.OntologyFile == nil || definition.MappingFile == nil {
-				return runtime, fmt.Errorf(
-					"resolve ontology_ref %s/%s@%s: %w",
-					definition.OntologyRef.Namespace, definition.OntologyRef.OntologyID, definition.OntologyRef.Version, err,
-				)
-			}
-		} else if definition.OntologyFile == nil || definition.MappingFile == nil {
+		if s.ontologyArtifacts == nil {
 			return runtime, fmt.Errorf("ontology artifact store is not configured")
 		}
-	}
-	if definition.OntologyFile != nil {
+		bundle, err := s.ontologyArtifacts.GetArtifacts(
+			ctx, definition.OntologyRef.Namespace, definition.OntologyRef.OntologyID, definition.OntologyRef.Version,
+		)
+		if err != nil {
+			return runtime, fmt.Errorf(
+				"resolve ontology_ref %s/%s@%s: %w (inline ontology_file/mapping_file fallback is no longer supported; all artifacts must go through ingest+compilation)",
+				definition.OntologyRef.Namespace, definition.OntologyRef.OntologyID, definition.OntologyRef.Version, err,
+			)
+		}
 		runtime.Ontology = &agentrundto.OntologyDocument{
-			FileName: definition.OntologyFile.FileName,
-			Content:  definition.OntologyFile.Content,
-			SHA256:   definition.OntologyFile.SHA256,
+			FileName: bundle.Ontology.FileName, Content: bundle.Ontology.Content, SHA256: bundle.Ontology.SHA256,
 		}
-	}
-	if definition.MappingFile != nil {
 		runtime.Mapping = &agentrundto.OntologyDocument{
-			FileName: definition.MappingFile.FileName,
-			Content:  definition.MappingFile.Content,
-			SHA256:   definition.MappingFile.SHA256,
+			FileName: bundle.Mapping.FileName, Content: bundle.Mapping.Content, SHA256: bundle.Mapping.SHA256,
 		}
+		runtime.Capabilities = bundle.Capabilities
 	}
 	return runtime, nil
 }

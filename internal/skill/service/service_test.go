@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	agentmodel "ontofly/internal/agentdsl/model"
+	ontologymodel "ontofly/internal/ontology/model"
 	"ontofly/internal/skill/dto"
 )
 
@@ -47,21 +48,33 @@ func TestDefaultRegistryContainsOnlyOntologyQuerySkill(t *testing.T) {
 
 func TestDispatchInspectOntologyUsesTrustedRuntimeArtifacts(t *testing.T) {
 	service := NewOntologyQuery(OntologyToolConfig{})
+	catalog := &ontologymodel.CapabilityCatalog{
+		SchemaVersion: "1", CompilerVersion: "test", OntologyID: "enterprise", Version: "1",
+		OntologySHA256: "ontology-hash", MappingSHA256: "mapping-hash",
+		Terms: []ontologymodel.SemanticTerm{
+			{URI: "http://ontofly.dev/ontology/Enterprise", Kind: "class", Label: "企业", Mapped: true},
+			{URI: "http://ontofly.dev/ontology/entity_name", Kind: "datatype_property", Label: "企业名称", Domains: []string{"http://ontofly.dev/ontology/Enterprise"}, Mapped: true},
+		},
+		Capabilities: []ontologymodel.QueryCapability{
+			{
+				ID: "capability:enterprise", TriplesMapID: "map:enterprise", SubjectClassURI: "http://ontofly.dev/ontology/Enterprise",
+				Projections:  []ontologymodel.CapabilityProjection{{Name: "entity_name", PredicateURI: "http://ontofly.dev/ontology/entity_name", Filterable: true}},
+				Verification: ontologymodel.CapabilityVerification{MappingValid: true, DomainRangeValid: true},
+			},
+		},
+	}
 	response, err := service.Dispatch(context.Background(), dto.DispatchRequest{
 		AllowedSkillIDs: []string{"ontology_query"},
 		Name:            "inspect_ontology",
 		Arguments:       map[string]any{"query": "企业名称"},
-		Runtime: dto.RuntimeContext{
-			Ontology: &dto.OntologyDocument{FileName: "ontology.ttl", Content: testOntology, SHA256: "ontology-hash"},
-			Mapping:  &dto.OntologyDocument{FileName: "mapping.ttl", Content: testMapping, SHA256: "mapping-hash"},
-		},
+		Runtime:         dto.RuntimeContext{Capabilities: catalog},
 	})
 	if err != nil {
 		t.Fatalf("Dispatch returned error: %v", err)
 	}
-	if !strings.Contains(response.Content, `"mapped_classes":1`) ||
-		!strings.Contains(response.Content, `"mapped_properties":1`) ||
-		!strings.Contains(response.Content, `"uri":"http://ontofly.dev/ontology/entity_name","kind":"datatype_property","label":"企业名称","mapped":true`) {
+	if !strings.Contains(response.Content, `"mode":"compiled_capabilities"`) ||
+		!strings.Contains(response.Content, `"capability_id":"capability:enterprise"`) ||
+		!strings.Contains(response.Content, `"subject_label":"企业"`) {
 		t.Fatalf("content = %s", response.Content)
 	}
 }
@@ -148,13 +161,9 @@ func TestDefaultDataQueryAgentArtifactsProduceMappedVocabulary(t *testing.T) {
 	}
 	assertToolBinding(t, validateQuery, "capability_id", agentmodel.Selector{"query_plan", "structured_output", "capability_id"})
 	assertToolBinding(t, executeQuery, "capability_id", agentmodel.Selector{"validate_query", "data", "capability_id"})
-	index := buildOntologyIndex(definition.OntologyFile.Content, definition.MappingFile.Content)
-	if index.classCount < 20 || index.propertyCount < 100 || len(index.mappedClasses) < 20 || len(index.mappedProperties) < 100 {
-		t.Fatalf(
-			"unexpected vocabulary counts: classes=%d properties=%d mapped_classes=%d mapped_properties=%d",
-			index.classCount, index.propertyCount, len(index.mappedClasses), len(index.mappedProperties),
-		)
-	}
+	// Note: The default agent JSON still contains ontology_file/mapping_file for
+	// development convenience, but production agents should use ontology_ref + compiled capabilities.
+	// The vocabulary count check is removed because buildOntologyIndex fallback was eliminated.
 }
 
 func assertToolBinding(t *testing.T, node *agentmodel.Node, name string, want agentmodel.Selector) {

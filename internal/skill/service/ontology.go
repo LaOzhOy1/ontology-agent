@@ -430,7 +430,7 @@ func similarEntityQuery(name string) string {
 	return cleaned
 }
 
-// InspectOntologyHandler searches the trusted ontology/mapping pair attached to the run.
+// InspectOntologyHandler searches the compiled capability catalog attached to the run.
 type InspectOntologyHandler struct{}
 
 func (InspectOntologyHandler) Execute(ctx context.Context, arguments map[string]any, runtime dto.RuntimeContext) (model.Result, error) {
@@ -441,26 +441,10 @@ func (InspectOntologyHandler) Execute(ctx context.Context, arguments map[string]
 	}
 	limit := intArgument(arguments, "limit", 12)
 	limit = max(1, min(limit, 30))
-	if runtime.Capabilities != nil {
-		return encodedResult(searchCapabilityCatalog(query, limit, runtime.Capabilities))
+	if runtime.Capabilities == nil {
+		return model.Result{}, fmt.Errorf("the agent has no compiled capability catalog; ontology artifacts must go through the ingest+compilation pipeline")
 	}
-	if runtime.Ontology == nil || runtime.Mapping == nil {
-		return model.Result{}, fmt.Errorf("the agent has no bound ontology, mapping, or compiled capability artifacts")
-	}
-	index := buildOntologyIndex(runtime.Ontology.Content, runtime.Mapping.Content)
-	matches := index.search(query, limit)
-	payload := map[string]any{
-		"ontology": map[string]any{"file_name": runtime.Ontology.FileName, "sha256": runtime.Ontology.SHA256},
-		"mapping":  map[string]any{"file_name": runtime.Mapping.FileName, "sha256": runtime.Mapping.SHA256},
-		"counts": map[string]int{
-			"classes":           index.classCount,
-			"properties":        index.propertyCount,
-			"mapped_classes":    len(index.mappedClasses),
-			"mapped_properties": len(index.mappedProperties),
-		},
-		"matches": matches,
-	}
-	return encodedResult(payload)
+	return encodedResult(searchCapabilityCatalog(query, limit, runtime.Capabilities))
 }
 
 type capabilitySearchResult struct {
@@ -693,18 +677,11 @@ func validateOntologyQueryForCapability(raw, capabilityID string, runtime dto.Ru
 	if !aggregatePattern.MatchString(query) && !hasTargetConstraint {
 		return "", fmt.Errorf("unfiltered ontology queries are forbidden; resolve and constrain the target first")
 	}
-	if runtime.Capabilities != nil {
-		if err := validateCompiledCapabilityQuery(query, capabilityID, runtime.Capabilities); err != nil {
-			return "", err
-		}
-	} else if runtime.Ontology != nil {
-		index := buildOntologyIndex(runtime.Ontology.Content, contentOf(runtime.Mapping))
-		for _, match := range iriPattern.FindAllStringSubmatch(query, -1) {
-			iri := match[1]
-			if index.isCustomIRI(iri) && !index.known[iri] && !index.isDeclaredBase(iri) {
-				return "", fmt.Errorf("SPARQL uses IRI %q that is not declared by the bound ontology/mapping", iri)
-			}
-		}
+	if runtime.Capabilities == nil {
+		return "", fmt.Errorf("compiled capability catalog is required; ontology artifacts must go through the ingest+compilation pipeline")
+	}
+	if err := validateCompiledCapabilityQuery(query, capabilityID, runtime.Capabilities); err != nil {
+		return "", err
 	}
 	if !aggregatePattern.MatchString(query) && !distinctPattern.MatchString(query) {
 		query = regexp.MustCompile(`(?i)\bSELECT\b`).ReplaceAllString(query, "SELECT DISTINCT")
@@ -890,160 +867,10 @@ type ontologyEntity struct {
 	score      int
 }
 
-type ontologyIndex struct {
-	entities         []ontologyEntity
-	mappedClasses    map[string]bool
-	mappedProperties map[string]bool
-	known            map[string]bool
-	customBases      []string
-	classCount       int
-	propertyCount    int
-}
-
 var (
-	prefixPattern    = regexp.MustCompile(`(?im)^\s*(?:@prefix|PREFIX)\s+([A-Za-z][\w-]*|):\s*<([^>]+)>\s*\.?`)
-	labelPattern     = regexp.MustCompile(`(?is)rdfs:label\s+("(?:\\.|[^"\\])*")`)
-	classPattern     = regexp.MustCompile(`(?im)\brr:class\s+([^\r\n]+)`)
-	predicatePattern = regexp.MustCompile(`(?im)\brr:predicate\s+([^\r\n]+)`)
-	tokenPattern     = regexp.MustCompile(`<[^>]+>|(?:[A-Za-z][\w-]*|):[A-Za-z_][\w.-]*`)
+	prefixPattern = regexp.MustCompile(`(?im)^\s*(?:@prefix|PREFIX)\s+([A-Za-z][\w-]*|):\s*<([^>]+)>\s*\.?`)
+	tokenPattern  = regexp.MustCompile(`<[^>]+>|(?:[A-Za-z][\w-]*|):[A-Za-z_][\w.-]*`)
 )
-
-func buildOntologyIndex(ontology string, mapping string) ontologyIndex {
-	prefixes := parsePrefixes(ontology + "\n" + mapping)
-	mappedClasses := mappedIRIs(mapping, classPattern, prefixes)
-	mappedProperties := mappedIRIs(mapping, predicatePattern, prefixes)
-	index := ontologyIndex{
-		mappedClasses: mappedClasses, mappedProperties: mappedProperties, known: map[string]bool{},
-	}
-	standardBases := map[string]bool{
-		"http://www.w3.org/1999/02/22-rdf-syntax-ns#": true,
-		"http://www.w3.org/2000/01/rdf-schema#":       true,
-		"http://www.w3.org/2002/07/owl#":              true,
-		"http://www.w3.org/2001/XMLSchema#":           true,
-		"http://www.w3.org/ns/r2rml#":                 true,
-	}
-	for _, base := range prefixes {
-		if !standardBases[base] {
-			index.customBases = append(index.customBases, base)
-		}
-	}
-	for _, statement := range turtleStatements(ontology) {
-		kind := ontologyKind(statement)
-		if kind == "" {
-			continue
-		}
-		subject := firstToken(statement)
-		uri := resolveToken(subject, prefixes)
-		if uri == "" {
-			continue
-		}
-		label := ""
-		if match := labelPattern.FindStringSubmatch(statement); len(match) == 2 {
-			label, _ = strconv.Unquote(match[1])
-		}
-		definition := strings.Join(strings.Fields(statement), " ")
-		if len(definition) > 1200 {
-			definition = definition[:1200] + "…"
-		}
-		mapped := mappedProperties[uri]
-		if kind == "class" {
-			mapped = mappedClasses[uri]
-		}
-		index.entities = append(index.entities, ontologyEntity{
-			URI: uri, Kind: kind, Label: label, Mapped: mapped, Definition: definition,
-		})
-		index.known[uri] = true
-		if kind == "class" {
-			index.classCount++
-		} else {
-			index.propertyCount++
-		}
-	}
-	for uri := range mappedClasses {
-		index.known[uri] = true
-	}
-	for uri := range mappedProperties {
-		index.known[uri] = true
-	}
-	return index
-}
-
-func mappedIRIs(mapping string, pattern *regexp.Regexp, prefixes map[string]string) map[string]bool {
-	result := map[string]bool{}
-	for _, match := range pattern.FindAllStringSubmatch(mapping, -1) {
-		objects := match[1]
-		if boundary := strings.IndexAny(objects, ";]"); boundary >= 0 {
-			objects = objects[:boundary]
-		}
-		for _, token := range tokenPattern.FindAllString(objects, -1) {
-			if iri := resolveToken(token, prefixes); iri != "" {
-				result[iri] = true
-			}
-		}
-	}
-	return result
-}
-
-func (i ontologyIndex) search(query string, limit int) []ontologyEntity {
-	tokens := queryTokens(query)
-	matches := make([]ontologyEntity, 0, len(i.entities))
-	queryLower := strings.ToLower(query)
-	for _, entity := range i.entities {
-		haystack := strings.ToLower(entity.URI + " " + entity.Label + " " + entity.Definition)
-		score := 0
-		if entity.Label != "" && strings.Contains(queryLower, strings.ToLower(entity.Label)) {
-			score += 20
-		}
-		local := localName(entity.URI)
-		if local != "" && strings.Contains(queryLower, strings.ToLower(local)) {
-			score += 15
-		}
-		for _, token := range tokens {
-			if strings.Contains(haystack, token) {
-				score++
-			}
-		}
-		if score == 0 {
-			continue
-		}
-		entity.score = score
-		matches = append(matches, entity)
-	}
-	sort.SliceStable(matches, func(a, b int) bool {
-		if matches[a].score != matches[b].score {
-			return matches[a].score > matches[b].score
-		}
-		if matches[a].Mapped != matches[b].Mapped {
-			return matches[a].Mapped
-		}
-		return matches[a].URI < matches[b].URI
-	})
-	if len(matches) > limit {
-		matches = matches[:limit]
-	}
-	for index := range matches {
-		matches[index].score = 0
-	}
-	return matches
-}
-
-func (i ontologyIndex) isCustomIRI(iri string) bool {
-	for _, base := range i.customBases {
-		if strings.HasPrefix(iri, base) {
-			return true
-		}
-	}
-	return false
-}
-
-func (i ontologyIndex) isDeclaredBase(iri string) bool {
-	for _, base := range i.customBases {
-		if iri == base {
-			return true
-		}
-	}
-	return false
-}
 
 func parsePrefixes(content string) map[string]string {
 	result := map[string]string{}
@@ -1052,53 +879,6 @@ func parsePrefixes(content string) map[string]string {
 		result[prefix] = match[2]
 	}
 	return result
-}
-
-func turtleStatements(content string) []string {
-	statements := []string{}
-	var current strings.Builder
-	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || prefixPattern.MatchString(trimmed) {
-			continue
-		}
-		if current.Len() > 0 {
-			current.WriteByte(' ')
-		}
-		current.WriteString(trimmed)
-		if strings.HasSuffix(trimmed, ".") {
-			statements = append(statements, current.String())
-			current.Reset()
-		}
-	}
-	if strings.TrimSpace(current.String()) != "" {
-		statements = append(statements, current.String())
-	}
-	return statements
-}
-
-func ontologyKind(statement string) string {
-	lower := strings.ToLower(statement)
-	switch {
-	case strings.Contains(lower, " a owl:class"), strings.Contains(lower, " a rdfs:class"):
-		return "class"
-	case strings.Contains(lower, " a owl:datatypeproperty"):
-		return "datatype_property"
-	case strings.Contains(lower, " a owl:objectproperty"):
-		return "object_property"
-	case strings.Contains(lower, " a rdf:property"):
-		return "property"
-	default:
-		return ""
-	}
-}
-
-func firstToken(statement string) string {
-	fields := strings.Fields(statement)
-	if len(fields) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(fields[0])
 }
 
 func resolveToken(token string, prefixes map[string]string) string {
