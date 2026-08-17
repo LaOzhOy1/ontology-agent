@@ -16,10 +16,28 @@
     {
       "from": "risk_branch",
       "source_handle": "safe",
+      "to": "intent_classify"
+    },
+    {
+      "from": "intent_classify",
+      "to": "intent_branch"
+    },
+    {
+      "from": "intent_branch",
+      "source_handle": "query",
       "to": "entity_resolution"
     },
     {
+      "from": "intent_branch",
+      "source_handle": "general",
+      "to": "general_answer"
+    },
+    {
       "from": "danger",
+      "to": "result_merge"
+    },
+    {
+      "from": "general_answer",
       "to": "result_merge"
     },
     {
@@ -129,6 +147,87 @@
       "id": "danger",
       "position": {
         "x": 900,
+        "y": 80
+      },
+      "type": "code"
+    },
+    {
+      "agent_config": {
+        "input_mappings": [
+          {
+            "name": "user_input",
+            "selector": [
+              "sys",
+              "input"
+            ]
+          }
+        ],
+        "memory_config": {},
+        "model_id": "deepseek-v4-flash",
+        "provider": "deepseek",
+        "retry_config": {},
+        "structured_output": {
+          "enabled": true,
+          "schema": {
+            "properties": {
+              "intent": {
+                "type": "string"
+              }
+            },
+            "type": "map"
+          }
+        },
+        "system_prompt": "判断用户输入的意图。如果用户想查询某个企业的数据（注册资本、股东、经营状况、风险、分支机构等），输出 {\"intent\":\"query\"}。如果用户是闲聊、打招呼、问你有什么功能、问你是谁、或者输入不包含任何企业查询意图，输出 {\"intent\":\"general\"}。只输出 JSON，不要解释。",
+        "temperature": 0
+      },
+      "id": "intent_classify",
+      "position": {
+        "x": 900,
+        "y": 220
+      },
+      "type": "agent"
+    },
+    {
+      "id": "intent_branch",
+      "if_else_config": {
+        "cases": [
+          {
+            "conditions": [
+              {
+                "operator": "equals",
+                "selector": [
+                  "intent_classify",
+                  "structured_output",
+                  "intent"
+                ],
+                "value": "query"
+              }
+            ],
+            "id": "query"
+          }
+        ],
+        "else_case_id": "general",
+        "loop": {}
+      },
+      "position": {
+        "x": 1100,
+        "y": 220
+      },
+      "type": "if_else"
+    },
+    {
+      "code_config": {
+        "code": "function main() { return { answer: \"你好！我是 OntoAgent 企业数据查询助手，可以帮你查询以下企业信息：\\n\\n📋 **工商信息** — 企业名称、注册资本、成立日期、经营状态、法定代表人等\\n👥 **股东信息** — 股东名称、持股比例、出资方式等\\n🏢 **分支机构** — 分公司名称、地址、负责人等\\n⚖️ **法律风险** — 被执行信息、失信记录等\\n📊 **经营数据** — 财务指标、纳税信息等\\n\\n使用方式：直接告诉我企业名称和你想了解的信息，例如：\\n- 华为技术有限公司的注册资本是多少\\n- 看看腾讯的股东结构\\n- 阿里巴巴有没有失信记录\" }; }",
+        "language": "javascript",
+        "outputs": {
+          "answer": {
+            "type": "string"
+          }
+        }
+      },
+      "id": "general_answer",
+      "position": {
+        "x": 1300,
         "y": 80
       },
       "type": "code"
@@ -377,6 +476,10 @@
         "variables": [
           [
             "danger",
+            "answer"
+          ],
+          [
+            "general_answer",
             "answer"
           ],
           [
