@@ -10,6 +10,7 @@ import (
 
 	"ontofly/internal/ontology/model"
 	"ontofly/internal/ontology/service"
+	rulemodel "ontofly/internal/rule/model"
 )
 
 func TestHandlerIngestAndList(t *testing.T) {
@@ -49,6 +50,46 @@ func TestHandlerReturnsCompiledCapabilities(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"capability:test"`) {
 		t.Fatalf("response=%d %s", response.Code, response.Body.String())
 	}
+}
+
+func TestHandlerApplyRulesEnhancesCapabilities(t *testing.T) {
+	lister := &stubRuleLister{rules: []rulemodel.Rule{{
+		ID:         "rule-hide",
+		Name:       "hide test capability",
+		Type:       rulemodel.RuleTypeHideCapability,
+		Status:     rulemodel.RuleStatusActive,
+		TargetIRIs: []string{"http://example.com/onto#Test"},
+		TargetIDs:  []string{"capability:test"},
+	}}}
+	handler := New(&stubService{}, "secret").WithRuleLister(lister)
+
+	// Without the flag the raw catalog is returned.
+	plainRequest := httptest.NewRequest(http.MethodGet, "/ontologies/business/capabilities", nil)
+	plainRequest.Header.Set("X-API-Key", "secret")
+	plainResponse := httptest.NewRecorder()
+	handler.ServeHTTP(plainResponse, plainRequest)
+	if !strings.Contains(plainResponse.Body.String(), `"id":"capability:test"`) {
+		t.Fatalf("plain response=%d %s", plainResponse.Code, plainResponse.Body.String())
+	}
+
+	// With apply_rules=true the hide_capability rule removes the capability
+	// and the applied rule audit entry is present.
+	request := httptest.NewRequest(http.MethodGet, "/ontologies/business/capabilities?apply_rules=true", nil)
+	request.Header.Set("X-API-Key", "secret")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	body := response.Body.String()
+	if response.Code != http.StatusOK || strings.Contains(body, `"id":"capability:test"`) || !strings.Contains(body, `"rule_id":"rule-hide"`) {
+		t.Fatalf("enhanced response=%d %s", response.Code, body)
+	}
+}
+
+type stubRuleLister struct {
+	rules []rulemodel.Rule
+}
+
+func (s *stubRuleLister) ListActive(context.Context) ([]rulemodel.Rule, error) {
+	return s.rules, nil
 }
 
 type stubService struct {

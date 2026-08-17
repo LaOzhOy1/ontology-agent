@@ -10,6 +10,8 @@ import (
 
 	"ontofly/internal/ontology/model"
 	"ontofly/internal/ontology/service"
+	ruleengine "ontofly/internal/rule/engine"
+	rulemodel "ontofly/internal/rule/model"
 )
 
 type OntologyService interface {
@@ -20,13 +22,28 @@ type OntologyService interface {
 	GetCapabilities(ctx context.Context, namespace, ontologyID, version string) (*model.CapabilityCatalog, error)
 }
 
+// RuleLister is the minimal storage contract needed to preview the
+// rule-enhanced catalog. It is satisfied by *rule/repo.FileRepository.
+type RuleLister interface {
+	ListActive(ctx context.Context) ([]rulemodel.Rule, error)
+}
+
 type Handler struct {
-	service OntologyService
-	apiKey  string
+	service    OntologyService
+	apiKey     string
+	ruleLister RuleLister
 }
 
 func New(service OntologyService, apiKey string) *Handler {
 	return &Handler{service: service, apiKey: apiKey}
+}
+
+// WithRuleLister enables the management-console-only ?apply_rules=true
+// preview on the capabilities endpoints. When no lister is configured the
+// parameter is ignored and responses stay backward compatible.
+func (h *Handler) WithRuleLister(lister RuleLister) *Handler {
+	h.ruleLister = lister
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +158,12 @@ func (h *Handler) writeCapabilities(w http.ResponseWriter, r *http.Request, onto
 	if err != nil {
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
+	}
+	// ?apply_rules=true is a read-only preview for the management console
+	// (AC-9): the runtime's single rule entry point remains the workflow
+	// executor; this path never persists or mutates the stored catalog.
+	if query.Get("apply_rules") == "true" && h.ruleLister != nil {
+		catalog = ruleengine.EnhanceCatalog(r.Context(), catalog, h.ruleLister)
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"capabilities": catalog})
 }

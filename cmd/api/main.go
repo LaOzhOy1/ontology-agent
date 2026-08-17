@@ -174,7 +174,7 @@ func main() {
 	modelHandler := modelprovider.NewModelHandler(config.APIKey, providerRegistry)
 	uiCatalogHandler := uicatalog.NewHandler(config.APIKey, uiCatalog)
 	skillDebugHandler := skillhandler.New(skillService, config.APIKey)
-	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey)
+	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey).WithRuleLister(ruleRepo)
 	ruleHandler := rulehandler.New(ruleRepo, ontologyService, config.APIKey)
 	healthHandler := healthhandler.New(ontologyArtifacts)
 
