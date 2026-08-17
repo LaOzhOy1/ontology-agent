@@ -132,6 +132,10 @@ catalog.
   - 说明当前仅支持 RDFS `subClassOf` 传递闭包推理
   - 定义推理边界、性能考量和未来扩展路径
   - 必读：实现或扩展能力编译器推理逻辑前
+- 本体推理实现编码指南：[`docs/ontology-reasoning-implementation.md`](docs/ontology-reasoning-implementation.md)
+  - **面向工程师的实现指南**：代码模式、测试要求、常见陷阱
+  - 包含完整的代码示例和测试模板
+  - 必读：开始编码前
 - 本体标准支持边界：[`docs/ontology-standards.md`](docs/ontology-standards.md)
   - **核心定位**：OWL 2 QL 作为查询基线，RDFS/OWL 2 RL 确定性子集用于能力推导
   - 明确支持的 RDFS/OWL 2 QL/OWL 2 RL 特性范围
