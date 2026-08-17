@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	ontologymodel "ontofly/internal/ontology/model"
+	ontologyservice "ontofly/internal/ontology/service"
 	"ontofly/internal/skill/dto"
 	"ontofly/internal/skill/model"
 )
@@ -441,10 +442,18 @@ func (InspectOntologyHandler) Execute(ctx context.Context, arguments map[string]
 	}
 	limit := intArgument(arguments, "limit", 12)
 	limit = max(1, min(limit, 30))
-	if runtime.Capabilities == nil {
+	capabilities := runtime.Capabilities
+	if capabilities == nil && runtime.Ontology != nil && runtime.Mapping != nil {
+		compiled, err := ontologyservice.CompileCapabilityCatalog(runtime.Ontology.Content, runtime.Mapping.Content)
+		if err != nil {
+			return model.Result{}, fmt.Errorf("failed to compile debug ontology: %w", err)
+		}
+		capabilities = compiled
+	}
+	if capabilities == nil {
 		return model.Result{}, fmt.Errorf("the agent has no compiled capability catalog; ontology artifacts must go through the ingest+compilation pipeline")
 	}
-	return encodedResult(searchCapabilityCatalog(query, limit, runtime.Capabilities))
+	return encodedResult(searchCapabilityCatalog(query, limit, capabilities))
 }
 
 type capabilitySearchResult struct {

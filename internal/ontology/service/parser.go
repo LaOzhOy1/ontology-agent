@@ -12,14 +12,18 @@ import (
 const defaultIsMappedURI = "http://ontofly.dev/vocab/ontofly#isMapped"
 
 type parsedEntity struct {
-	URI          string
-	Kind         string
-	Label        string
-	Comment      string
-	Domains      []string
-	Ranges       []string
-	SuperClasses []string
-	Mapped       bool
+	URI                  string
+	Kind                 string
+	Label                string
+	Comment              string
+	Domains              []string
+	Ranges               []string
+	SuperClasses         []string
+	SuperProperties      []string
+	EquivalentClasses    []string
+	EquivalentProperties []string
+	InverseOf            string
+	Mapped               bool
 }
 
 type parsedOntology struct {
@@ -92,10 +96,14 @@ func parseAndSanitize(ontology, mapping, markerURI string) (parsedOntology, erro
 		}
 		entity := parsedEntity{
 			URI: uri, Kind: kind, Label: firstQuotedValue(labelValuePattern, statement),
-			Comment:      firstQuotedValue(commentValuePattern, statement),
-			Domains:      statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#domain"),
-			Ranges:       statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#range"),
-			SuperClasses: statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#subClassOf"),
+			Comment:              firstQuotedValue(commentValuePattern, statement),
+			Domains:              statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#domain"),
+			Ranges:               statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#range"),
+			SuperClasses:         statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#subClassOf"),
+			SuperProperties:      statementResourceValues(statement, prefixes, "http://www.w3.org/2000/01/rdf-schema#subPropertyOf"),
+			EquivalentClasses:    statementResourceValues(statement, prefixes, "http://www.w3.org/2002/07/owl#equivalentClass"),
+			EquivalentProperties: statementResourceValues(statement, prefixes, "http://www.w3.org/2002/07/owl#equivalentProperty"),
+			InverseOf:            firstStatementResource(statement, prefixes, "http://www.w3.org/2002/07/owl#inverseOf"),
 		}
 		if kind == "class" {
 			classCount++
@@ -518,6 +526,14 @@ func compactStrings(values []string) []string {
 		}
 	}
 	return result
+}
+
+func firstStatementResource(statement string, prefixes map[string]string, predicateURI string) string {
+	values := statementResourceValues(statement, prefixes, predicateURI)
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
 }
 
 func firstTurtleToken(statement string) string {

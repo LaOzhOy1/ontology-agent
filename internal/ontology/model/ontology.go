@@ -86,10 +86,14 @@ type SemanticTerm struct {
 	Kind         string   `json:"kind"`
 	Label        string   `json:"label,omitempty"`
 	Comment      string   `json:"comment,omitempty"`
-	Domains      []string `json:"domains,omitempty"`
-	Ranges       []string `json:"ranges,omitempty"`
-	SuperClasses []string `json:"super_classes,omitempty"`
-	Mapped       bool     `json:"mapped"`
+	Domains              []string `json:"domains,omitempty"`
+	Ranges               []string `json:"ranges,omitempty"`
+	SuperClasses         []string `json:"super_classes,omitempty"`
+	SuperProperties      []string `json:"super_properties,omitempty"`
+	EquivalentClasses    []string `json:"equivalent_classes,omitempty"`
+	EquivalentProperties []string `json:"equivalent_properties,omitempty"`
+	InverseOf            string   `json:"inverse_of,omitempty"`
+	Mapped               bool     `json:"mapped"`
 }
 
 // MappingBinding is one normalized R2RML predicate-object binding. Class-only
@@ -124,6 +128,8 @@ type QueryPath struct {
 	ParentTriplesMap string          `json:"parent_triples_map"`
 	JoinConditions   []JoinCondition `json:"join_conditions"`
 	Verified         bool            `json:"verified"`
+	Direction        string          `json:"direction,omitempty"`
+	InverseOf        string          `json:"inverse_of,omitempty"`
 	Issues           []string        `json:"issues,omitempty"`
 }
 

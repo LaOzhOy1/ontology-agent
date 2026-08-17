@@ -108,11 +108,12 @@ OntoFly Semantic Profile 1.0
 
 - ✅ `subClassOf` 传递
 - ✅ `subPropertyOf` 传递
-- ✅ 类型沿父类传递
-- ✅ domain/range 的查询适用关系
+- ✅ `owl:equivalentClass` / `owl:equivalentProperty` 归一化为双向 subClassOf / subPropertyOf
+- ✅ `owl:inverseOf` 反向路径推导
+- ✅ domain/range 的查询适用关系（含父属性继承）
 - ✅ 属性语义沿父属性向上匹配
 
-**注意**：domain/range 推导用于内部适用性和校验，不应擅自改写原本体。
+**注意**：domain/range 推导用于内部适用性和校验，不应擅自改写原本体。实例级类型推导（如 rdfs2/rdfs3）不在当前范围内。
 
 ### OWL 2 QL 支持范围
 
@@ -123,9 +124,9 @@ OntoFly Semantic Profile 1.0
 | `owl:Class` | ✅ 支持 | 类声明 |
 | `owl:ObjectProperty` | ✅ 支持 | 对象属性声明 |
 | `owl:DatatypeProperty` | ✅ 支持 | 数据属性声明 |
-| `owl:equivalentClass` | ⚠️ 部分支持 | 仅命名类 |
-| `owl:equivalentProperty` | ⚠️ 部分支持 | 仅命名属性 |
-| `owl:inverseOf` | ✅ 支持 | 反向属性 |
+| `owl:equivalentClass` | ✅ 支持 | 命名类，归一化为双向 subClassOf |
+| `owl:equivalentProperty` | ✅ 支持 | 命名属性，归一化为双向 subPropertyOf |
+| `owl:inverseOf` | ✅ 支持 | 反向属性，推导反向 QueryPath |
 | `owl:disjointWith` | ⚠️ 部分支持 | 冲突检测 |
 | 简单命名类层次 | ✅ 支持 | |
 | 简单对象属性 domain/range | ✅ 支持 | |
@@ -143,18 +144,18 @@ OntoFly Semantic Profile 1.0
 
 **首批实现规则**（名称对齐 W3C OWL 2 RL/RDF Rules）：
 
-| 规则类别 | 规则名 | 我们的用途 | 优先级 |
-|---------|--------|-----------|--------|
-| **Schema** | `scm-sco` | subClassOf 传递 | 高 |
-| **Schema** | `scm-spo` | subPropertyOf 传递 | 高 |
-| **Schema** | `scm-eqc1/2` | 等价类转双向子类 | 中 |
-| **Schema** | `scm-eqp1/2` | 等价属性转双向子属性 | 中 |
-| **Property** | `prp-inv1/2` | inverse property 路径 | 中 |
-| **Property** | `prp-dom` | 属性 domain 校验和适用性 | 高 |
-| **Property** | `prp-rng` | 属性 range 校验和适用性 | 高 |
-| **Class** | `cax-sco` | 实例类型沿类层次传递 | 低 |
-| **Property** | `prp-spo1` | 子属性事实向父属性传递 | 低 |
-| **Class** | `cax-dw` | disjoint class 冲突检测 | 低 |
+| 规则类别 | 规则名 | 我们的用途 | 优先级 | 状态 |
+|---------|--------|-----------|--------|------|
+| **Schema** | `scm-sco` | subClassOf 传递 | 高 | 已实现 |
+| **Schema** | `scm-spo` | subPropertyOf 传递 | 高 | 已实现 |
+| **Schema** | `scm-eqc1/2` | 等价类转双向子类 | 中 | 已实现 |
+| **Schema** | `scm-eqp1/2` | 等价属性转双向子属性 | 中 | 已实现 |
+| **Property** | `prp-inv1/2` | inverse property 路径 | 中 | 已实现 |
+| **Property** | `prp-dom` | 属性 domain 校验和适用性 | 高 | 已实现 |
+| **Property** | `prp-rng` | 属性 range 校验和适用性 | 高 | 已实现 |
+| **Class** | `cax-sco` | 实例类型沿类层次传递 | 低 | 未实现 |
+| **Property** | `prp-spo1` | 子属性事实向父属性传递 | 低 | 未实现 |
+| **Class** | `cax-dw` | disjoint class 冲突检测 | 低 | 未实现 |
 
 **实现策略**：
 

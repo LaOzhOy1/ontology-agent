@@ -36,13 +36,29 @@ type compiledTriplesMap struct {
 	bindings        []model.MappingBinding
 }
 
+// CompileCapabilityCatalog is the exported entry point used by debug and fallback
+// paths that need to compile raw ontology+R2RML text on demand. Most production
+// flows should use the cached catalog produced by Service.Ingest instead.
+func CompileCapabilityCatalog(ontology, mapping string) (*model.CapabilityCatalog, error) {
+	parsed, err := parseAndSanitize(ontology, mapping, defaultIsMappedURI)
+	if err != nil {
+		return nil, fmt.Errorf("sanitize ontology: %w", err)
+	}
+	ontologySHA := sha256String(parsed.Sanitized)
+	mappingSHA := sha256String(mapping)
+	return compileCapabilityCatalog("default", "debug", "1", ontologySHA, mappingSHA, mapping, parsed)
+}
+
 // compileCapabilityCatalog transforms an ontology+R2RML pair into a deterministic,
 // verified catalog of query capabilities and paths. This is the ONLY place where
 // ontology reasoning happens; the result is cached and used at runtime without re-inference.
 //
 // Reasoning scope:
 //   - RDFS subClassOf transitive closure (for domain/range validation)
-//   - Does NOT perform full OWL reasoning (equivalentClass, propertyChain, etc.)
+//   - RDFS subPropertyOf transitive closure (for domain/range inheritance)
+//   - owl:equivalentClass / owl:equivalentProperty normalization to bidirectional subClassOf/subPropertyOf
+//   - owl:inverseOf derived inverse query paths
+//   - Does NOT perform full OWL reasoning (propertyChain, sameAs, etc.)
 //   - See docs/ontology-reasoning.md for supported rules and extension guidelines
 //
 // Output guarantees:
@@ -67,11 +83,21 @@ func compileCapabilityCatalog(
 	for _, entity := range parsed.Entities {
 		term := model.SemanticTerm{
 			URI: entity.URI, Kind: entity.Kind, Label: entity.Label, Comment: entity.Comment,
-			Domains: append([]string(nil), entity.Domains...), Ranges: append([]string(nil), entity.Ranges...),
-			SuperClasses: append([]string(nil), entity.SuperClasses...), Mapped: entity.Mapped,
+			Domains:              append([]string(nil), entity.Domains...),
+			Ranges:               append([]string(nil), entity.Ranges...),
+			SuperClasses:         append([]string(nil), entity.SuperClasses...),
+			SuperProperties:      append([]string(nil), entity.SuperProperties...),
+			EquivalentClasses:    append([]string(nil), entity.EquivalentClasses...),
+			EquivalentProperties: append([]string(nil), entity.EquivalentProperties...),
+			InverseOf:            entity.InverseOf,
+			Mapped:               entity.Mapped,
 		}
 		terms = append(terms, term)
 		termByURI[term.URI] = term
+	}
+	termByURI = expandEquivalents(termByURI)
+	for index := range terms {
+		terms[index] = termByURI[terms[index].URI]
 	}
 	sort.Slice(terms, func(i, j int) bool { return terms[i].URI < terms[j].URI })
 
@@ -97,10 +123,12 @@ func compileCapabilityCatalog(
 					if !predicateKnown || !predicate.Mapped {
 						issues = append(issues, "predicate is not a mapped ontology term")
 					}
-					if !classMatchesAnyDomain(fromClass, predicate.Domains, termByURI) {
+					domains := effectiveDomains(binding.PredicateURI, termByURI)
+					ranges := effectiveRanges(binding.PredicateURI, termByURI)
+					if !classMatchesAnyDomain(fromClass, domains, termByURI) {
 						issues = append(issues, "source class does not satisfy predicate domain")
 					}
-					if !classMatchesAnyRange(toClass, predicate.Ranges, termByURI) {
+					if !classMatchesAnyRange(toClass, ranges, termByURI) {
 						issues = append(issues, "target class does not satisfy predicate range")
 					}
 					if len(binding.JoinConditions) == 0 {
@@ -111,9 +139,31 @@ func compileCapabilityCatalog(
 						ID: pathID, PredicateURI: binding.PredicateURI, FromClassURI: fromClass, ToClassURI: toClass,
 						TriplesMapID: triplesMap.id, ParentTriplesMap: binding.ParentTriplesMap,
 						JoinConditions: append([]model.JoinCondition(nil), binding.JoinConditions...),
-						Verified:       len(issues) == 0, Issues: issues,
+						Verified:       len(issues) == 0, Direction: "forward", Issues: issues,
 					})
 					pathIDsByTriplesMap[triplesMap.id] = append(pathIDsByTriplesMap[triplesMap.id], pathID)
+
+					for _, inversePred := range inversePredicates(binding.PredicateURI, termByURI) {
+						if _, inverseKnown := termByURI[inversePred]; !inverseKnown {
+							continue
+						}
+						inverseIssues := []string{}
+						if !classMatchesAnyDomain(toClass, effectiveDomains(inversePred, termByURI), termByURI) {
+							inverseIssues = append(inverseIssues, "inverse predicate domain does not match target class")
+						}
+						if !classMatchesAnyRange(fromClass, effectiveRanges(inversePred, termByURI), termByURI) {
+							inverseIssues = append(inverseIssues, "inverse predicate range does not match source class")
+						}
+						inversePathID := stableID("path", strings.Join([]string{binding.ParentTriplesMap, inversePred, triplesMap.id, toClass, fromClass}, "\x00"))
+						paths = append(paths, model.QueryPath{
+							ID: inversePathID, PredicateURI: inversePred, FromClassURI: toClass, ToClassURI: fromClass,
+							TriplesMapID: binding.ParentTriplesMap, ParentTriplesMap: triplesMap.id,
+							JoinConditions: swapJoinConditions(binding.JoinConditions),
+							Verified:       len(inverseIssues) == 0, Direction: "inverse", InverseOf: binding.PredicateURI,
+							Issues:         inverseIssues,
+						})
+						pathIDsByTriplesMap[binding.ParentTriplesMap] = append(pathIDsByTriplesMap[binding.ParentTriplesMap], inversePathID)
+					}
 				}
 			}
 		}
@@ -142,7 +192,7 @@ func compileCapabilityCatalog(
 					issues = append(issues, "projection "+binding.PredicateURI+" is not a mapped ontology property")
 					continue
 				}
-				if !classMatchesAnyDomain(classURI, predicate.Domains, termByURI) {
+				if !classMatchesAnyDomain(classURI, effectiveDomains(binding.PredicateURI, termByURI), termByURI) {
 					domainRangeValid = false
 					issues = append(issues, "projection "+binding.PredicateURI+" does not match subject domain")
 					continue
@@ -468,11 +518,11 @@ func classMatchesAnyRange(classURI string, ranges []string, terms map[string]mod
 // Supported inference rules:
 //   - rdfs:subClassOf transitivity (rdfs11): A→B→C implies A→C
 //   - Cycle detection via visited map (prevents infinite loops)
+//   - owl:equivalentClass is normalized to bidirectional subClassOf before this function is called
 //
 // NOT supported (by design):
-//   - owl:equivalentClass / owl:sameAs (class/instance equivalence)
-//   - rdfs:subPropertyOf (property hierarchy)
-//   - owl:inverseOf, owl:TransitiveProperty, owl:SymmetricProperty
+//   - owl:sameAs (instance equivalence)
+//   - owl:TransitiveProperty, owl:SymmetricProperty
 //   - owl:propertyChainAxiom (multi-hop reasoning)
 //   - Cardinality restrictions, disjoint classes, etc.
 //
@@ -487,12 +537,203 @@ func classIsOrExtends(classURI, target string, terms map[string]model.SemanticTe
 		return false
 	}
 	visited[classURI] = true
-	for _, parent := range terms[classURI].SuperClasses {
+	term, ok := terms[classURI]
+	if !ok {
+		return false
+	}
+	for _, parent := range term.SuperClasses {
 		if classIsOrExtends(parent, target, terms, visited) {
 			return true
 		}
 	}
 	return false
+}
+
+// propertyIsOrExtends implements RDFS subPropertyOf transitive closure.
+// It mirrors classIsOrExtends for property hierarchies (rdfs5/rdfs7).
+func propertyIsOrExtends(propURI, target string, terms map[string]model.SemanticTerm, visited map[string]bool) bool {
+	if propURI == target {
+		return true
+	}
+	if visited[propURI] {
+		return false
+	}
+	visited[propURI] = true
+	term, ok := terms[propURI]
+	if !ok {
+		return false
+	}
+	for _, parent := range term.SuperProperties {
+		if propertyIsOrExtends(parent, target, terms, visited) {
+			return true
+		}
+	}
+	return false
+}
+
+// propertyMatchesAnyExpected returns true when propURI is the same as, or a
+// sub-property of, one of the expected predicates. An empty expected list means
+// no constraint.
+func propertyMatchesAnyExpected(propURI string, expected []string, terms map[string]model.SemanticTerm) bool {
+	if len(expected) == 0 {
+		return true
+	}
+	for _, exp := range expected {
+		if propertyIsOrExtends(propURI, exp, terms, map[string]bool{}) {
+			return true
+		}
+	}
+	return false
+}
+
+// expandEquivalents normalizes owl:equivalentClass and owl:equivalentProperty
+// into bidirectional rdfs:subClassOf / rdfs:subPropertyOf edges (OWL 2 RL rules
+// scm-eqc1/2 and scm-eqp1/2). This lets the existing transitive closure
+// functions handle equivalence without extra code paths.
+func expandEquivalents(terms map[string]model.SemanticTerm) map[string]model.SemanticTerm {
+	result := make(map[string]model.SemanticTerm, len(terms))
+	for uri, term := range terms {
+		result[uri] = term
+	}
+	for uri, term := range result {
+		for _, equiv := range term.EquivalentClasses {
+			if equiv == "" || equiv == uri {
+				continue
+			}
+			if other, ok := result[equiv]; ok {
+				other.SuperClasses = appendUnique(other.SuperClasses, uri)
+				result[equiv] = other
+				term.SuperClasses = appendUnique(term.SuperClasses, equiv)
+			}
+		}
+		for _, equiv := range term.EquivalentProperties {
+			if equiv == "" || equiv == uri {
+				continue
+			}
+			if other, ok := result[equiv]; ok {
+				other.SuperProperties = appendUnique(other.SuperProperties, uri)
+				result[equiv] = other
+				term.SuperProperties = appendUnique(term.SuperProperties, equiv)
+			}
+		}
+		result[uri] = term
+	}
+	return result
+}
+
+func appendUnique(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+// effectiveDomains returns the union of domains declared on propURI and on all
+// super-properties reachable via rdfs:subPropertyOf. Equivalence is already
+// normalized into bidirectional subPropertyOf by expandEquivalents.
+func effectiveDomains(propURI string, terms map[string]model.SemanticTerm) []string {
+	seen := map[string]bool{}
+	var collect func(string, map[string]bool)
+	collect = func(uri string, visited map[string]bool) {
+		if visited[uri] {
+			return
+		}
+		visited[uri] = true
+		term, ok := terms[uri]
+		if !ok {
+			return
+		}
+		for _, domain := range term.Domains {
+			if !seen[domain] {
+				seen[domain] = true
+			}
+		}
+		for _, parent := range term.SuperProperties {
+			collect(parent, visited)
+		}
+	}
+	collect(propURI, map[string]bool{})
+	if len(seen) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(seen))
+	for domain := range seen {
+		result = append(result, domain)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// effectiveRanges is the range-side counterpart of effectiveDomains.
+func effectiveRanges(propURI string, terms map[string]model.SemanticTerm) []string {
+	seen := map[string]bool{}
+	var collect func(string, map[string]bool)
+	collect = func(uri string, visited map[string]bool) {
+		if visited[uri] {
+			return
+		}
+		visited[uri] = true
+		term, ok := terms[uri]
+		if !ok {
+			return
+		}
+		for _, rng := range term.Ranges {
+			if !seen[rng] {
+				seen[rng] = true
+			}
+		}
+		for _, parent := range term.SuperProperties {
+			collect(parent, visited)
+		}
+	}
+	collect(propURI, map[string]bool{})
+	if len(seen) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(seen))
+	for rng := range seen {
+		result = append(result, rng)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// inversePredicates returns the declared inverse(s) of propURI, either from the
+// term's own owl:inverseOf or from another term that declares propURI as its
+// inverse.
+func inversePredicates(propURI string, terms map[string]model.SemanticTerm) []string {
+	term, ok := terms[propURI]
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	if term.InverseOf != "" {
+		seen[term.InverseOf] = true
+	}
+	for otherURI, otherTerm := range terms {
+		if otherTerm.InverseOf == propURI {
+			seen[otherURI] = true
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(seen))
+	for uri := range seen {
+		result = append(result, uri)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func swapJoinConditions(conditions []model.JoinCondition) []model.JoinCondition {
+	result := make([]model.JoinCondition, 0, len(conditions))
+	for _, condition := range conditions {
+		result = append(result, model.JoinCondition{ChildColumn: condition.ParentColumn, ParentColumn: condition.ChildColumn})
+	}
+	return result
 }
 
 func compactSortedStrings(values []string) []string {

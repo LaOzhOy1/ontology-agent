@@ -3,6 +3,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -26,9 +28,23 @@ func main() {
 	if *ontologyPath == "" || *mappingPath == "" {
 		fatalf("both -ontology and -mapping are required (used only to verify paths exist)")
 	}
-	_ = mustRead(*ontologyPath) // Verify file exists
-	_ = mustRead(*mappingPath)  // Verify file exists
+	ontologyBytes := mustRead(*ontologyPath)
+	mappingBytes := mustRead(*mappingPath)
+	ontologySHA256 := sha256String(string(ontologyBytes))
+	mappingSHA256 := sha256String(string(mappingBytes))
 	definition := model.AgentDefinition{
+		OntologyFile: &model.TTLFile{
+			FileName:  filepath.Base(*ontologyPath),
+			MediaType: "text/turtle",
+			Content:   string(ontologyBytes),
+			SHA256:    ontologySHA256,
+		},
+		MappingFile: &model.TTLFile{
+			FileName:  filepath.Base(*mappingPath),
+			MediaType: "text/turtle",
+			Content:   string(mappingBytes),
+			SHA256:    mappingSHA256,
+		},
 		ID:                "default-data-query-agent",
 		Viewport:          &model.Viewport{X: 80, Y: 160, Zoom: 1},
 		SemanticBundleRef: &model.SemanticBundleReference{BundleID: "ontobiz-enterprise-query", Version: "1"},
@@ -77,4 +93,9 @@ func mustRead(path string) []byte {
 func fatalf(format string, arguments ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", arguments...)
 	os.Exit(1)
+}
+
+func sha256String(value string) string {
+	digest := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(digest[:])
 }
