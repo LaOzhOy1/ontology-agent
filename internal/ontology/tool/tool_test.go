@@ -10,6 +10,7 @@ import (
 
 	ontologymodel "ontofly/internal/ontology/model"
 	ontologyquery "ontofly/internal/ontology/query"
+	"ontofly/internal/requestidentity"
 	rulemodel "ontofly/internal/rule/model"
 )
 
@@ -182,6 +183,11 @@ func TestExecuteSPARQLValidatesThenExecutes(t *testing.T) {
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/sparql-query" {
 			t.Fatalf("unexpected request: %s %s", r.Method, r.Header.Get("Content-Type"))
 		}
+		if r.Header.Get(requestidentity.HeaderUsername) != "ada" ||
+			r.Header.Get(requestidentity.HeaderToken) != "user-token" {
+			t.Fatalf("request identity headers = %q / %q",
+				r.Header.Get(requestidentity.HeaderUsername), r.Header.Get(requestidentity.HeaderToken))
+		}
 		w.Header().Set("Content-Type", "application/sparql-results+json")
 		_, _ = w.Write([]byte(`{"head":{"vars":["name"]},"results":{"bindings":[{"name":{"type":"literal","value":"测试企业"}}]}}`))
 	}))
@@ -189,7 +195,8 @@ func TestExecuteSPARQLValidatesThenExecutes(t *testing.T) {
 
 	ontop := ontologyquery.NewOntopClient(ontologyquery.OntopConfig{BaseURL: server.URL, QueryPath: "/sparql", HTTPClient: server.Client()})
 	tool := NewExecuteSPARQLTool(Deps{Loader: fakeLoader{catalog: testCatalog()}, Ontop: ontop})
-	result, err := tool.Call(context.Background(), map[string]any{
+	ctx := requestidentity.WithContext(context.Background(), requestidentity.Identity{Username: "ada", Token: "user-token"})
+	result, err := tool.Call(ctx, map[string]any{
 		"ontology_id": "enterprise", "sparql": validEnterpriseQuery, "capability_id": "capability:enterprise",
 	})
 	if err != nil {

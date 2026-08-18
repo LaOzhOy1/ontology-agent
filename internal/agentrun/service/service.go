@@ -413,22 +413,23 @@ func schemaPropertyNames(schema map[string]any) map[string]bool {
 // win, and only parameters the target tool's schema declares are injected, so
 // unrelated MCP tools never receive ontology arguments.
 func injectOntologyBindingArgs(binding *dto.OntologyBinding, declared map[string]bool, args map[string]any) map[string]any {
+	result := make(map[string]any, len(args)+3)
+	for name, value := range args {
+		result[name] = value
+	}
 	if binding == nil || len(declared) == 0 {
-		return args
+		return result
 	}
-	if args == nil {
-		args = map[string]any{}
+	if _, exists := result["ontology_id"]; !exists && declared["ontology_id"] && binding.OntologyID != "" {
+		result["ontology_id"] = binding.OntologyID
 	}
-	if _, exists := args["ontology_id"]; !exists && declared["ontology_id"] && binding.OntologyID != "" {
-		args["ontology_id"] = binding.OntologyID
+	if _, exists := result["version"]; !exists && declared["version"] && binding.Version != "" {
+		result["version"] = binding.Version
 	}
-	if _, exists := args["version"]; !exists && declared["version"] && binding.Version != "" {
-		args["version"] = binding.Version
+	if _, exists := result["mapping_ids"]; !exists && declared["mapping_ids"] && len(binding.MappingIDs) > 0 {
+		result["mapping_ids"] = append([]string(nil), binding.MappingIDs...)
 	}
-	if _, exists := args["mapping_ids"]; !exists && declared["mapping_ids"] && len(binding.MappingIDs) > 0 {
-		args["mapping_ids"] = append([]string(nil), binding.MappingIDs...)
-	}
-	return args
+	return result
 }
 
 func toSkillRuntime(runtime dto.ToolRuntimeContext) skilldto.RuntimeContext {

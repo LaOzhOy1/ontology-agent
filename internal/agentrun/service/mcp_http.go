@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	"ontofly/internal/auth"
+	"ontofly/internal/requestidentity"
 )
 
 // defaultHTTPTimeoutMS bounds one HTTP MCP call when the config does not set
@@ -61,6 +65,11 @@ func (t *httpTransport) Call(ctx context.Context, method string, params any) (js
 	if t.apiKey != "" {
 		request.Header.Set("X-API-Key", t.apiKey)
 	}
+	if method == "tools/call" {
+		if err := attachRequestIdentity(ctx, request.Header); err != nil {
+			return nil, err
+		}
+	}
 	response, err := t.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("post jsonrpc request: %w", err)
@@ -84,6 +93,21 @@ func (t *httpTransport) Call(ctx context.Context, method string, params any) (js
 		return nil, fmt.Errorf("jsonrpc error %d: %s", rpcResponse.Error.Code, rpcResponse.Error.Message)
 	}
 	return rpcResponse.Result, nil
+}
+
+func attachRequestIdentity(ctx context.Context, headers http.Header) error {
+	user := auth.UserFromContext(ctx)
+	if user == nil {
+		return nil
+	}
+	username := strings.TrimSpace(user.Username)
+	token := strings.TrimSpace(user.RawToken)
+	if username == "" || token == "" {
+		return fmt.Errorf("authenticated user is missing preferred_username or bearer token")
+	}
+	headers.Set(requestidentity.HeaderUsername, username)
+	headers.Set(requestidentity.HeaderToken, token)
+	return nil
 }
 
 // Close releases idle HTTP connections; the transport owns no other resources.

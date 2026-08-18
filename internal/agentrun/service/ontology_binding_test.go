@@ -37,6 +37,22 @@ func TestInjectOntologyBindingArgsFillsDeclaredDefaults(t *testing.T) {
 	}
 }
 
+func TestInjectOntologyBindingArgsDoesNotMutateInput(t *testing.T) {
+	args := map[string]any{"question": "hi"}
+	result := injectOntologyBindingArgs(
+		&dto.OntologyBinding{OntologyID: "enterprise"},
+		map[string]bool{"ontology_id": true, "question": true},
+		args,
+	)
+	if _, exists := args["ontology_id"]; exists {
+		t.Fatalf("input args were mutated: %#v", args)
+	}
+	result["question"] = "changed"
+	if args["question"] != "hi" {
+		t.Fatalf("result aliases input args: input=%#v result=%#v", args, result)
+	}
+}
+
 func TestInjectOntologyBindingArgsDoesNotOverrideModelValues(t *testing.T) {
 	binding := &dto.OntologyBinding{OntologyID: "bound", Version: "1", MappingIDs: []string{"mapping-a"}}
 	declared := map[string]bool{"ontology_id": true, "version": true, "mapping_ids": true}

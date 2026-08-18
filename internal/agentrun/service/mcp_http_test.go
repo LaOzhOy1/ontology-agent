@@ -8,12 +8,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"ontofly/internal/auth"
+	"ontofly/internal/requestidentity"
 )
 
 // recordedRequest captures one HTTP call seen by the fake MCP server.
 type recordedRequest struct {
-	method string
-	apiKey string
+	method   string
+	apiKey   string
+	username string
+	token    string
+	params   any
 }
 
 // fakeMCPHandler answers JSON-RPC requests like a real MCP HTTP server and
@@ -30,7 +36,12 @@ func (h *fakeMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	h.requests = append(h.requests, recordedRequest{method: request.Method, apiKey: r.Header.Get("X-API-Key")})
+	h.requests = append(h.requests, recordedRequest{
+		method: request.Method, apiKey: r.Header.Get("X-API-Key"),
+		username: r.Header.Get(requestidentity.HeaderUsername),
+		token:    r.Header.Get(requestidentity.HeaderToken),
+		params:   request.Params,
+	})
 	h.mu.Unlock()
 
 	var result json.RawMessage
@@ -56,6 +67,12 @@ func (h *fakeMCPHandler) apiKeys() []string {
 		keys = append(keys, request.apiKey)
 	}
 	return keys
+}
+
+func (h *fakeMCPHandler) snapshot() []recordedRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]recordedRequest(nil), h.requests...)
 }
 
 func writeRPCResult(w http.ResponseWriter, id int64, result json.RawMessage) {
@@ -101,7 +118,8 @@ func TestMCPHTTPTransportFullFlow(t *testing.T) {
 		t.Fatalf("tools = %#v, want lookup_ontology", tools)
 	}
 
-	result, err := pool.CallTool(context.Background(), "ontology-service", "lookup_ontology", map[string]any{"q": "enterprise"})
+	ctx := auth.ContextWithUser(context.Background(), &auth.UserContext{Username: "ada", RawToken: "user-token"})
+	result, err := pool.CallTool(ctx, "ontology-service", "lookup_ontology", map[string]any{"q": "enterprise"})
 	if err != nil {
 		t.Fatalf("CallTool returned error: %v", err)
 	}
@@ -119,6 +137,36 @@ func TestMCPHTTPTransportFullFlow(t *testing.T) {
 		if key != "secret-key" {
 			t.Fatalf("X-API-Key = %q, want %q", key, "secret-key")
 		}
+	}
+	requests := handler.snapshot()
+	for _, request := range requests[:2] {
+		if request.username != "" || request.token != "" {
+			t.Fatalf("%s unexpectedly received user credentials", request.method)
+		}
+	}
+	call := requests[2]
+	if call.method != "tools/call" || call.username != "ada" || call.token != "user-token" {
+		t.Fatalf("tools/call headers = %#v", call)
+	}
+	params, _ := call.params.(map[string]any)
+	arguments, _ := params["arguments"].(map[string]any)
+	if _, exists := arguments["username"]; exists {
+		t.Fatalf("credentials leaked into tool arguments: %#v", arguments)
+	}
+	if _, exists := arguments["token"]; exists {
+		t.Fatalf("credentials leaked into tool arguments: %#v", arguments)
+	}
+}
+
+func TestMCPHTTPTransportRejectsIncompleteAuthenticatedIdentity(t *testing.T) {
+	transport, err := newHTTPTransport(MCPServerConfig{ID: "ontology-service", Transport: "http", URL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatalf("newHTTPTransport returned error: %v", err)
+	}
+	ctx := auth.ContextWithUser(context.Background(), &auth.UserContext{Username: "ada"})
+	if _, err := transport.Call(ctx, "tools/call", map[string]any{}); err == nil ||
+		!strings.Contains(err.Error(), "missing preferred_username or bearer token") {
+		t.Fatalf("Call error = %v", err)
 	}
 }
 

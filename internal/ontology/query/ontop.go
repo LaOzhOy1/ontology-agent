@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"ontofly/internal/requestidentity"
 )
 
 // OntopConfig contains the connection settings of one Ontop SPARQL endpoint.
@@ -59,6 +61,10 @@ func (c *OntopClient) Execute(ctx context.Context, sparql string) ([]string, []m
 	}
 	request.Header.Set("Accept", "application/sparql-results+json, application/json")
 	request.Header.Set("Content-Type", "application/sparql-query")
+	if identity, ok := requestidentity.FromContext(ctx); ok {
+		request.Header.Set(requestidentity.HeaderUsername, identity.Username)
+		request.Header.Set(requestidentity.HeaderToken, identity.Token)
+	}
 	if c.config.Token != "" {
 		request.Header.Set("Authorization", "Bearer "+c.config.Token)
 	} else if c.config.Username != "" {

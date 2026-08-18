@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"ontofly/internal/requestidentity"
 )
 
 type echoTool struct{}
@@ -18,6 +20,20 @@ func (echoTool) Definition() ToolDefinition {
 		Description: "echoes the text argument",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}, "required": []string{"text"}},
 	}
+}
+
+type identityTool struct {
+	identity requestidentity.Identity
+	ok       bool
+}
+
+func (t *identityTool) Definition() ToolDefinition {
+	return ToolDefinition{Name: "identity", InputSchema: map[string]any{"type": "object"}}
+}
+
+func (t *identityTool) Call(ctx context.Context, _ map[string]any) (any, error) {
+	t.identity, t.ok = requestidentity.FromContext(ctx)
+	return map[string]any{"ok": t.ok}, nil
 }
 
 func (echoTool) Call(_ context.Context, arguments map[string]any) (any, error) {
@@ -135,6 +151,37 @@ func TestAPIKeyGuard(t *testing.T) {
 	recorder, response := post(t, handler, "secret", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	if recorder.Code != http.StatusOK || response["result"] == nil {
 		t.Fatalf("authorized = %d %v", recorder.Code, response)
+	}
+}
+
+func TestToolCallReceivesRequestIdentityFromHeaders(t *testing.T) {
+	tool := &identityTool{}
+	handler := New("secret", tool)
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"identity","arguments":{}}}`,
+	))
+	request.Header.Set("X-API-Key", "secret")
+	request.Header.Set(requestidentity.HeaderUsername, "ada")
+	request.Header.Set(requestidentity.HeaderToken, "user-token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+	if !tool.ok || tool.identity.Username != "ada" || tool.identity.Token != "user-token" {
+		t.Fatalf("identity = %#v, ok = %v", tool.identity, tool.ok)
+	}
+}
+
+func TestHandlerRejectsPartialRequestIdentity(t *testing.T) {
+	handler := New("secret", echoTool{})
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	request.Header.Set("X-API-Key", "secret")
+	request.Header.Set(requestidentity.HeaderUsername, "ada")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body)
 	}
 }
 

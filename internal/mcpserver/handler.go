@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"ontofly/internal/requestidentity"
 )
 
 // ProtocolVersion is the MCP protocol revision this server speaks.
@@ -104,6 +106,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.apiKey != "" && r.Header.Get("X-API-Key") != h.apiKey {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
+	}
+	identity, hasIdentity, err := requestidentity.FromHeaders(r.Header)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if hasIdentity {
+		r = r.WithContext(requestidentity.WithContext(r.Context(), identity))
 	}
 	var request jsonRPCRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&request); err != nil {
