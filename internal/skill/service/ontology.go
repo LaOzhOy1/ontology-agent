@@ -269,16 +269,16 @@ func objectSchema(properties map[string]any, required ...string) map[string]any 
 
 // BuildEntityFiltersHandler maps entity names to deterministic SPARQL filter
 // conditions by scanning the compiled capability catalog for name-like
-// filterable projections. This removes the need for the LLM to guess which
-// field to use for filtering.
+// filterable projections. It returns available filter predicates WITHOUT
+// specifying which capability to use — that decision belongs to query_plan
+// which considers both filters and the user's data intent.
 type BuildEntityFiltersHandler struct{}
 
 type entityFilter struct {
-	CapabilityID string   `json:"capability_id"`
-	PredicateURI string   `json:"predicate_uri"`
-	PredicateName string  `json:"predicate_name"`
-	Operator     string   `json:"operator"`
-	Values       []string `json:"values"`
+	PredicateURI  string   `json:"predicate_uri"`
+	PredicateName string   `json:"predicate_name"`
+	Operator      string   `json:"operator"`
+	Values        []string `json:"values"`
 }
 
 func (BuildEntityFiltersHandler) Execute(_ context.Context, arguments map[string]any, runtime dto.RuntimeContext) (model.Result, error) {
@@ -299,6 +299,8 @@ func (BuildEntityFiltersHandler) Execute(_ context.Context, arguments map[string
 		return model.Result{}, fmt.Errorf("compiled capability catalog is required")
 	}
 
+	// Collect unique name-like predicates across all valid capabilities
+	seen := map[string]bool{}
 	filters := []entityFilter{}
 	for _, capability := range runtime.Capabilities.Capabilities {
 		if !capability.Verification.MappingValid || !capability.Verification.DomainRangeValid {
@@ -308,15 +310,14 @@ func (BuildEntityFiltersHandler) Execute(_ context.Context, arguments map[string
 			if !projection.Filterable {
 				continue
 			}
-			if isEntityNameProjection(projection.Name) {
+			if isEntityNameProjection(projection.Name) && !seen[projection.PredicateURI] {
+				seen[projection.PredicateURI] = true
 				filters = append(filters, entityFilter{
-					CapabilityID:  capability.ID,
 					PredicateURI:  projection.PredicateURI,
 					PredicateName: projection.Name,
 					Operator:      "eq",
 					Values:        entityNames,
 				})
-				break // one name projection per capability is enough
 			}
 		}
 	}
@@ -324,6 +325,7 @@ func (BuildEntityFiltersHandler) Execute(_ context.Context, arguments map[string
 	payload := map[string]any{
 		"filters":      filters,
 		"entity_names": entityNames,
+		"hint":         "Use the filter whose predicate_name exists in the capability you select based on the user's data intent. Prefer entity_name over entname variants.",
 	}
 	return encodedResult(payload)
 }

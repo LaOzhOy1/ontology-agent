@@ -80,7 +80,7 @@
       "id": "trigger",
       "position": {
         "x": 80,
-        "y": 220
+        "y": 300
       },
       "trigger_config": {
         "input_type": "string",
@@ -91,8 +91,8 @@
     {
       "id": "safety",
       "position": {
-        "x": 360,
-        "y": 220
+        "x": 380,
+        "y": 300
       },
       "tool_config": {
         "inputs": [
@@ -133,8 +133,8 @@
         "loop": {}
       },
       "position": {
-        "x": 640,
-        "y": 220
+        "x": 680,
+        "y": 300
       },
       "type": "if_else"
     },
@@ -150,8 +150,8 @@
       },
       "id": "danger",
       "position": {
-        "x": 900,
-        "y": 80
+        "x": 980,
+        "y": 100
       },
       "type": "code"
     },
@@ -186,8 +186,8 @@
       },
       "id": "intent_classify",
       "position": {
-        "x": 900,
-        "y": 220
+        "x": 980,
+        "y": 300
       },
       "type": "agent"
     },
@@ -214,8 +214,8 @@
         "loop": {}
       },
       "position": {
-        "x": 1100,
-        "y": 220
+        "x": 1280,
+        "y": 300
       },
       "type": "if_else"
     },
@@ -231,8 +231,8 @@
       },
       "id": "general_answer",
       "position": {
-        "x": 1300,
-        "y": 80
+        "x": 1580,
+        "y": 100
       },
       "type": "code"
     },
@@ -276,8 +276,8 @@
       },
       "id": "entity_resolution",
       "position": {
-        "x": 900,
-        "y": 300
+        "x": 1580,
+        "y": 500
       },
       "type": "agent"
     },
@@ -285,8 +285,8 @@
       "id": "build_filters",
       "type": "tool",
       "position": {
-        "x": 1050,
-        "y": 300
+        "x": 1880,
+        "y": 500
       },
       "tool_config": {
         "skill_id": "entity_filters",
@@ -307,8 +307,8 @@
     {
       "id": "semantic_context",
       "position": {
-        "x": 1180,
-        "y": 300
+        "x": 2180,
+        "y": 500
       },
       "tool_config": {
         "inputs": [
@@ -379,21 +379,21 @@
             "type": "map"
           }
         },
-        "system_prompt": "依据输入中的 question、filters 和 semantic_context 选择一个已编译查询能力，生成一个查询维度的只读 SPARQL；不执行查询。\n\n关键规则：\n1. filters 提供了确定性的过滤条件（capability_id、predicate_uri、predicate_name、values），必须原样使用它们构建 SPARQL FILTER 子句。例如 filters 给出 predicate_name=entity_name, values=[\"华为技术有限公司\"]，则生成 FILTER(?entity_name = \"华为技术有限公司\")。\n2. 优先选择 filters 中标注的 capability_id 对应的 capability。\n3. 绝对禁止自行猜测过滤字段，禁止使用 VALUES ?entity_id {...} 来过滤企业名称——entity_id 是数据库内部主键，不是企业名称。\n4. 只使用该能力的 subject_class_uri、projections 和 verified query_paths。禁止猜测 IRI 或 join。\n5. 如果用户问题过于宽泛（如\"这家公司怎么样\"），默认从以下维度切入：工商信息、股东、风险、经营状态、注册资本。\n\n输出 capability_id、purpose 和 sparql。SPARQL 必须使用 DISTINCT、LIMIT 不超过 50，禁止无过滤全表扫描。",
+        "system_prompt": "依据 question、filters 和 semantic_context 选择一个已编译查询能力，生成只读 SPARQL；不执行查询。\n\n关键规则：\n1. 先根据 question 的数据意图从 semantic_context.capabilities 中选择正确的 capability。例如用户问注册资本，就选包含 register_capital projection 的 capability，而不是选 RegistrationVerify。\n2. filters 提供了可用于过滤企业名称的谓词列表（predicate_name + values）。在你选定 capability 后，从 filters 中选择该 capability 的 projections 里存在的那个过滤字段。优先使用 entity_name，其次 entname_hy。\n3. 用选中的 filter 构建 FILTER 子句：FILTER(?entity_name = \"华为技术有限公司\")。绝对禁止使用 VALUES ?entity_id——entity_id 是数据库主键，不是名称。\n4. 只使用选中 capability 的 subject_class_uri、projections 和 verified query_paths。禁止猜测 IRI。\n5. 如果用户问题过于宽泛，默认从以下维度切入：工商信息、股东、风险、经营状态、注册资本。\n\n输出 capability_id、purpose 和 sparql。SPARQL 必须使用 DISTINCT、LIMIT 不超过 50。",
         "temperature": 0
       },
       "id": "query_plan",
       "position": {
-        "x": 1460,
-        "y": 300
+        "x": 2480,
+        "y": 500
       },
       "type": "agent"
     },
     {
       "id": "validate_query",
       "position": {
-        "x": 1740,
-        "y": 300
+        "x": 2780,
+        "y": 500
       },
       "tool_config": {
         "inputs": [
@@ -431,8 +431,8 @@
     {
       "id": "execute",
       "position": {
-        "x": 2020,
-        "y": 300
+        "x": 3080,
+        "y": 500
       },
       "tool_config": {
         "inputs": [
@@ -492,8 +492,8 @@
       },
       "id": "summarize",
       "position": {
-        "x": 2300,
-        "y": 300
+        "x": 3380,
+        "y": 500
       },
       "type": "agent"
     },
@@ -517,16 +517,16 @@
       },
       "id": "result_merge",
       "position": {
-        "x": 2580,
-        "y": 220
+        "x": 3680,
+        "y": 300
       },
       "type": "variable_aggregator"
     },
     {
       "id": "end",
       "position": {
-        "x": 2860,
-        "y": 220
+        "x": 3980,
+        "y": 300
       },
       "type": "end"
     }
