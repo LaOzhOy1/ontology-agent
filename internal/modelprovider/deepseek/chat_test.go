@@ -3,10 +3,14 @@ package deepseek
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"ontofly/internal/agentrun/dto"
 	"ontofly/internal/modelprovider"
@@ -442,5 +446,62 @@ func TestDeepSeekAdapterUsesOntoBizLLMEnvironment(t *testing.T) {
 	}
 	if adapter.DefaultModel() != "deepseek-v4-flash" {
 		t.Fatalf("default model = %q", adapter.DefaultModel())
+	}
+}
+
+func TestIdleWatchdogReaderExpiresSilentStream(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer func() { _ = writer.Close() }()
+	watchdog := newIdleWatchdogReader(reader, 100*time.Millisecond)
+	defer watchdog.Stop()
+
+	started := time.Now()
+	_, err := watchdog.Read(make([]byte, 16))
+	if !errors.Is(err, errStreamIdleTimeout) {
+		t.Fatalf("Read error = %v, want errStreamIdleTimeout", err)
+	}
+	if elapsed := time.Since(started); elapsed < 100*time.Millisecond || elapsed > 5*time.Second {
+		t.Fatalf("watchdog fired after %s, want close to 100ms", elapsed)
+	}
+}
+
+func TestIdleWatchdogReaderSurvivesActiveStream(t *testing.T) {
+	reader, writer := io.Pipe()
+	watchdog := newIdleWatchdogReader(reader, 200*time.Millisecond)
+	defer watchdog.Stop()
+	defer func() { _ = writer.Close() }()
+
+	go func() {
+		for i := 0; i < 10; i++ {
+			if _, err := writer.Write([]byte("x")); err != nil {
+				return
+			}
+			time.Sleep(40 * time.Millisecond)
+		}
+	}()
+
+	buffer := make([]byte, 1)
+	for i := 0; i < 10; i++ {
+		if _, err := watchdog.Read(buffer); err != nil {
+			t.Fatalf("Read %d returned error: %v", i, err)
+		}
+	}
+	watchdog.mu.Lock()
+	expired := watchdog.expired
+	watchdog.mu.Unlock()
+	if expired {
+		t.Fatal("watchdog expired on an active stream")
+	}
+}
+
+func TestDecodeOpenAIChatStreamReportsIdleTimeout(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer func() { _ = writer.Close() }()
+	watchdog := newIdleWatchdogReader(reader, 80*time.Millisecond)
+	defer watchdog.Stop()
+
+	_, err := decodeOpenAIChatStream(watchdog, nil)
+	if err == nil || !strings.Contains(err.Error(), "stream considered dead") {
+		t.Fatalf("decode error = %v, want idle-timeout message", err)
 	}
 }

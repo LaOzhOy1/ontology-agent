@@ -6,11 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"ontofly/internal/agentrun/dto"
@@ -24,10 +27,34 @@ type Adapter struct {
 	httpClient *http.Client
 }
 
+// streamIdleTimeout is the maximum silence tolerated on a streaming response:
+// if no SSE chunk arrives within this window the stream is considered dead.
+// Streaming responses have no total deadline because reasoning models can
+// legitimately stream for several minutes.
+const streamIdleTimeout = 120 * time.Second
+
+// NewHTTPClient returns the HTTP client used for DeepSeek chat requests. It
+// deliberately has no total Timeout: SSE streams stay open for the whole
+// completion and a whole-request deadline would kill long reasoning streams
+// mid-flight. Instead only connection setup and time-to-headers are bounded;
+// stream liveness is guarded by the idle watchdog in decodeOpenAIChatStream.
+func NewHTTPClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			ResponseHeaderTimeout: 30 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+		},
+	}
+}
+
 // New creates a DeepSeek adapter from a provider manifest.
 func New(manifest modelprovider.Manifest, httpClient *http.Client) (*Adapter, error) {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 60 * time.Second}
+		httpClient = NewHTTPClient()
 	}
 	base, err := modelprovider.NewBase(manifest)
 	if err != nil {
@@ -135,7 +162,89 @@ func (a *Adapter) doChat(
 		}
 		return &result, nil
 	}
-	return decodeOpenAIChatStream(response.Body, onTextDelta)
+	watchdog := newIdleWatchdogReader(response.Body, streamIdleTimeout)
+	defer watchdog.Stop()
+	return decodeOpenAIChatStream(watchdog, onTextDelta)
+}
+
+// errStreamIdleTimeout is returned by idleWatchdogReader reads after the
+// watchdog closed a silently stalled stream.
+var errStreamIdleTimeout = errors.New("stream idle timeout exceeded")
+
+// idleWatchdogReader wraps a streaming response body and closes it when no
+// bytes arrive for the configured idle timeout. SSE streams legitimately have
+// gaps between chunks, but a permanently silent connection (dead proxy, lost
+// FIN) must fail fast instead of blocking the tool loop forever.
+type idleWatchdogReader struct {
+	rc      io.ReadCloser
+	timeout time.Duration
+
+	mu           sync.Mutex
+	lastActivity time.Time
+	expired      bool
+	stop         chan struct{}
+	stopOnce     sync.Once
+}
+
+// newIdleWatchdogReader starts a watchdog over rc. Call Stop when reading is
+// done to release the watchdog goroutine.
+func newIdleWatchdogReader(rc io.ReadCloser, timeout time.Duration) *idleWatchdogReader {
+	watcher := &idleWatchdogReader{
+		rc:           rc,
+		timeout:      timeout,
+		lastActivity: time.Now(),
+		stop:         make(chan struct{}),
+	}
+	go watcher.run()
+	return watcher
+}
+
+func (w *idleWatchdogReader) run() {
+	interval := w.timeout / 10
+	if interval > time.Second {
+		interval = time.Second
+	}
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-w.stop:
+			return
+		case <-ticker.C:
+			w.mu.Lock()
+			idle := time.Since(w.lastActivity)
+			if idle >= w.timeout && !w.expired {
+				w.expired = true
+				_ = w.rc.Close()
+				w.mu.Unlock()
+				return
+			}
+			w.mu.Unlock()
+		}
+	}
+}
+
+func (w *idleWatchdogReader) Read(p []byte) (int, error) {
+	n, err := w.rc.Read(p)
+	w.mu.Lock()
+	if n > 0 {
+		w.lastActivity = time.Now()
+	}
+	expired := w.expired
+	w.mu.Unlock()
+	if err != nil && expired {
+		return n, errStreamIdleTimeout
+	}
+	return n, err
+}
+
+// Stop releases the watchdog goroutine. It does not close the underlying
+// stream; ownership of the body stays with the caller.
+func (w *idleWatchdogReader) Stop() {
+	w.stopOnce.Do(func() { close(w.stop) })
 }
 
 func validateCompletedFinishReason(reason string) error {
@@ -237,6 +346,9 @@ func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) 
 		}
 	}
 	if err := scanner.Err(); err != nil && !completed {
+		if errors.Is(err, errStreamIdleTimeout) {
+			return nil, fmt.Errorf("read deepseek stream: no data received within %s, stream considered dead", streamIdleTimeout)
+		}
 		return nil, fmt.Errorf("read deepseek stream: %w", err)
 	}
 	if !sawChoice {

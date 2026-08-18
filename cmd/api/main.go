@@ -415,7 +415,7 @@ func buildModelProviderRegistry(manifests []modelprovider.Manifest, demoMode boo
 		case "responses":
 			provider, err = openaiprovider.New(manifest, &http.Client{Timeout: 60 * time.Second})
 		case "chat_completions":
-			provider, err = deepseekprovider.New(manifest, &http.Client{Timeout: 60 * time.Second})
+			provider, err = deepseekprovider.New(manifest, deepseekprovider.NewHTTPClient())
 		default:
 			return nil, fmt.Errorf("provider %q uses unsupported adapter %q", manifest.ID, manifest.Adapter)
 		}
