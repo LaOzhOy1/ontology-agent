@@ -3,12 +3,15 @@ package registration
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -73,9 +76,40 @@ type Registrar struct {
 func NewRegistrar(config Config, log *logger.Logger) *Registrar {
 	return &Registrar{
 		config: config,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: registrationHTTPClient(),
 		log:    log,
 		sleep:  contextSleep,
+	}
+}
+
+// registrationHTTPClient builds an HTTP client that trusts the platform CA
+// when ALITASENSE_SSO_CA_FILE points to a PEM file. When
+// ALITASENSE_SSO_INSECURE is "true", TLS verification is skipped (dev only).
+func registrationHTTPClient() *http.Client {
+	insecure := strings.EqualFold(strings.TrimSpace(os.Getenv("ALITASENSE_SSO_INSECURE")), "true")
+	caFile := strings.TrimSpace(os.Getenv("ALITASENSE_SSO_CA_FILE"))
+
+	if !insecure && caFile == "" {
+		return &http.Client{Timeout: 10 * time.Second}
+	}
+
+	tlsConfig := &tls.Config{}
+	if insecure {
+		tlsConfig.InsecureSkipVerify = true
+	} else if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err == nil {
+			pool, poolErr := x509.SystemCertPool()
+			if poolErr != nil {
+				pool = x509.NewCertPool()
+			}
+			pool.AppendCertsFromPEM(pem)
+			tlsConfig.RootCAs = pool
+		}
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: tlsConfig},
 	}
 }
 

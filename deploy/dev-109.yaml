@@ -53,7 +53,7 @@ spec:
         fsGroup: 100
       initContainers:
         - name: prepare-data-directory
-          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-capabilities-20260814-3
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-alitasense-20260818-1
           command: ["/bin/sh", "-c", "mkdir -p /data/ontofly && chown 100:100 /data/ontofly"]
           securityContext:
             runAsUser: 0
@@ -62,7 +62,7 @@ spec:
               mountPath: /data
       containers:
         - name: api
-          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-capabilities-20260814-3
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-alitasense-20260818-1
           imagePullPolicy: Always
           envFrom:
             - secretRef:
@@ -87,25 +87,31 @@ spec:
               value: /data/ontofly/ontology-graphs
             - name: ONTOLOGY_VECTOR_STORE_PATH
               value: /data/ontofly/ontology-vectors.json
+            - name: ALITASENSE_ENABLED
+              value: "true"
+            - name: ALITASENSE_SSO_ENDPOINT
+              value: "https://alitasense-manager.dev-109.svc:8444/sso/applications"
+            - name: ALITASENSE_SSO_INSECURE
+              value: "true"
+            - name: ALITASENSE_MANAGER_ORIGIN
+              value: "https://alitasense-manager.dev-109.svc:8444"
+            - name: ALITASENSE_UPSTREAM_ORIGIN
+              value: "http://ontofly-web.dev-109.svc:80"
+            - name: ALITASENSE_SPEC_REVISION
+              value: "4"
           volumeMounts:
             - name: data
               mountPath: /data
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /_alitasense/v1/health
               port: http
-              httpHeaders:
-                - name: X-API-Key
-                  value: dev-api-key
             initialDelaySeconds: 2
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /_alitasense/v1/health
               port: http
-              httpHeaders:
-                - name: X-API-Key
-                  value: dev-api-key
             initialDelaySeconds: 10
             periodSeconds: 10
           resources:
@@ -159,7 +165,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: 10.12.0.78:5000/jewel-dev/ontofly-web:dev-109-capabilities-20260814-1
+          image: 10.12.0.78:5000/jewel-dev/ontofly-web:dev-109-alitasense-20260818-1
           imagePullPolicy: Always
           ports:
             - name: http

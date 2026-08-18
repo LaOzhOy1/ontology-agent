@@ -3,10 +3,13 @@ package auth
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -44,13 +47,45 @@ type JWKSCache struct {
 }
 
 // NewJWKSCache creates a cache for the given SSO endpoint with the default
-// TTL and HTTP client.
+// TTL and HTTP client. If ALITASENSE_SSO_CA_FILE is set, its contents are
+// appended to the system CA pool so self-signed dev certificates are trusted.
 func NewJWKSCache(ssoEndpoint string) *JWKSCache {
 	return &JWKSCache{
 		keysURL: strings.TrimSuffix(ssoEndpoint, "/") + "/keys",
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client:  ssoHTTPClient(),
 		ttl:     DefaultJWKSTTL,
 		keys:    map[string]ed25519.PublicKey{},
+	}
+}
+
+// ssoHTTPClient builds an HTTP client that trusts the platform CA when
+// ALITASENSE_SSO_CA_FILE points to a PEM file. When ALITASENSE_SSO_INSECURE
+// is "true", TLS certificate verification is skipped entirely (dev only).
+func ssoHTTPClient() *http.Client {
+	insecure := strings.EqualFold(strings.TrimSpace(os.Getenv("ALITASENSE_SSO_INSECURE")), "true")
+	caFile := strings.TrimSpace(os.Getenv("ALITASENSE_SSO_CA_FILE"))
+
+	if !insecure && caFile == "" {
+		return &http.Client{Timeout: 10 * time.Second}
+	}
+
+	tlsConfig := &tls.Config{}
+	if insecure {
+		tlsConfig.InsecureSkipVerify = true
+	} else if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err == nil {
+			pool, poolErr := x509.SystemCertPool()
+			if poolErr != nil {
+				pool = x509.NewCertPool()
+			}
+			pool.AppendCertsFromPEM(pem)
+			tlsConfig.RootCAs = pool
+		}
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: tlsConfig},
 	}
 }
 
