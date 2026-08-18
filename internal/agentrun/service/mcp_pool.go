@@ -18,7 +18,9 @@ type MCPPool struct {
 	clients map[string]*mcpClient
 }
 
-// NewMCPPool creates a pool over the given stdio server configs.
+// NewMCPPool creates a pool over the given server configs. Each config picks
+// its transport: "http" uses newHTTPTransport, anything else (including the
+// empty default) uses stdio.
 func NewMCPPool(configs []MCPServerConfig) *MCPPool {
 	byID := make(map[string]MCPServerConfig, len(configs))
 	for _, config := range configs {
@@ -28,6 +30,9 @@ func NewMCPPool(configs []MCPServerConfig) *MCPPool {
 		configs: byID,
 		clients: map[string]*mcpClient{},
 		factory: func(ctx context.Context, config MCPServerConfig) (mcpTransport, error) {
+			if config.Transport == "http" {
+				return newHTTPTransport(config)
+			}
 			return newStdioTransport(ctx, config)
 		},
 	}

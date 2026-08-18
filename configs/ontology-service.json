@@ -1,0 +1,25 @@
+{
+  "port": 8081,
+  "api_key": "ontology-dev-key",
+  "storage": {
+    "registry_path": "/tmp/ontofly-ontology-registry.json",
+    "artifact_dir": "/tmp/ontofly-ontology-artifacts",
+    "rule_dir": "/tmp/ontofly-rules",
+    "graph_dir": "/tmp/ontofly-ontology-graphs",
+    "vector_path": "/tmp/ontofly-ontology-vectors.json"
+  },
+  "ontop": {
+    "base_url": "${ONTOP_BASE_URL}",
+    "query_path": "/sparql",
+    "username": "${ONTOP_USERNAME}",
+    "password": "${ONTOP_PASSWORD}",
+    "timeout_seconds": 120
+  },
+  "embedding": {
+    "model_id": "text-embedding-3-small",
+    "provider": "openai",
+    "dimensions": 64
+  },
+  "graph_base_uri": "http://ontofly.dev/graphs",
+  "vector_index": "ontofly-ontology-embeddings"
+}

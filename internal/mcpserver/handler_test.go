@@ -1,0 +1,149 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+type echoTool struct{}
+
+func (echoTool) Definition() ToolDefinition {
+	return ToolDefinition{
+		Name:        "echo",
+		Description: "echoes the text argument",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}, "required": []string{"text"}},
+	}
+}
+
+func (echoTool) Call(_ context.Context, arguments map[string]any) (any, error) {
+	text, _ := arguments["text"].(string)
+	if text == "fail" {
+		return nil, fmt.Errorf("echo failed")
+	}
+	return map[string]any{"echo": text}, nil
+}
+
+func post(t *testing.T, handler http.Handler, apiKey string, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	if apiKey != "" {
+		request.Header.Set("X-API-Key", apiKey)
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	var decoded map[string]any
+	if recorder.Body.Len() > 0 {
+		if err := json.Unmarshal(recorder.Body.Bytes(), &decoded); err != nil {
+			t.Fatalf("response is not JSON: %v: %s", err, recorder.Body.String())
+		}
+	}
+	return recorder, decoded
+}
+
+func TestInitializeAndToolsList(t *testing.T) {
+	handler := New("", echoTool{})
+
+	_, initialize := post(t, handler, "", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	result, _ := initialize["result"].(map[string]any)
+	if result["protocolVersion"] != ProtocolVersion {
+		t.Fatalf("initialize = %v", initialize)
+	}
+	if _, ok := result["capabilities"].(map[string]any)["tools"]; !ok {
+		t.Fatalf("capabilities = %v", result["capabilities"])
+	}
+
+	_, list := post(t, handler, "", `{"jsonrpc":"2.0","id":"two","method":"tools/list","params":{}}`)
+	if list["id"] != "two" {
+		t.Fatalf("id echo = %v", list["id"])
+	}
+	tools, _ := list["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %v", tools)
+	}
+	tool := tools[0].(map[string]any)
+	if tool["name"] != "echo" || tool["inputSchema"].(map[string]any)["type"] != "object" {
+		t.Fatalf("tool definition = %v", tool)
+	}
+}
+
+func TestToolsCallResultShape(t *testing.T) {
+	handler := New("", echoTool{})
+	_, response := post(t, handler, "", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello"}}}`)
+	result, _ := response["result"].(map[string]any)
+	if result["isError"] != false {
+		t.Fatalf("result = %v", result)
+	}
+	content, _ := result["content"].([]any)
+	if len(content) != 1 {
+		t.Fatalf("content = %v", content)
+	}
+	block := content[0].(map[string]any)
+	if block["type"] != "text" || !strings.Contains(block["text"].(string), `"echo":"hello"`) {
+		t.Fatalf("block = %v", block)
+	}
+}
+
+func TestToolsCallErrorStaysInsideResult(t *testing.T) {
+	handler := New("", echoTool{})
+	recorder, response := post(t, handler, "", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"text":"fail"}}}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	if response["error"] != nil {
+		t.Fatalf("protocol error = %v", response["error"])
+	}
+	result, _ := response["result"].(map[string]any)
+	if result["isError"] != true {
+		t.Fatalf("result = %v", result)
+	}
+	content, _ := result["content"].([]any)
+	if !strings.Contains(content[0].(map[string]any)["text"].(string), "echo failed") {
+		t.Fatalf("content = %v", content)
+	}
+}
+
+func TestProtocolErrors(t *testing.T) {
+	handler := New("", echoTool{})
+
+	_, unknownMethod := post(t, handler, "", `{"jsonrpc":"2.0","id":5,"method":"resources/list"}`)
+	if unknownMethod["error"].(map[string]any)["code"].(float64) != codeMethodNotFound {
+		t.Fatalf("unknown method = %v", unknownMethod)
+	}
+
+	_, unknownTool := post(t, handler, "", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}}`)
+	if unknownTool["error"].(map[string]any)["code"].(float64) != codeInvalidParams {
+		t.Fatalf("unknown tool = %v", unknownTool)
+	}
+
+	recorder, badJSON := post(t, handler, "", `{not json`)
+	if recorder.Code != http.StatusOK || badJSON["error"].(map[string]any)["code"].(float64) != codeParseError {
+		t.Fatalf("bad json = %v %v", recorder.Code, badJSON)
+	}
+}
+
+func TestAPIKeyGuard(t *testing.T) {
+	handler := New("secret", echoTool{})
+	recorder, _ := post(t, handler, "", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("missing key status = %d", recorder.Code)
+	}
+	recorder, response := post(t, handler, "secret", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if recorder.Code != http.StatusOK || response["result"] == nil {
+		t.Fatalf("authorized = %d %v", recorder.Code, response)
+	}
+}
+
+func TestMethodNotAllowed(t *testing.T) {
+	handler := New("", echoTool{})
+	request := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+}

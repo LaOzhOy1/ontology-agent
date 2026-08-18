@@ -119,5 +119,28 @@
     {"id":"semantic_context","name":{"zh-CN":"语义上下文","en-US":"Semantic Context"},"description":{"zh-CN":"加载当前语义应用包中与问题相关的 mapped 概念、关系和约束。","en-US":"Loads mapped concepts, relations, and constraints relevant to the question."},"tools":[{"id":"get_semantic_context","name":{"zh-CN":"获取语义上下文","en-US":"Get semantic context"},"description":{"zh-CN":"按问题检索可查询的本体与映射能力。","en-US":"Retrieves queryable ontology and mapping capabilities."}}]},
     {"id":"semantic_query","name":{"zh-CN":"语义查询","en-US":"Semantic Query"},"description":{"zh-CN":"确定性校验并执行语义查询计划。","en-US":"Deterministically validates and executes semantic query plans."},"tools":[{"id":"validate_semantic_query","name":{"zh-CN":"校验语义查询","en-US":"Validate semantic query"},"description":{"zh-CN":"执行只读、安全和本体 IRI 校验。","en-US":"Validates read-only safety and ontology IRIs."}},{"id":"execute_semantic_query","name":{"zh-CN":"执行语义查询","en-US":"Execute semantic query"},"description":{"zh-CN":"通过 Ontop 执行受控查询。","en-US":"Executes a guarded query through Ontop."}}]}
   ],
-  "mcp_servers": []
+  "mcp_servers": [
+    {
+      "id": "ontology-service",
+      "name": { "zh-CN": "本体语义服务", "en-US": "Ontology Service" },
+      "description": { "zh-CN": "提供本体查询上下文、SPARQL 校验和执行能力。", "en-US": "Provides ontology query context, SPARQL validation and execution." },
+      "tools": [
+        {
+          "id": "get_query_context",
+          "name": { "zh-CN": "获取查询上下文", "en-US": "Get query context" },
+          "description": { "zh-CN": "根据问题检索可查询的本体能力和约束。", "en-US": "Retrieves queryable ontology capabilities and constraints." }
+        },
+        {
+          "id": "validate_sparql",
+          "name": { "zh-CN": "校验 SPARQL", "en-US": "Validate SPARQL" },
+          "description": { "zh-CN": "校验 SPARQL 是否符合能力白名单。", "en-US": "Validates SPARQL against capability allowlist." }
+        },
+        {
+          "id": "execute_sparql",
+          "name": { "zh-CN": "执行 SPARQL", "en-US": "Execute SPARQL" },
+          "description": { "zh-CN": "执行已校验的只读 SPARQL 查询。", "en-US": "Executes a validated read-only SPARQL query." }
+        }
+      ]
+    }
+  ]
 }

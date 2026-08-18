@@ -41,6 +41,10 @@ type MCPTools interface {
 type toolRoute struct {
 	mcp      bool
 	serverID string
+	// argNames holds the parameter names declared by the MCP tool's input
+	// schema, used to target ontology binding injection at tools that
+	// actually accept those arguments.
+	argNames map[string]bool
 }
 
 // Service dispatches agent node requests to provider adapters.
@@ -117,6 +121,7 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 	response, err := s.runToolLoop(
 		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
 		toSkillRuntime(request.ToolRuntime),
+		request.ToolRuntime.OntologyBinding,
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
 	)
@@ -159,6 +164,7 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 	response, err := s.runToolLoop(
 		ctx, adapter, request.RunID, request.NodeID, request.Config, messages, tools, routes,
 		toSkillRuntime(request.ToolRuntime),
+		request.ToolRuntime.OntologyBinding,
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
 	)
@@ -211,7 +217,7 @@ func (s *Service) boundTools(ctx context.Context, config dto.AgentConfig) ([]dto
 					Description: tool.Description,
 					Parameters:  tool.InputSchema,
 				})
-				routes[tool.Name] = toolRoute{mcp: true, serverID: serverID}
+				routes[tool.Name] = toolRoute{mcp: true, serverID: serverID, argNames: schemaPropertyNames(tool.InputSchema)}
 			}
 		}
 	}
@@ -232,6 +238,7 @@ func (s *Service) runToolLoop(
 	tools []dto.ToolDefinition,
 	routes map[string]toolRoute,
 	toolRuntime skilldto.RuntimeContext,
+	ontologyBinding *dto.OntologyBinding,
 	responseFormat *dto.ResponseFormat,
 	onTextDelta dto.TextDeltaHandler,
 	onTextReset dto.TextResetHandler,
@@ -310,7 +317,8 @@ func (s *Service) runToolLoop(
 			})
 
 			if route.mcp {
-				content, err := s.mcpTools.CallTool(ctx, route.serverID, toolCall.Name, toolCall.Arguments)
+				arguments := injectOntologyBindingArgs(ontologyBinding, route.argNames, toolCall.Arguments)
+				content, err := s.mcpTools.CallTool(ctx, route.serverID, toolCall.Name, arguments)
 				if err != nil {
 					return nil, err
 				}
@@ -384,6 +392,43 @@ func (s *Service) configWithSkillInstructions(ctx context.Context, config dto.Ag
 	}
 	config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n[Bound Skill Instructions]\n" + instructions
 	return config, nil
+}
+
+// schemaPropertyNames extracts the declared parameter names from an MCP
+// tool's JSON Schema input definition.
+func schemaPropertyNames(schema map[string]any) map[string]bool {
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok || len(properties) == 0 {
+		return nil
+	}
+	names := make(map[string]bool, len(properties))
+	for name := range properties {
+		names[name] = true
+	}
+	return names
+}
+
+// injectOntologyBindingArgs fills the Agent's ontology binding into an MCP
+// tool call as default arguments. Values already supplied by the model always
+// win, and only parameters the target tool's schema declares are injected, so
+// unrelated MCP tools never receive ontology arguments.
+func injectOntologyBindingArgs(binding *dto.OntologyBinding, declared map[string]bool, args map[string]any) map[string]any {
+	if binding == nil || len(declared) == 0 {
+		return args
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	if _, exists := args["ontology_id"]; !exists && declared["ontology_id"] && binding.OntologyID != "" {
+		args["ontology_id"] = binding.OntologyID
+	}
+	if _, exists := args["version"]; !exists && declared["version"] && binding.Version != "" {
+		args["version"] = binding.Version
+	}
+	if _, exists := args["mapping_ids"]; !exists && declared["mapping_ids"] && len(binding.MappingIDs) > 0 {
+		args["mapping_ids"] = append([]string(nil), binding.MappingIDs...)
+	}
+	return args
 }
 
 func toSkillRuntime(runtime dto.ToolRuntimeContext) skilldto.RuntimeContext {

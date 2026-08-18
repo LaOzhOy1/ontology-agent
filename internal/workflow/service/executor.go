@@ -1646,6 +1646,12 @@ func toAgentConfig(config agentdsldto.AgentConfig) agentrundto.AgentConfig {
 	}
 }
 
+// ontologyToolRuntime resolves the legacy skill-based ontology artifacts for
+// local tool handlers.
+//
+// Deprecated: the standalone ontology service path injects OntologyBinding
+// into MCP tool arguments instead; this function and its dependencies are
+// removed in Phase 5 once the MCP path is proven end to end.
 func (s *Service) ontologyToolRuntime(
 	ctx context.Context,
 	agentID string,
@@ -1659,6 +1665,13 @@ func (s *Service) ontologyToolRuntime(
 	if definition.SemanticBundleRef != nil {
 		runtime.SemanticBundleID = definition.SemanticBundleRef.BundleID
 		runtime.SemanticBundleVersion = definition.SemanticBundleRef.Version
+	}
+	if definition.OntologyBinding != nil {
+		runtime.OntologyBinding = &agentrundto.OntologyBinding{
+			OntologyID: definition.OntologyBinding.OntologyID,
+			Version:    definition.OntologyBinding.Version,
+			MappingIDs: append([]string(nil), definition.OntologyBinding.MappingIDs...),
+		}
 	}
 	if definition.OntologyRef != nil {
 		if s.ontologyArtifacts == nil {

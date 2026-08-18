@@ -1,25 +1,20 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
-	ontologymodel "ontofly/internal/ontology/model"
+	ontologyquery "ontofly/internal/ontology/query"
 	ontologyservice "ontofly/internal/ontology/service"
-	rulemodel "ontofly/internal/rule/model"
 	"ontofly/internal/skill/dto"
 	"ontofly/internal/skill/model"
 )
@@ -183,10 +178,10 @@ func NewStrictOntologySkills(config OntologyToolConfig) *Service {
 		"ontology.resolve_entity":   ResolveEntityHandler{config: config, client: client},
 		"ontology.bind_semantics":   SemanticBindHandler{},
 		"ontology.inspect":          InspectOntologyHandler{},
-		"ontology.query":                queryHandler,
-		"ontology.validate_query":       ValidateOntologyQueryHandler{},
-		"ontology.semantic_context":     SemanticContextHandler{},
-		"ontology.safety":               InputSafetyHandler{},
+		"ontology.query":            queryHandler,
+		"ontology.validate_query":   ValidateOntologyQueryHandler{},
+		"ontology.semantic_context": SemanticContextHandler{},
+		"ontology.safety":           InputSafetyHandler{},
 	})
 }
 
@@ -509,7 +504,7 @@ type entityResolverEnvelope struct {
 }
 
 func (h ResolveEntityHandler) resolveEntity(ctx context.Context, name string) (entityResolverEnvelope, error) {
-	endpoint, err := url.Parse(strings.TrimRight(h.config.EntityMatchBaseURL, "/") + normalizedPath(h.config.EntityMatchPath))
+	endpoint, err := url.Parse(strings.TrimRight(h.config.EntityMatchBaseURL, "/") + ontologyquery.NormalizePath(h.config.EntityMatchPath))
 	if err != nil {
 		return entityResolverEnvelope{}, fmt.Errorf("parse entity resolver url: %w", err)
 	}
@@ -530,7 +525,7 @@ func (h ResolveEntityHandler) resolveEntity(ctx context.Context, name string) (e
 		return entityResolverEnvelope{}, fmt.Errorf("entity resolver returned HTTP %d", response.StatusCode)
 	}
 	var envelope entityResolverEnvelope
-	if err := decodeLimitedJSON(response.Body, &envelope); err != nil {
+	if err := ontologyquery.DecodeLimitedJSON(response.Body, &envelope); err != nil {
 		return entityResolverEnvelope{}, fmt.Errorf("decode entity resolver response: %w", err)
 	}
 	if envelope.Code != 200 {
@@ -578,124 +573,7 @@ func (InspectOntologyHandler) Execute(ctx context.Context, arguments map[string]
 	if capabilities == nil {
 		return model.Result{}, fmt.Errorf("the agent has no compiled capability catalog; ontology artifacts must go through the ingest+compilation pipeline")
 	}
-	return encodedResult(searchCapabilityCatalog(query, limit, capabilities))
-}
-
-type capabilitySearchResult struct {
-	CapabilityID    string                               `json:"capability_id"`
-	SubjectClassURI string                               `json:"subject_class_uri"`
-	SubjectLabel    string                               `json:"subject_label,omitempty"`
-	Parameters      []ontologymodel.CapabilityParameter  `json:"parameters,omitempty"`
-	Projections     []ontologymodel.CapabilityProjection `json:"projections,omitempty"`
-	QueryPaths      []ontologymodel.QueryPath            `json:"query_paths,omitempty"`
-	Verification    ontologymodel.CapabilityVerification `json:"verification"`
-	score           int
-}
-
-type capabilityPathAllowance struct {
-	path             ontologymodel.QueryPath
-	targetPredicates map[string]bool
-}
-
-func searchCapabilityCatalog(query string, limit int, catalog *ontologymodel.CapabilityCatalog) map[string]any {
-	terms := make(map[string]ontologymodel.SemanticTerm, len(catalog.Terms))
-	for _, term := range catalog.Terms {
-		terms[term.URI] = term
-	}
-	paths := make(map[string]ontologymodel.QueryPath, len(catalog.QueryPaths))
-	for _, path := range catalog.QueryPaths {
-		paths[path.ID] = path
-	}
-	tokens := queryTokens(query)
-	queryLower := strings.ToLower(query)
-	matches := []capabilitySearchResult{}
-	rejected := 0
-	for _, capability := range catalog.Capabilities {
-		if !capability.Verification.MappingValid || !capability.Verification.DomainRangeValid {
-			rejected++
-			continue
-		}
-		subject := terms[capability.SubjectClassURI]
-		score := semanticTextScore(queryLower, tokens, strings.Join([]string{
-			subject.URI, subject.Label, subject.Comment, localName(subject.URI),
-		}, " "))
-		for _, projection := range capability.Projections {
-			term := terms[projection.PredicateURI]
-			projectionScore := semanticTextScore(queryLower, tokens, strings.Join([]string{
-				term.URI, term.Label, term.Comment, projection.Name,
-			}, " "))
-			if projectionScore > 0 {
-				score += projectionScore + 3
-			}
-		}
-		queryPaths := []ontologymodel.QueryPath{}
-		for _, pathID := range capability.QueryPathIDs {
-			path, ok := paths[pathID]
-			if !ok || !path.Verified {
-				continue
-			}
-			pathTerm := terms[path.PredicateURI]
-			pathScore := semanticTextScore(queryLower, tokens, strings.Join([]string{
-				path.PredicateURI, pathTerm.Label, pathTerm.Comment, terms[path.ToClassURI].Label,
-			}, " "))
-			if pathScore > 0 {
-				score += pathScore + 2
-			}
-			queryPaths = append(queryPaths, path)
-		}
-		if score == 0 {
-			continue
-		}
-		matches = append(matches, capabilitySearchResult{
-			CapabilityID: capability.ID, SubjectClassURI: capability.SubjectClassURI, SubjectLabel: subject.Label,
-			Parameters:  append([]ontologymodel.CapabilityParameter(nil), capability.Parameters...),
-			Projections: append([]ontologymodel.CapabilityProjection(nil), capability.Projections...),
-			QueryPaths:  queryPaths, Verification: capability.Verification, score: score,
-		})
-	}
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
-		}
-		return matches[i].CapabilityID < matches[j].CapabilityID
-	})
-	if len(matches) > limit {
-		matches = matches[:limit]
-	}
-	for index := range matches {
-		matches[index].score = 0
-	}
-	return map[string]any{
-		"mode": "compiled_capabilities",
-		"catalog": map[string]any{
-			"schema_version": catalog.SchemaVersion, "compiler_version": catalog.CompilerVersion,
-			"namespace": catalog.Namespace, "ontology_id": catalog.OntologyID, "version": catalog.Version,
-			"ontology_sha256": catalog.OntologySHA256, "mapping_sha256": catalog.MappingSHA256,
-		},
-		"counts": map[string]int{
-			"terms": len(catalog.Terms), "mapping_bindings": len(catalog.Mappings),
-			"query_paths": len(catalog.QueryPaths), "capabilities": len(catalog.Capabilities),
-			"structurally_invalid_capabilities": rejected,
-		},
-		"capabilities": matches,
-	}
-}
-
-func semanticTextScore(queryLower string, tokens []string, text string) int {
-	haystack := strings.ToLower(text)
-	score := 0
-	for _, field := range strings.Fields(text) {
-		field = strings.ToLower(strings.TrimSpace(field))
-		if field != "" && strings.Contains(queryLower, field) {
-			score += 20
-		}
-	}
-	for _, token := range tokens {
-		if strings.Contains(haystack, token) {
-			score++
-		}
-	}
-	return score
+	return encodedResult(ontologyquery.SearchCapabilityCatalog(query, limit, capabilities))
 }
 
 // QueryOntologyHandler validates and executes SPARQL against Ontop.
@@ -724,345 +602,35 @@ func (h *QueryOntologyHandler) Execute(ctx context.Context, arguments map[string
 	case <-ctx.Done():
 		return model.Result{}, ctx.Err()
 	}
-	endpoint := strings.TrimRight(h.config.OntopBaseURL, "/") + normalizedPath(h.config.OntopQueryPath)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewBufferString(validated))
+	ontop := ontologyquery.NewOntopClient(ontologyquery.OntopConfig{
+		BaseURL:    h.config.OntopBaseURL,
+		QueryPath:  h.config.OntopQueryPath,
+		Token:      h.config.OntopToken,
+		Username:   h.config.OntopUsername,
+		Password:   h.config.OntopPassword,
+		HTTPClient: h.client,
+	})
+	columns, rows, err := ontop.Execute(ctx, validated)
 	if err != nil {
-		return model.Result{}, fmt.Errorf("create Ontop request: %w", err)
-	}
-	request.Header.Set("Accept", "application/sparql-results+json, application/json")
-	request.Header.Set("Content-Type", "application/sparql-query")
-	if h.config.OntopToken != "" {
-		request.Header.Set("Authorization", "Bearer "+h.config.OntopToken)
-	} else if h.config.OntopUsername != "" {
-		request.SetBasicAuth(h.config.OntopUsername, h.config.OntopPassword)
-	}
-	response, err := h.client.Do(request)
-	if err != nil {
-		return model.Result{}, fmt.Errorf("execute Ontop query: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return model.Result{}, fmt.Errorf("Ontop returned HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var result sparqlResult
-	if err := decodeLimitedJSON(response.Body, &result); err != nil {
-		return model.Result{}, fmt.Errorf("decode Ontop result: %w", err)
-	}
-	rows := make([]map[string]any, 0, len(result.Results.Bindings))
-	for _, binding := range result.Results.Bindings {
-		row := map[string]any{}
-		for _, name := range result.Head.Vars {
-			if value, ok := binding[name]; ok {
-				row[name] = value.Value
-			}
-		}
-		rows = append(rows, row)
+		return model.Result{}, err
 	}
 	payload := map[string]any{
 		"purpose": purpose, "capability_id": capabilityID, "sparql": validated,
-		"columns": result.Head.Vars, "rows": rows, "row_count": len(rows),
+		"columns": columns, "rows": rows, "row_count": len(rows),
 	}
 	return encodedResult(payload)
 }
 
-type sparqlResult struct {
-	Head struct {
-		Vars []string `json:"vars"`
-	} `json:"head"`
-	Results struct {
-		Bindings []map[string]struct {
-			Type  string `json:"type"`
-			Value string `json:"value"`
-		} `json:"bindings"`
-	} `json:"results"`
-}
-
-var (
-	mutationPattern    = regexp.MustCompile(`(?i)\b(INSERT|DELETE|LOAD|CLEAR|DROP|CREATE|MOVE|COPY|ADD)\b`)
-	selectPattern      = regexp.MustCompile(`(?i)\bSELECT\b`)
-	aggregatePattern   = regexp.MustCompile(`(?i)\b(COUNT|SUM|AVG|MIN|MAX|GROUP\s+BY)\b`)
-	limitPattern       = regexp.MustCompile(`(?i)\bLIMIT\s+(\d+)`)
-	distinctPattern    = regexp.MustCompile(`(?i)\bSELECT\s+(DISTINCT|REDUCED)\b`)
-	placeholderPattern = regexp.MustCompile(`(?i)["']\s*(某企业|某公司|该企业(的)?(全称|名称)?|企业全称|公司全称|xxx?公司)\s*["']`)
-	iriPattern         = regexp.MustCompile(`<([^>]+)>`)
-)
-
+// validateOntologyQuery applies the shared guard without a bound capability.
 func validateOntologyQuery(raw string, runtime dto.RuntimeContext) (string, error) {
 	return validateOntologyQueryForCapability(raw, "", runtime)
 }
 
+// validateOntologyQueryForCapability delegates to the single shared
+// implementation in internal/ontology/query so the security-critical guard
+// exists exactly once in the repository.
 func validateOntologyQueryForCapability(raw, capabilityID string, runtime dto.RuntimeContext) (string, error) {
-	query := strings.TrimSpace(raw)
-	if query == "" {
-		return "", fmt.Errorf("sparql is required")
-	}
-	if !selectPattern.MatchString(query) || mutationPattern.MatchString(query) {
-		return "", fmt.Errorf("only read-only SELECT SPARQL is allowed")
-	}
-	if strings.Count(query, "{") != strings.Count(query, "}") {
-		return "", fmt.Errorf("SPARQL braces are unbalanced")
-	}
-	if placeholderPattern.MatchString(query) {
-		return "", fmt.Errorf("SPARQL contains an unresolved enterprise placeholder")
-	}
-	upper := strings.ToUpper(query)
-	hasTargetConstraint := strings.Contains(upper, "FILTER") || strings.Contains(upper, "VALUES") || regexp.MustCompile(`["'][^"']{2,}["']`).MatchString(query)
-	if !aggregatePattern.MatchString(query) && !hasTargetConstraint {
-		return "", fmt.Errorf("unfiltered ontology queries are forbidden; resolve and constrain the target first")
-	}
-	if runtime.Capabilities == nil {
-		return "", fmt.Errorf("compiled capability catalog is required; ontology artifacts must go through the ingest+compilation pipeline")
-	}
-	if err := validateCompiledCapabilityQuery(query, capabilityID, runtime.Capabilities); err != nil {
-		return "", err
-	}
-	if !aggregatePattern.MatchString(query) && !distinctPattern.MatchString(query) {
-		query = regexp.MustCompile(`(?i)\bSELECT\b`).ReplaceAllString(query, "SELECT DISTINCT")
-	}
-	// Result cardinality is governed by the query-plan/estimate stage. The
-	// low-level guard only validates read safety and never silently rewrites a
-	// user-approved plan's LIMIT.
-	return query, nil
-}
-
-func validateCompiledCapabilityQuery(query, capabilityID string, catalog *ontologymodel.CapabilityCatalog) error {
-	if strings.TrimSpace(capabilityID) == "" {
-		return fmt.Errorf("capability_id is required when compiled query capabilities are bound")
-	}
-	var selected *ontologymodel.QueryCapability
-	capabilitiesByMapAndClass := map[string][]ontologymodel.QueryCapability{}
-	for index := range catalog.Capabilities {
-		capability := &catalog.Capabilities[index]
-		capabilitiesByMapAndClass[capability.TriplesMapID+"\x00"+capability.SubjectClassURI] = append(
-			capabilitiesByMapAndClass[capability.TriplesMapID+"\x00"+capability.SubjectClassURI], *capability,
-		)
-		if capability.ID == capabilityID {
-			selected = capability
-		}
-	}
-	if selected == nil {
-		return fmt.Errorf("capability_id %q is not present in the bound capability catalog", capabilityID)
-	}
-	if !selected.Verification.MappingValid || !selected.Verification.DomainRangeValid {
-		return fmt.Errorf("capability_id %q is not structurally verified: %s", capabilityID, strings.Join(selected.Verification.Issues, "; "))
-	}
-
-	used := queryIRISet(query)
-	if !used[selected.SubjectClassURI] {
-		return fmt.Errorf("SPARQL does not constrain the selected capability subject class %q", selected.SubjectClassURI)
-	}
-	if used["http://www.w3.org/2000/01/rdf-schema#label"] {
-		return fmt.Errorf("rdfs:label is ontology metadata and is not an allowed instance projection for capability %q", capabilityID)
-	}
-
-	usedIRIs := make([]string, 0, len(used))
-	for iri := range used {
-		usedIRIs = append(usedIRIs, iri)
-	}
-	sort.Strings(usedIRIs)
-
-	// Check B (spec 7.4): blacklist re-check. Any IRI recorded by a hide-type
-	// business rule in catalog.AppliedRules is rejected outright, so a query
-	// fails closed even when the rule engine failed to remove the entry from
-	// the catalog projections/paths.
-	hiddenURIs := map[string]bool{}
-	for _, entry := range catalog.AppliedRules {
-		switch entry.Type {
-		case string(rulemodel.RuleTypeHideProjection), string(rulemodel.RuleTypeHidePath), string(rulemodel.RuleTypeHideCapability):
-			for _, uri := range entry.Affected {
-				hiddenURIs[uri] = true
-			}
-		}
-	}
-	for _, iri := range usedIRIs {
-		if hiddenURIs[iri] {
-			return fmt.Errorf("IRI %q is restricted by business rule", iri)
-		}
-	}
-
-	termByURI := map[string]ontologymodel.SemanticTerm{}
-	customBases := map[string]bool{}
-	for _, term := range catalog.Terms {
-		termByURI[term.URI] = term
-		if base := iriBase(term.URI); base != "" {
-			customBases[base] = true
-		}
-	}
-	allowedClasses := map[string]bool{selected.SubjectClassURI: true}
-	allowedSourcePredicates := map[string]bool{}
-	for _, projection := range selected.Projections {
-		allowedSourcePredicates[projection.PredicateURI] = true
-	}
-	pathAllowances := []capabilityPathAllowance{}
-	pathByID := map[string]ontologymodel.QueryPath{}
-	for _, path := range catalog.QueryPaths {
-		pathByID[path.ID] = path
-	}
-	for _, pathID := range selected.QueryPathIDs {
-		path, ok := pathByID[pathID]
-		if !ok || !path.Verified {
-			continue
-		}
-		allowedClasses[path.ToClassURI] = true
-		targetPredicates := map[string]bool{}
-		for _, target := range capabilitiesByMapAndClass[path.ParentTriplesMap+"\x00"+path.ToClassURI] {
-			if !target.Verification.MappingValid || !target.Verification.DomainRangeValid {
-				continue
-			}
-			for _, projection := range target.Projections {
-				targetPredicates[projection.PredicateURI] = true
-			}
-		}
-		pathAllowances = append(pathAllowances, capabilityPathAllowance{path: path, targetPredicates: targetPredicates})
-	}
-
-	for _, iri := range usedIRIs {
-		term, known := termByURI[iri]
-		if !known {
-			if isCatalogCustomIRI(iri, customBases) {
-				return fmt.Errorf("SPARQL uses IRI %q that is not present in the compiled capability catalog", iri)
-			}
-			continue
-		}
-		if term.Kind == "class" {
-			if !allowedClasses[iri] {
-				return fmt.Errorf("class %q is outside capability %q and its verified paths", iri, capabilityID)
-			}
-			if iri != selected.SubjectClassURI && !hasUsedPathToClass(used, pathAllowances, iri) {
-				return fmt.Errorf("class %q requires a verified query path from capability %q", iri, capabilityID)
-			}
-			continue
-		}
-		if allowedSourcePredicates[iri] {
-			continue
-		}
-		if pathUsesPredicate(pathAllowances, iri) {
-			continue
-		}
-		if allowance := targetPathForPredicate(pathAllowances, iri); allowance != nil {
-			if used[allowance.path.PredicateURI] {
-				continue
-			}
-			return fmt.Errorf("predicate %q requires verified query path %q from capability %q", iri, allowance.path.ID, capabilityID)
-		}
-		return fmt.Errorf("predicate %q is not an allowed projection or verified path for capability %q", iri, capabilityID)
-	}
-
-	// Check A (spec 7.4): predicate allowlist. Every predicate used in a
-	// triple pattern must be granted by the selected capability — its own
-	// projections, the predicates of its verified query paths, or the
-	// projections of the path target capabilities. This rejects predicates the
-	// catalog does not know at all (e.g. guessed URIs from other namespaces),
-	// which the per-term loop above intentionally skips.
-	allowedPredicates := map[string]bool{}
-	for predicate := range allowedSourcePredicates {
-		allowedPredicates[predicate] = true
-	}
-	for _, allowance := range pathAllowances {
-		allowedPredicates[allowance.path.PredicateURI] = true
-		for predicate := range allowance.targetPredicates {
-			allowedPredicates[predicate] = true
-		}
-	}
-	queryPredicates := extractPredicateURIs(query)
-	sortedPredicates := make([]string, 0, len(queryPredicates))
-	for predicate := range queryPredicates {
-		sortedPredicates = append(sortedPredicates, predicate)
-	}
-	sort.Strings(sortedPredicates)
-	for _, predicate := range sortedPredicates {
-		if !allowedPredicates[predicate] {
-			return fmt.Errorf("predicate %q is not permitted by capability %s", predicate, capabilityID)
-		}
-	}
-	return nil
-}
-
-// rdfTypeURI is the expanded form of the SPARQL "a" shorthand; rdf:type is a
-// built-in structural predicate and never part of the capability allowlist.
-const rdfTypeURI = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
-
-var (
-	// predicateAfterSubjectPattern captures the predicate token of a triple
-	// pattern written as "subject predicate object".
-	predicateAfterSubjectPattern = regexp.MustCompile(`(?:\?\w+|<[^>]+>|[A-Za-z][\w-]*:[A-Za-z_][\w.-]*)\s+(a|<[^>]+>|[A-Za-z][\w-]*:[A-Za-z_][\w.-]*)`)
-	// predicateAfterSemicolonPattern captures predicates of "; predicate
-	// object" continuations in compact triple lists.
-	predicateAfterSemicolonPattern = regexp.MustCompile(`;\s*(a|<[^>]+>|[A-Za-z][\w-]*:[A-Za-z_][\w.-]*)`)
-)
-
-// extractPredicateURIs returns the resolved URIs of the predicates used in
-// the query's triple patterns. The rdf:type shorthand ("a") and the expanded
-// rdf:type URI are excluded because they constrain classes, not projections.
-func extractPredicateURIs(query string) map[string]bool {
-	prefixes := parsePrefixes(query)
-	result := map[string]bool{}
-	for _, pattern := range []*regexp.Regexp{predicateAfterSubjectPattern, predicateAfterSemicolonPattern} {
-		for _, match := range pattern.FindAllStringSubmatch(query, -1) {
-			if match[1] == "a" {
-				continue
-			}
-			if iri := resolveToken(match[1], prefixes); iri != "" && iri != rdfTypeURI {
-				result[iri] = true
-			}
-		}
-	}
-	return result
-}
-
-func queryIRISet(query string) map[string]bool {
-	prefixes := parsePrefixes(query)
-	result := map[string]bool{}
-	for _, token := range tokenPattern.FindAllString(query, -1) {
-		if iri := resolveToken(token, prefixes); iri != "" {
-			result[iri] = true
-		}
-	}
-	return result
-}
-
-func iriBase(iri string) string {
-	if index := strings.LastIndexAny(iri, "#/"); index >= 0 {
-		return iri[:index+1]
-	}
-	return ""
-}
-
-func isCatalogCustomIRI(iri string, bases map[string]bool) bool {
-	for base := range bases {
-		if strings.HasPrefix(iri, base) && iri != base {
-			return true
-		}
-	}
-	return false
-}
-
-func hasUsedPathToClass(used map[string]bool, allowances []capabilityPathAllowance, classURI string) bool {
-	for _, allowance := range allowances {
-		if allowance.path.ToClassURI == classURI && used[allowance.path.PredicateURI] {
-			return true
-		}
-	}
-	return false
-}
-
-func pathUsesPredicate(allowances []capabilityPathAllowance, predicateURI string) bool {
-	for _, allowance := range allowances {
-		if allowance.path.PredicateURI == predicateURI {
-			return true
-		}
-	}
-	return false
-}
-
-func targetPathForPredicate(allowances []capabilityPathAllowance, predicateURI string) *capabilityPathAllowance {
-	for index := range allowances {
-		if allowances[index].targetPredicates[predicateURI] {
-			return &allowances[index]
-		}
-	}
-	return nil
+	return ontologyquery.ValidateQueryForCapability(raw, capabilityID, runtime.Capabilities)
 }
 
 func contentOf(document *dto.OntologyDocument) string {
@@ -1070,85 +638,6 @@ func contentOf(document *dto.OntologyDocument) string {
 		return ""
 	}
 	return document.Content
-}
-
-type ontologyEntity struct {
-	URI        string `json:"uri"`
-	Kind       string `json:"kind"`
-	Label      string `json:"label,omitempty"`
-	Mapped     bool   `json:"mapped"`
-	Definition string `json:"definition"`
-	score      int
-}
-
-var (
-	prefixPattern = regexp.MustCompile(`(?im)^\s*(?:@prefix|PREFIX)\s+([A-Za-z][\w-]*|):\s*<([^>]+)>\s*\.?`)
-	tokenPattern  = regexp.MustCompile(`<[^>]+>|(?:[A-Za-z][\w-]*|):[A-Za-z_][\w.-]*`)
-)
-
-func parsePrefixes(content string) map[string]string {
-	result := map[string]string{}
-	for _, match := range prefixPattern.FindAllStringSubmatch(content, -1) {
-		prefix := strings.TrimSuffix(match[1], ":")
-		result[prefix] = match[2]
-	}
-	return result
-}
-
-func resolveToken(token string, prefixes map[string]string) string {
-	token = strings.TrimSpace(strings.Trim(token, ",;."))
-	if strings.HasPrefix(token, "<") && strings.HasSuffix(token, ">") {
-		return strings.TrimSuffix(strings.TrimPrefix(token, "<"), ">")
-	}
-	prefix, local, ok := strings.Cut(token, ":")
-	if !ok || local == "" {
-		return ""
-	}
-	base, ok := prefixes[prefix]
-	if !ok {
-		return ""
-	}
-	return base + local
-}
-
-func localName(iri string) string {
-	iri = strings.TrimRight(iri, "/#")
-	if index := strings.LastIndexAny(iri, "/#"); index >= 0 {
-		return iri[index+1:]
-	}
-	return iri
-}
-
-func queryTokens(query string) []string {
-	query = strings.ToLower(query)
-	tokens := map[string]bool{}
-	for _, field := range strings.FieldsFunc(query, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.In(r, unicode.Han))
-	}) {
-		runes := []rune(field)
-		if len(runes) >= 2 {
-			tokens[field] = true
-		}
-		if len(runes) > 2 && containsHan(runes) {
-			for index := 0; index+1 < len(runes); index++ {
-				tokens[string(runes[index:index+2])] = true
-			}
-		}
-	}
-	result := make([]string, 0, len(tokens))
-	for token := range tokens {
-		result = append(result, token)
-	}
-	return result
-}
-
-func containsHan(runes []rune) bool {
-	for _, value := range runes {
-		if unicode.In(value, unicode.Han) {
-			return true
-		}
-	}
-	return false
 }
 
 func stringArgument(arguments map[string]any, name string) string {
@@ -1169,22 +658,6 @@ func intArgument(arguments map[string]any, name string, fallback int) int {
 		}
 	}
 	return fallback
-}
-
-func normalizedPath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return ""
-	}
-	if strings.HasPrefix(path, "/") {
-		return path
-	}
-	return "/" + path
-}
-
-func decodeLimitedJSON(reader io.Reader, target any) error {
-	decoder := json.NewDecoder(io.LimitReader(reader, 8<<20))
-	return decoder.Decode(target)
 }
 
 func encodedResult(payload any) (model.Result, error) {

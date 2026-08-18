@@ -113,6 +113,9 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	if err := normalizeOntologyReference(definition.OntologyRef); err != nil {
 		return nil, err
 	}
+	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
+		return nil, err
+	}
 	if err := normalizeAndValidateTTLFiles(&definition); err != nil {
 		return nil, err
 	}
@@ -138,6 +141,28 @@ func normalizeOntologyReference(reference *model.OntologyReference) error {
 	if reference.OntologyID == "" {
 		return fmt.Errorf("ontology_ref.ontology_id is required")
 	}
+	return nil
+}
+
+// normalizeOntologyBinding trims an ontology service binding and requires the
+// ontology id when a binding is present. Version stays optional: an empty
+// version means the ontology service resolves the latest published version.
+func normalizeOntologyBinding(binding *model.OntologyBinding) error {
+	if binding == nil {
+		return nil
+	}
+	binding.OntologyID = strings.TrimSpace(binding.OntologyID)
+	binding.Version = strings.TrimSpace(binding.Version)
+	if binding.OntologyID == "" {
+		return fmt.Errorf("ontology_binding.ontology_id is required")
+	}
+	mappingIDs := make([]string, 0, len(binding.MappingIDs))
+	for _, id := range binding.MappingIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			mappingIDs = append(mappingIDs, id)
+		}
+	}
+	binding.MappingIDs = mappingIDs
 	return nil
 }
 
@@ -302,6 +327,9 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 		if strings.TrimSpace(definition.SemanticBundleRef.BundleID) == "" || strings.TrimSpace(definition.SemanticBundleRef.Version) == "" {
 			return fmt.Errorf("semantic_bundle_ref requires bundle_id and version")
 		}
+	}
+	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
+		return err
 	}
 	if definition.Execution.FailureStrategy == "" {
 		definition.Execution.FailureStrategy = model.FailureStrategyFailFast

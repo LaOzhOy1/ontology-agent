@@ -22,12 +22,19 @@ type stdioTransport struct {
 	closed bool
 }
 
-// MCPServerConfig describes how to launch one stdio MCP server.
+// MCPServerConfig describes how to reach one MCP server. Transport selects
+// the wire protocol ("stdio" or "http"); an empty transport means stdio for
+// backward compatibility. Command/Args/Env apply to stdio, while
+// URL/APIKey/TimeoutMS apply to http.
 type MCPServerConfig struct {
-	ID      string   `json:"id"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
-	Env     []string `json:"env,omitempty"`
+	ID        string   `json:"id"`
+	Transport string   `json:"transport,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	Env       []string `json:"env,omitempty"`
+	URL       string   `json:"url,omitempty"`
+	APIKey    string   `json:"api_key,omitempty"`
+	TimeoutMS int      `json:"timeout_ms,omitempty"`
 }
 
 func newStdioTransport(ctx context.Context, config MCPServerConfig) (*stdioTransport, error) {

@@ -30,8 +30,9 @@ type AgentDefinition struct {
 	ID                   string                   `json:"id"`
 	Execution            ExecutionConfig          `json:"execution,omitempty"`
 	Viewport             *Viewport                `json:"viewport,omitempty"`
-	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"`
-	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`
+	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"` // Deprecated: superseded by OntologyBinding; kept for the legacy skill-based ontology path until Phase 5.
+	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`        // Deprecated: superseded by OntologyBinding; kept for the legacy skill-based ontology path until Phase 5.
+	OntologyBinding      *OntologyBinding         `json:"ontology_binding,omitempty"`
 	OntologyFile         *TTLFile                 `json:"ontology_file,omitempty"`
 	MappingFile          *TTLFile                 `json:"mapping_file,omitempty"`
 	ChatVariables        []ChatVariableDecl       `json:"chat_variables,omitempty"`
@@ -41,16 +42,31 @@ type AgentDefinition struct {
 }
 
 // SemanticBundleReference selects one immutable ontology, mapping, and ruleset release.
+//
+// Deprecated: the standalone ontology service path uses OntologyBinding
+// instead; this type is removed once the legacy skill path is deleted.
 type SemanticBundleReference struct {
 	BundleID string `json:"bundle_id"`
 	Version  string `json:"version"`
 }
 
 // OntologyReference selects one published ontology registry version.
+//
+// Deprecated: the standalone ontology service path uses OntologyBinding
+// instead; this type is removed once the legacy skill path is deleted.
 type OntologyReference struct {
 	Namespace  string `json:"namespace"`
 	OntologyID string `json:"ontology_id"`
 	Version    string `json:"version"`
+}
+
+// OntologyBinding binds an Agent to one ontology and its data mappings served
+// by the standalone ontology service. Runtime MCP tool calls receive these
+// values as default arguments when the tool schema declares them.
+type OntologyBinding struct {
+	OntologyID string   `json:"ontology_id"`
+	Version    string   `json:"version,omitempty"`
+	MappingIDs []string `json:"mapping_ids,omitempty"`
 }
 
 // TTLFile is an uploaded Turtle document embedded in the Agent definition.

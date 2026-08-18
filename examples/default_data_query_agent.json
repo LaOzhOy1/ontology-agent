@@ -362,6 +362,9 @@
             ]
           }
         ],
+        "mcp_server_ids": [
+          "ontology-service"
+        ],
         "memory_config": {},
         "model_id": "deepseek-v4-flash",
         "provider": "deepseek",
@@ -535,6 +538,13 @@
       "type": "end"
     }
   ],
+  "ontology_binding": {
+    "mapping_ids": [
+      "ontobiz-enterprise-mapping"
+    ],
+    "ontology_id": "ontobiz-enterprise",
+    "version": "1"
+  },
   "ontology_ref": {
     "namespace": "default",
     "ontology_id": "ontobiz-enterprise",

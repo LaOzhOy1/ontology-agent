@@ -105,6 +105,16 @@ type ToolRuntimeContext struct {
 	Ontology              *OntologyDocument
 	Mapping               *OntologyDocument
 	Capabilities          *ontologymodel.CapabilityCatalog
+	OntologyBinding       *OntologyBinding
+}
+
+// OntologyBinding carries the Agent's ontology service binding into the tool
+// loop so MCP tool calls receive ontology_id/version/mapping_ids as default
+// arguments when the tool schema declares those parameters.
+type OntologyBinding struct {
+	OntologyID string
+	Version    string
+	MappingIDs []string
 }
 
 // Suspension carries the runtime state captured when an agent node pauses for human input.

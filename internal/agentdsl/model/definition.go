@@ -30,8 +30,9 @@ type AgentDefinition struct {
 	ID                   string                   `json:"id"`
 	Execution            ExecutionConfig          `json:"execution,omitempty"`
 	Viewport             *Viewport                `json:"viewport,omitempty"`
-	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"`
-	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`
+	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"` // Deprecated: superseded by OntologyBinding; kept for the legacy skill-based ontology path until Phase 5.
+	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`        // Deprecated: superseded by OntologyBinding; kept for the legacy skill-based ontology path until Phase 5.
+	OntologyBinding      *OntologyBinding         `json:"ontology_binding,omitempty"`
 	OntologyFile         *TTLFile                 `json:"ontology_file,omitempty"`
 	MappingFile          *TTLFile                 `json:"mapping_file,omitempty"`
 	ChatVariables        []ChatVariableDecl       `json:"chat_variables,omitempty"`
@@ -43,6 +44,9 @@ type AgentDefinition struct {
 // SemanticBundleReference locks one workflow to a published, immutable
 // ontology + mapping + ruleset combination. OntologyRef remains available as
 // a migration fallback while bundle publication is introduced.
+//
+// Deprecated: the standalone ontology service path uses OntologyBinding
+// instead; this type is removed once the legacy skill path is deleted.
 type SemanticBundleReference struct {
 	BundleID string `json:"bundle_id"`
 	Version  string `json:"version"`
@@ -50,10 +54,23 @@ type SemanticBundleReference struct {
 
 // OntologyReference binds an Agent to one published registry version. Embedded
 // files may coexist temporarily as a migration fallback.
+//
+// Deprecated: the standalone ontology service path uses OntologyBinding
+// instead; this type is removed once the legacy skill path is deleted.
 type OntologyReference struct {
 	Namespace  string `json:"namespace"`
 	OntologyID string `json:"ontology_id"`
 	Version    string `json:"version"`
+}
+
+// OntologyBinding binds an Agent to one ontology and its data mappings served
+// by the standalone ontology service. At run time the values are injected as
+// default arguments into MCP tool calls whose schema declares them, so the
+// model only supplies business parameters such as question or sparql.
+type OntologyBinding struct {
+	OntologyID string   `json:"ontology_id"`
+	Version    string   `json:"version,omitempty"`
+	MappingIDs []string `json:"mapping_ids,omitempty"`
 }
 
 // TTLFile stores one uploaded Turtle source with integrity metadata. Agent
