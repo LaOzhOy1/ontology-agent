@@ -147,20 +147,20 @@ func TestDefaultDataQueryAgentArtifactsProduceMappedVocabulary(t *testing.T) {
 		t.Fatalf("entity_resolution memory config = %#v, want explicitly disabled", entityConfig.MemoryConfig)
 	}
 	if queryPlan == nil || queryPlan.AgentConfig == nil || len(queryPlan.AgentConfig.InputMappings) < 2 {
-		t.Fatal("default Agent is missing query_plan entity_names binding")
+		t.Fatal("default Agent is missing query_plan filters binding")
 	}
-	entityNamesBinding := queryPlan.AgentConfig.InputMappings[1]
-	if entityNamesBinding.Name != "entity_names" || len(entityNamesBinding.Selector) != 3 ||
-		entityNamesBinding.Selector[0] != "entity_resolution" || entityNamesBinding.Selector[1] != "structured_output" || entityNamesBinding.Selector[2] != "entity_names" {
-		t.Fatalf("query_plan entity_names binding = %#v", entityNamesBinding)
+	filtersBinding := queryPlan.AgentConfig.InputMappings[1]
+	if filtersBinding.Name != "filters" || len(filtersBinding.Selector) != 3 ||
+		filtersBinding.Selector[0] != "build_filters" || filtersBinding.Selector[1] != "data" || filtersBinding.Selector[2] != "filters" {
+		t.Fatalf("query_plan filters binding = %#v", filtersBinding)
 	}
 	capabilitySchema, ok := queryPlan.AgentConfig.StructuredOutput.Schema.Properties["capability_id"]
 	if !ok || capabilitySchema.Type != "string" {
 		t.Fatalf("query_plan structured output = %#v, want capability_id string", queryPlan.AgentConfig.StructuredOutput)
 	}
 	if strings.Contains(queryPlan.AgentConfig.SystemPrompt, "semantic_context.matches") ||
-		!strings.Contains(queryPlan.AgentConfig.SystemPrompt, "semantic_context.capabilities") {
-		t.Fatalf("query_plan prompt does not require compiled capabilities: %q", queryPlan.AgentConfig.SystemPrompt)
+		!strings.Contains(queryPlan.AgentConfig.SystemPrompt, "semantic_context") {
+		t.Fatalf("query_plan prompt does not reference semantic_context: %q", queryPlan.AgentConfig.SystemPrompt)
 	}
 	assertToolBinding(t, validateQuery, "capability_id", agentmodel.Selector{"query_plan", "structured_output", "capability_id"})
 	assertToolBinding(t, executeQuery, "capability_id", agentmodel.Selector{"validate_query", "data", "capability_id"})

@@ -156,6 +156,10 @@ func NewStrictOntologySkills(config OntologyToolConfig) *Service {
 			Tools:        []model.Tool{{Name: "resolve_entity", Description: "按企业简称或关键词搜索候选企业，只返回精确企业全称；结构化取数前用于消歧。", Parameters: objectSchema(map[string]any{"entity_name": map[string]any{"type": "string", "description": "需要消歧的企业名称、简称或关键词"}}, "entity_name"), HandlerRef: "ontology.resolve_entity"}},
 		},
 		{
+			Name: "entity_filters", Description: "将消歧后的企业名称映射为确定性 SPARQL 过滤条件。",
+			Tools: []model.Tool{{Name: "build_entity_filters", Description: "根据已编译能力目录，将企业全称映射为可用于 SPARQL FILTER 的谓词和值，无需 LLM 猜测。", Parameters: objectSchema(map[string]any{"entity_names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "经过消歧确认的企业全称列表"}}, "entity_names"), HandlerRef: "ontology.build_entity_filters"}},
+		},
+		{
 			Name: "ontology_sparql_generation", Description: "从绑定本体检索可映射类和属性，生成查询计划。",
 			Instructions: "只使用 inspect_ontology 返回的 mapped 类和属性；只生成查询计划和只读 SELECT，不执行查询。",
 			Tools:        []model.Tool{{Name: "inspect_ontology", Description: "从当前 Agent 绑定的本体 TTL 和 R2RML 中检索与问题相关的类、属性、完整 IRI 和 mapped 状态。", Parameters: objectSchema(map[string]any{"query": map[string]any{"type": "string", "description": "用户问题或要查询的数据维度"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 30, "description": "最多返回的词汇项，默认 12"}}, "query"), HandlerRef: "ontology.inspect"}},
@@ -176,12 +180,13 @@ func NewStrictOntologySkills(config OntologyToolConfig) *Service {
 			},
 		},
 	}, map[string]Handler{
-		"ontology.resolve_entity":   ResolveEntityHandler{config: config, client: client},
-		"ontology.inspect":          InspectOntologyHandler{},
-		"ontology.query":            queryHandler,
-		"ontology.validate_query":   ValidateOntologyQueryHandler{},
-		"ontology.semantic_context": SemanticContextHandler{},
-		"ontology.safety":           InputSafetyHandler{},
+		"ontology.resolve_entity":       ResolveEntityHandler{config: config, client: client},
+		"ontology.build_entity_filters": BuildEntityFiltersHandler{},
+		"ontology.inspect":              InspectOntologyHandler{},
+		"ontology.query":                queryHandler,
+		"ontology.validate_query":       ValidateOntologyQueryHandler{},
+		"ontology.semantic_context":     SemanticContextHandler{},
+		"ontology.safety":               InputSafetyHandler{},
 	})
 }
 
@@ -260,6 +265,82 @@ func objectSchema(properties map[string]any, required ...string) map[string]any 
 		result["required"] = required
 	}
 	return result
+}
+
+// BuildEntityFiltersHandler maps entity names to deterministic SPARQL filter
+// conditions by scanning the compiled capability catalog for name-like
+// filterable projections. This removes the need for the LLM to guess which
+// field to use for filtering.
+type BuildEntityFiltersHandler struct{}
+
+type entityFilter struct {
+	CapabilityID string   `json:"capability_id"`
+	PredicateURI string   `json:"predicate_uri"`
+	PredicateName string  `json:"predicate_name"`
+	Operator     string   `json:"operator"`
+	Values       []string `json:"values"`
+}
+
+func (BuildEntityFiltersHandler) Execute(_ context.Context, arguments map[string]any, runtime dto.RuntimeContext) (model.Result, error) {
+	rawNames, _ := arguments["entity_names"].([]any)
+	if len(rawNames) == 0 {
+		return model.Result{}, fmt.Errorf("entity_names is required")
+	}
+	entityNames := make([]string, 0, len(rawNames))
+	for _, raw := range rawNames {
+		if name, ok := raw.(string); ok && strings.TrimSpace(name) != "" {
+			entityNames = append(entityNames, strings.TrimSpace(name))
+		}
+	}
+	if len(entityNames) == 0 {
+		return model.Result{}, fmt.Errorf("entity_names must contain at least one non-empty string")
+	}
+	if runtime.Capabilities == nil {
+		return model.Result{}, fmt.Errorf("compiled capability catalog is required")
+	}
+
+	filters := []entityFilter{}
+	for _, capability := range runtime.Capabilities.Capabilities {
+		if !capability.Verification.MappingValid || !capability.Verification.DomainRangeValid {
+			continue
+		}
+		for _, projection := range capability.Projections {
+			if !projection.Filterable {
+				continue
+			}
+			if isEntityNameProjection(projection.Name) {
+				filters = append(filters, entityFilter{
+					CapabilityID:  capability.ID,
+					PredicateURI:  projection.PredicateURI,
+					PredicateName: projection.Name,
+					Operator:      "eq",
+					Values:        entityNames,
+				})
+				break // one name projection per capability is enough
+			}
+		}
+	}
+
+	payload := map[string]any{
+		"filters":      filters,
+		"entity_names": entityNames,
+	}
+	return encodedResult(payload)
+}
+
+// isEntityNameProjection returns true for projections that represent an entity
+// name suitable for filtering by company full name.
+func isEntityNameProjection(name string) bool {
+	lower := strings.ToLower(name)
+	// Primary: exact "entity_name"
+	if lower == "entity_name" {
+		return true
+	}
+	// Secondary: entname variants used in some tables
+	if lower == "entname" || lower == "ent_name" || lower == "entname_hy" {
+		return true
+	}
+	return false
 }
 
 // ResolveEntityHandler calls the same entity-disambiguation boundary used by OntoBiz.

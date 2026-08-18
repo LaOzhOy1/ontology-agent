@@ -42,7 +42,7 @@
     },
     {
       "from": "entity_resolution",
-      "to": "semantic_context"
+      "to": "build_filters"
     },
     {
       "from": "semantic_context",
@@ -67,6 +67,10 @@
     {
       "from": "result_merge",
       "to": "end"
+    },
+    {
+      "from": "build_filters",
+      "to": "semantic_context"
     }
   ],
   "execution": {},
@@ -278,6 +282,29 @@
       "type": "agent"
     },
     {
+      "id": "build_filters",
+      "type": "tool",
+      "position": {
+        "x": 1050,
+        "y": 300
+      },
+      "tool_config": {
+        "skill_id": "entity_filters",
+        "tool_name": "build_entity_filters",
+        "inputs": [
+          {
+            "name": "entity_names",
+            "selector": [
+              "entity_resolution",
+              "structured_output",
+              "entity_names"
+            ]
+          }
+        ],
+        "timeout_ms": 5000
+      }
+    },
+    {
       "id": "semantic_context",
       "position": {
         "x": 1180,
@@ -316,11 +343,11 @@
             ]
           },
           {
-            "name": "entity_names",
+            "name": "filters",
             "selector": [
-              "entity_resolution",
-              "structured_output",
-              "entity_names"
+              "build_filters",
+              "data",
+              "filters"
             ]
           },
           {
@@ -352,7 +379,7 @@
             "type": "map"
           }
         },
-        "system_prompt": "依据输入中的 question、entity_names 和 semantic_context 选择一个已编译查询能力，生成一个查询维度的只读 SPARQL；不要输出 entity_id，不执行查询。\n如果用户问题过于宽泛，例如“这家公司怎么样”“介绍一下”“如何评价”，不要追问，默认从以下五个维度切入：工商信息、股东、风险、经营状态、注册资本。\n只能选择 semantic_context.capabilities 中 verification 已通过的一个 capability；原样输出其 capability_id，只使用该能力的 subject_class_uri、parameters、projections，以及其 query_paths 中 verified=true 的路径。禁止自行猜测 IRI 或 join。\n输出 capability_id、purpose 和 sparql；SPARQL 必须使用 entity_names 精确过滤企业、使用 DISTINCT、LIMIT 不超过 50，禁止无过滤全表扫描。",
+        "system_prompt": "依据输入中的 question、filters 和 semantic_context 选择一个已编译查询能力，生成一个查询维度的只读 SPARQL；不执行查询。\n\n关键规则：\n1. filters 提供了确定性的过滤条件（capability_id、predicate_uri、predicate_name、values），必须原样使用它们构建 SPARQL FILTER 子句。例如 filters 给出 predicate_name=entity_name, values=[\"华为技术有限公司\"]，则生成 FILTER(?entity_name = \"华为技术有限公司\")。\n2. 优先选择 filters 中标注的 capability_id 对应的 capability。\n3. 绝对禁止自行猜测过滤字段，禁止使用 VALUES ?entity_id {...} 来过滤企业名称——entity_id 是数据库内部主键，不是企业名称。\n4. 只使用该能力的 subject_class_uri、projections 和 verified query_paths。禁止猜测 IRI 或 join。\n5. 如果用户问题过于宽泛（如\"这家公司怎么样\"），默认从以下维度切入：工商信息、股东、风险、经营状态、注册资本。\n\n输出 capability_id、purpose 和 sparql。SPARQL 必须使用 DISTINCT、LIMIT 不超过 50，禁止无过滤全表扫描。",
         "temperature": 0
       },
       "id": "query_plan",
