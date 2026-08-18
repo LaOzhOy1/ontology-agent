@@ -47,6 +47,7 @@ func (echoTool) Call(_ context.Context, arguments map[string]any) (any, error) {
 func post(t *testing.T, handler http.Handler, apiKey string, body string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	if apiKey != "" {
 		request.Header.Set("X-API-Key", apiKey)
 	}
@@ -59,6 +60,41 @@ func post(t *testing.T, handler http.Handler, apiKey string, body string) (*http
 		}
 	}
 	return recorder, decoded
+}
+
+func TestContentTypeGuard(t *testing.T) {
+	handler := New("", echoTool{})
+	for _, contentType := range []string{"", "text/plain", "application/jsonish"} {
+		request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+		if contentType != "" {
+			request.Header.Set("Content-Type", contentType)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("content-type %q status = %d", contentType, recorder.Code)
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	request.Header.Set("Content-Type", "application/json; charset=utf-8")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("json with charset status = %d, body = %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestRequestBodyLimit(t *testing.T) {
+	handler := New("", echoTool{})
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","padding":"` + strings.Repeat("x", 8<<20) + `"}`
+	recorder, response := post(t, handler, "", body)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	if response["error"].(map[string]any)["code"].(float64) != codeParseError {
+		t.Fatalf("response = %#v", response)
+	}
 }
 
 func TestInitializeAndToolsList(t *testing.T) {
@@ -160,6 +196,7 @@ func TestToolCallReceivesRequestIdentityFromHeaders(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"identity","arguments":{}}}`,
 	))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-API-Key", "secret")
 	request.Header.Set(requestidentity.HeaderUsername, "ada")
 	request.Header.Set(requestidentity.HeaderToken, "user-token")
@@ -176,6 +213,7 @@ func TestToolCallReceivesRequestIdentityFromHeaders(t *testing.T) {
 func TestHandlerRejectsPartialRequestIdentity(t *testing.T) {
 	handler := New("secret", echoTool{})
 	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-API-Key", "secret")
 	request.Header.Set(requestidentity.HeaderUsername, "ada")
 	recorder := httptest.NewRecorder()
