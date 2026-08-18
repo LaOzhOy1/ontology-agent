@@ -14,6 +14,7 @@ import (
 	ontologymodel "ontofly/internal/ontology/model"
 	ontologyquery "ontofly/internal/ontology/query"
 	ruleengine "ontofly/internal/rule/engine"
+	rulemodel "ontofly/internal/rule/model"
 )
 
 // CatalogLoader resolves the compiled capability catalog of one published
@@ -27,6 +28,7 @@ type Deps struct {
 	Loader CatalogLoader
 	Rules  ruleengine.ActiveRuleLister
 	Ontop  *ontologyquery.OntopClient
+	Cache  *CatalogCache
 }
 
 // loadCatalog runs the shared catalog pipeline: load the published catalog,
@@ -43,15 +45,37 @@ func (d Deps) loadCatalog(ctx context.Context, ontologyID, version string, mappi
 	if ontologyID == "" {
 		return nil, fmt.Errorf("ontology_id is required")
 	}
+	key := catalogCacheKey("default", ontologyID, version, mappingIDs)
+	if catalog, ok := d.Cache.get(key); ok {
+		return catalog, nil
+	}
 	catalog, err := d.Loader.GetCapabilities(ctx, "default", ontologyID, strings.TrimSpace(version))
 	if err != nil {
 		return nil, fmt.Errorf("load capability catalog: %w", err)
 	}
-	catalog = ruleengine.EnhanceCatalog(ctx, catalog, d.Rules)
+	tracker := &ruleLoadTracker{delegate: d.Rules}
+	catalog = ruleengine.EnhanceCatalog(ctx, catalog, tracker)
 	if len(mappingIDs) > 0 {
 		catalog = filterCatalogByMappings(catalog, mappingIDs)
 	}
+	if tracker.err == nil {
+		d.Cache.put(key, catalog)
+	}
 	return catalog, nil
+}
+
+type ruleLoadTracker struct {
+	delegate ruleengine.ActiveRuleLister
+	err      error
+}
+
+func (l *ruleLoadTracker) ListActive(ctx context.Context) ([]rulemodel.Rule, error) {
+	if l.delegate == nil {
+		return nil, nil
+	}
+	rules, err := l.delegate.ListActive(ctx)
+	l.err = err
+	return rules, err
 }
 
 // filterCatalogByMappings returns a copy of catalog narrowed to capabilities

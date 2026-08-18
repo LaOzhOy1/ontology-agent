@@ -15,7 +15,8 @@ import (
 
 func TestHandlerIngestAndList(t *testing.T) {
 	backend := &stubService{}
-	handler := New(backend, "secret")
+	cache := &stubCatalogInvalidator{}
+	handler := New(backend, "secret").WithCatalogInvalidator(cache)
 	body := `{"ontology_id":"business","ontology":{"file_name":"o.ttl","content":"ontology"},"mapping":{"file_name":"m.ttl","content":"mapping"}}`
 	request := httptest.NewRequest(http.MethodPost, "/ontologies/ingest", strings.NewReader(body))
 	request.Header.Set("X-API-Key", "secret")
@@ -23,6 +24,9 @@ func TestHandlerIngestAndList(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated || backend.ingested.OntologyID != "business" {
 		t.Fatalf("response=%d %s request=%#v", response.Code, response.Body.String(), backend.ingested)
+	}
+	if cache.calls != 1 {
+		t.Fatalf("cache invalidations = %d, want 1", cache.calls)
 	}
 
 	listRequest := httptest.NewRequest(http.MethodGet, "/ontologies?namespace=finance", nil)
@@ -32,6 +36,14 @@ func TestHandlerIngestAndList(t *testing.T) {
 	if listResponse.Code != http.StatusOK || backend.namespace != "finance" {
 		t.Fatalf("list response=%d %s namespace=%q", listResponse.Code, listResponse.Body.String(), backend.namespace)
 	}
+}
+
+type stubCatalogInvalidator struct {
+	calls int
+}
+
+func (s *stubCatalogInvalidator) InvalidateOntology(string, string, string) {
+	s.calls++
 }
 
 func TestHandlerRequiresAPIKey(t *testing.T) {

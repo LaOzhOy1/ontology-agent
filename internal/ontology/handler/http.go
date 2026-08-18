@@ -28,10 +28,15 @@ type RuleLister interface {
 	ListActive(ctx context.Context) ([]rulemodel.Rule, error)
 }
 
+type catalogInvalidator interface {
+	InvalidateOntology(namespace, ontologyID, version string)
+}
+
 type Handler struct {
 	service    OntologyService
 	apiKey     string
 	ruleLister RuleLister
+	cache      catalogInvalidator
 }
 
 func New(service OntologyService, apiKey string) *Handler {
@@ -43,6 +48,12 @@ func New(service OntologyService, apiKey string) *Handler {
 // parameter is ignored and responses stay backward compatible.
 func (h *Handler) WithRuleLister(lister RuleLister) *Handler {
 	h.ruleLister = lister
+	return h
+}
+
+// WithCatalogInvalidator evicts runtime MCP catalogs after an ingest.
+func (h *Handler) WithCatalogInvalidator(cache catalogInvalidator) *Handler {
+	h.cache = cache
 	return h
 }
 
@@ -189,6 +200,9 @@ func (h *Handler) handleIngest(w http.ResponseWriter, r *http.Request) {
 		}
 		h.writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
+	}
+	if h.cache != nil {
+		h.cache.InvalidateOntology(record.Namespace, record.OntologyID, record.Version)
 	}
 	h.writeJSON(w, http.StatusCreated, map[string]any{"ontology": record})
 }

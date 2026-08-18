@@ -95,7 +95,8 @@ func main() {
 		Password:  config.Ontop.Password,
 		Timeout:   time.Duration(config.Ontop.TimeoutSeconds * float64(time.Second)),
 	})
-	toolDeps := ontologytool.Deps{Loader: ontologyService, Rules: ruleRepo, Ontop: ontop}
+	catalogCache := ontologytool.NewCatalogCache()
+	toolDeps := ontologytool.Deps{Loader: ontologyService, Rules: ruleRepo, Ontop: ontop, Cache: catalogCache}
 	mcpHandler := mcpserver.New(
 		config.APIKey,
 		ontologytool.NewQueryContextTool(toolDeps),
@@ -103,8 +104,11 @@ func main() {
 		ontologytool.NewExecuteSPARQLTool(toolDeps),
 	)
 
-	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey).WithRuleLister(ruleRepo)
-	ruleHandler := rulehandler.New(ruleRepo, ontologyService, config.APIKey)
+	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey).
+		WithRuleLister(ruleRepo).
+		WithCatalogInvalidator(catalogCache)
+	ruleHandler := rulehandler.New(ruleRepo, ontologyService, config.APIKey).
+		WithCatalogInvalidator(catalogCache)
 	healthHandler := healthhandler.New(artifacts)
 
 	mux := http.NewServeMux()

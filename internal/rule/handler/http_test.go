@@ -171,6 +171,8 @@ func TestListRules(t *testing.T) {
 
 func TestCreateRule(t *testing.T) {
 	handler, _ := newTestHandler()
+	cache := &stubCatalogInvalidator{}
+	handler.WithCatalogInvalidator(cache)
 	body := `{"name":"隐藏薪资","type":"hide_projection","target_iris":["http://ontofly.dev/ontology/salary"]}`
 	response := doRequest(t, handler, http.MethodPost, "/rules", body)
 	if response.Code != http.StatusCreated {
@@ -180,6 +182,17 @@ func TestCreateRule(t *testing.T) {
 	if !ok || rule["id"] == "" || rule["created_at"] == "" || rule["status"] != "active" {
 		t.Fatalf("rule = %s", response.Body.String())
 	}
+	if cache.calls != 1 {
+		t.Fatalf("cache invalidations = %d, want 1", cache.calls)
+	}
+}
+
+type stubCatalogInvalidator struct {
+	calls int
+}
+
+func (s *stubCatalogInvalidator) InvalidateAll() {
+	s.calls++
 }
 
 func TestGetRule(t *testing.T) {

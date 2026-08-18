@@ -20,16 +20,27 @@ type CapabilityLoader interface {
 	GetCapabilities(ctx context.Context, namespace, ontologyID, version string) (*ontologymodel.CapabilityCatalog, error)
 }
 
+type catalogInvalidator interface {
+	InvalidateAll()
+}
+
 // Handler serves the /rules endpoints.
 type Handler struct {
 	repo   repo.Repository
 	loader CapabilityLoader
 	apiKey string
+	cache  catalogInvalidator
 }
 
 // New wires a rule handler with its storage and catalog loading dependencies.
 func New(repo repo.Repository, loader CapabilityLoader, apiKey string) *Handler {
 	return &Handler{repo: repo, loader: loader, apiKey: apiKey}
+}
+
+// WithCatalogInvalidator evicts runtime MCP catalogs after rule mutations.
+func (h *Handler) WithCatalogInvalidator(cache catalogInvalidator) *Handler {
+	h.cache = cache
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +99,7 @@ func (h *Handler) handleCollection(w http.ResponseWriter, r *http.Request) {
 			h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		h.invalidateCatalogs()
 		h.writeJSON(w, http.StatusCreated, map[string]any{"rule": rule})
 	default:
 		h.writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -120,12 +132,14 @@ func (h *Handler) handleRule(w http.ResponseWriter, r *http.Request, id string) 
 			h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		h.invalidateCatalogs()
 		h.writeJSON(w, http.StatusOK, map[string]any{"rule": rule})
 	case http.MethodDelete:
 		if err := h.repo.Delete(r.Context(), id); err != nil {
 			h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		h.invalidateCatalogs()
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		h.writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -153,7 +167,14 @@ func (h *Handler) handleToggle(w http.ResponseWriter, r *http.Request, id string
 		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	h.invalidateCatalogs()
 	h.writeJSON(w, http.StatusOK, map[string]any{"rule": rule})
+}
+
+func (h *Handler) invalidateCatalogs() {
+	if h.cache != nil {
+		h.cache.InvalidateAll()
+	}
 }
 
 // previewRequest is the body of POST /rules/preview. Namespace and Version
