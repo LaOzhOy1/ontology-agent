@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	agentdslservice "ontofly/internal/agentdsl/service"
 	agentrunrepo "ontofly/internal/agentrun/repo"
 	agentrunservice "ontofly/internal/agentrun/service"
+	"ontofly/internal/auth"
 	chatvarrepo "ontofly/internal/chatvar/repo"
 	chatvarservice "ontofly/internal/chatvar/service"
 	healthhandler "ontofly/internal/health"
@@ -30,6 +32,7 @@ import (
 	ontologyhandler "ontofly/internal/ontology/handler"
 	ontologyrepo "ontofly/internal/ontology/repo"
 	ontologyservice "ontofly/internal/ontology/service"
+	"ontofly/internal/registration"
 	rulehandler "ontofly/internal/rule/handler"
 	rulerepo "ontofly/internal/rule/repo"
 	sessionhandler "ontofly/internal/session/handler"
@@ -43,6 +46,25 @@ import (
 	"ontofly/pkg/logger"
 	"ontofly/pkg/postgres"
 )
+
+// AlitaSense application identity constants are fixed in source per the
+// platform contract.
+const (
+	alitaSenseApplicationCode = "ontofly"
+	alitaSenseDisplayName     = "OntoFly"
+)
+
+// alitaSenseManagerOrigin returns the configured Manager origin, deriving it
+// from the SSO endpoint when it is not set explicitly.
+func alitaSenseManagerOrigin(config Config) string {
+	if config.AlitaSenseManagerOrigin != "" {
+		return config.AlitaSenseManagerOrigin
+	}
+	if parsed, err := url.Parse(config.AlitaSenseSSOEndpoint); err == nil && parsed.Host != "" {
+		return parsed.Scheme + "://" + parsed.Host
+	}
+	return ""
+}
 
 // Config contains process startup settings.
 type Config struct {
@@ -69,6 +91,11 @@ type Config struct {
 	OntologyVectorIndex         string                            `json:"ontology_vector_index"`
 	OntologyEmbeddingDimensions int                               `json:"ontology_embedding_dimensions"`
 	RuleStorePath               string                            `json:"rule_store_path"`
+	AlitaSenseEnabled           bool                              `json:"alitasense_enabled"`
+	AlitaSenseSSOEndpoint       string                            `json:"alitasense_sso_endpoint"`
+	AlitaSenseUpstreamOrigin    string                            `json:"alitasense_upstream_origin"`
+	AlitaSenseManagerOrigin     string                            `json:"alitasense_manager_origin"`
+	AlitaSenseSpecRevision      uint64                            `json:"alitasense_spec_revision"`
 }
 
 // SeedDSLPaths returns the DSL files used to seed the store on first run. The
@@ -166,16 +193,22 @@ func main() {
 		config.MaxParallelNodes,
 		traceService,
 	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService).WithOntologyArtifacts(ontologyService).WithSkillDispatcher(skillService).WithRuleRepository(ruleRepo)
-	workflowHandler := workflowhandler.New(workflowService, config.APIKey)
-	resumeHandler := workflowhandler.NewResumeHandler(workflowService, config.APIKey)
-	agentDSLHandler := agentdslhandler.New(dslService, config.APIKey)
-	sessionHandler := sessionhandler.New(sessionService, config.APIKey)
-	traceHandler := observabilityhandler.New(traceService, config.APIKey)
-	modelHandler := modelprovider.NewModelHandler(config.APIKey, providerRegistry)
-	uiCatalogHandler := uicatalog.NewHandler(config.APIKey, uiCatalog)
-	skillDebugHandler := skillhandler.New(skillService, config.APIKey)
-	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey).WithRuleLister(ruleRepo)
-	ruleHandler := rulehandler.New(ruleRepo, ontologyService, config.APIKey)
+	// In AlitaSense mode the outer JWT middleware authenticates requests;
+	// per-handler X-API-Key checks are disabled by passing an empty key.
+	handlerAPIKey := config.APIKey
+	if config.AlitaSenseEnabled {
+		handlerAPIKey = ""
+	}
+	workflowHandler := workflowhandler.New(workflowService, handlerAPIKey)
+	resumeHandler := workflowhandler.NewResumeHandler(workflowService, handlerAPIKey)
+	agentDSLHandler := agentdslhandler.New(dslService, handlerAPIKey)
+	sessionHandler := sessionhandler.New(sessionService, handlerAPIKey)
+	traceHandler := observabilityhandler.New(traceService, handlerAPIKey)
+	modelHandler := modelprovider.NewModelHandler(handlerAPIKey, providerRegistry)
+	uiCatalogHandler := uicatalog.NewHandler(handlerAPIKey, uiCatalog)
+	skillDebugHandler := skillhandler.New(skillService, handlerAPIKey)
+	ontologyHandler := ontologyhandler.New(ontologyService, handlerAPIKey).WithRuleLister(ruleRepo)
+	ruleHandler := rulehandler.New(ruleRepo, ontologyService, handlerAPIKey)
 	healthHandler := healthhandler.New(ontologyArtifacts)
 
 	mux := http.NewServeMux()
@@ -196,9 +229,36 @@ func main() {
 	mux.Handle("/logs/runs/", traceHandler)
 	mux.Handle("/", workflowHandler)
 
+	// rootHandler is the outermost handler; in AlitaSense mode it exposes the
+	// platform health endpoint without JWT and protects everything else with
+	// the JWT middleware.
+	var rootHandler http.Handler = mux
+	if config.AlitaSenseEnabled {
+		// The health endpoint must be reachable before registration, so it
+		// is registered on the outer mux ahead of the JWT-protected routes.
+		outer := http.NewServeMux()
+		outer.HandleFunc(registration.HealthPath, registration.HealthHandler)
+		outer.Handle("/", auth.JWTMiddleware(config.AlitaSenseSSOEndpoint, alitaSenseApplicationCode)(mux))
+		rootHandler = outer
+
+		registrar := registration.NewRegistrar(registration.Config{
+			ManagerOrigin:   alitaSenseManagerOrigin(config),
+			ApplicationCode: alitaSenseApplicationCode,
+			DisplayName:     alitaSenseDisplayName,
+			UpstreamOrigin:  config.AlitaSenseUpstreamOrigin,
+			SpecRevision:    config.AlitaSenseSpecRevision,
+		}, log)
+		// Registration runs in the background and never blocks startup.
+		go func() {
+			if err := registrar.Register(ctx); err != nil {
+				log.Error(ctx, "alitasense registration stopped", "error", err)
+			}
+		}()
+	}
+
 	server := &http.Server{
 		Addr:              config.Addr,
-		Handler:           mux,
+		Handler:           rootHandler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -280,6 +340,7 @@ func loadConfig(path string) (Config, error) {
 		OntologyVectorIndex:         "ontofly-ontology-embeddings",
 		OntologyEmbeddingDimensions: 64,
 		RuleStorePath:               "/tmp/ontofly-rules",
+		AlitaSenseSpecRevision:      1,
 	}
 
 	data, err := os.ReadFile(path)
@@ -346,6 +407,29 @@ func loadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("parse ONTOAGENT_DEMO_MODE: %w", parseErr)
 		}
 		config.DemoMode = demoMode
+	}
+	if value := os.Getenv("ALITASENSE_ENABLED"); value != "" {
+		enabled, parseErr := strconv.ParseBool(value)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("parse ALITASENSE_ENABLED: %w", parseErr)
+		}
+		config.AlitaSenseEnabled = enabled
+	}
+	if value := os.Getenv("ALITASENSE_SSO_ENDPOINT"); value != "" {
+		config.AlitaSenseSSOEndpoint = value
+	}
+	if value := os.Getenv("ALITASENSE_UPSTREAM_ORIGIN"); value != "" {
+		config.AlitaSenseUpstreamOrigin = value
+	}
+	if value := os.Getenv("ALITASENSE_MANAGER_ORIGIN"); value != "" {
+		config.AlitaSenseManagerOrigin = value
+	}
+	if value := os.Getenv("ALITASENSE_SPEC_REVISION"); value != "" {
+		revision, parseErr := strconv.ParseUint(value, 10, 64)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("parse ALITASENSE_SPEC_REVISION: %w", parseErr)
+		}
+		config.AlitaSenseSpecRevision = revision
 	}
 	return config, nil
 }
