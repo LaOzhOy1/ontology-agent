@@ -29,11 +29,10 @@ import (
 	observabilityhandler "ontofly/internal/observability/handler"
 	observabilityrepo "ontofly/internal/observability/repo"
 	observabilityservice "ontofly/internal/observability/service"
-	ontologyhandler "ontofly/internal/ontology/handler"
+	ontologyproxy "ontofly/internal/ontology/proxy"
 	ontologyrepo "ontofly/internal/ontology/repo"
 	ontologyservice "ontofly/internal/ontology/service"
 	"ontofly/internal/registration"
-	rulehandler "ontofly/internal/rule/handler"
 	rulerepo "ontofly/internal/rule/repo"
 	sessionhandler "ontofly/internal/session/handler"
 	sessionrepo "ontofly/internal/session/repo"
@@ -91,6 +90,9 @@ type Config struct {
 	OntologyVectorIndex         string                            `json:"ontology_vector_index"`
 	OntologyEmbeddingDimensions int                               `json:"ontology_embedding_dimensions"`
 	RuleStorePath               string                            `json:"rule_store_path"`
+	OntologyServiceBaseURL      string                            `json:"ontology_service_base_url"`
+	OntologyServiceAPIKey       string                            `json:"ontology_service_api_key"`
+	OntologyServiceTimeoutMS    int                               `json:"ontology_service_timeout_ms"`
 	AlitaSenseEnabled           bool                              `json:"alitasense_enabled"`
 	AlitaSenseSSOEndpoint       string                            `json:"alitasense_sso_endpoint"`
 	AlitaSenseUpstreamOrigin    string                            `json:"alitasense_upstream_origin"`
@@ -211,8 +213,15 @@ func main() {
 	modelHandler := modelprovider.NewModelHandler(handlerAPIKey, providerRegistry)
 	uiCatalogHandler := uicatalog.NewHandler(handlerAPIKey, uiCatalog)
 	skillDebugHandler := skillhandler.New(skillService, handlerAPIKey)
-	ontologyHandler := ontologyhandler.New(ontologyService, handlerAPIKey).WithRuleLister(ruleRepo)
-	ruleHandler := rulehandler.New(ruleRepo, ontologyService, handlerAPIKey)
+	ontologyProxy, err := ontologyproxy.New(ontologyproxy.Config{
+		BaseURL: config.OntologyServiceBaseURL,
+		APIKey:  config.OntologyServiceAPIKey,
+		Timeout: time.Duration(config.OntologyServiceTimeoutMS) * time.Millisecond,
+	})
+	if err != nil {
+		log.Error(ctx, "build ontology service proxy failed", "error", err)
+		os.Exit(1)
+	}
 	healthHandler := healthhandler.New(ontologyArtifacts)
 
 	mux := http.NewServeMux()
@@ -221,10 +230,10 @@ func main() {
 	mux.Handle("/model-providers", modelHandler)
 	mux.Handle("/ui-catalog", uiCatalogHandler)
 	mux.Handle("/tools/debug", skillDebugHandler)
-	mux.Handle("/ontologies", ontologyHandler)
-	mux.Handle("/ontologies/", ontologyHandler)
-	mux.Handle("/rules", ruleHandler)
-	mux.Handle("/rules/", ruleHandler)
+	mux.Handle("/api/ontologies", ontologyProxy)
+	mux.Handle("/api/ontologies/", ontologyProxy)
+	mux.Handle("/api/rules", ontologyProxy)
+	mux.Handle("/api/rules/", ontologyProxy)
 	mux.Handle("/agents", agentDSLHandler) // GET /agents lists the space's agents.
 	mux.Handle("/agents/", routeAgentRequests(workflowHandler, agentDSLHandler))
 	mux.Handle("/sessions/", sessionHandler)
@@ -344,6 +353,9 @@ func loadConfig(path string) (Config, error) {
 		OntologyVectorIndex:         "ontofly-ontology-embeddings",
 		OntologyEmbeddingDimensions: 64,
 		RuleStorePath:               "/tmp/ontofly-rules",
+		OntologyServiceBaseURL:      "http://localhost:8081",
+		OntologyServiceAPIKey:       "ontology-dev-key",
+		OntologyServiceTimeoutMS:    30000,
 		AlitaSenseSpecRevision:      1,
 	}
 
@@ -404,6 +416,19 @@ func loadConfig(path string) (Config, error) {
 	}
 	if value := os.Getenv("ONTOLOGY_RULE_STORE_PATH"); value != "" {
 		config.RuleStorePath = value
+	}
+	if value := os.Getenv("ONTOLOGY_SERVICE_BASE_URL"); value != "" {
+		config.OntologyServiceBaseURL = value
+	}
+	if value := os.Getenv("ONTOLOGY_SERVICE_API_KEY"); value != "" {
+		config.OntologyServiceAPIKey = value
+	}
+	if value := os.Getenv("ONTOLOGY_SERVICE_TIMEOUT_MS"); value != "" {
+		timeoutMS, parseErr := strconv.Atoi(value)
+		if parseErr != nil || timeoutMS <= 0 {
+			return Config{}, fmt.Errorf("parse ONTOLOGY_SERVICE_TIMEOUT_MS: must be a positive integer")
+		}
+		config.OntologyServiceTimeoutMS = timeoutMS
 	}
 	if value := os.Getenv("ONTOAGENT_DEMO_MODE"); value != "" {
 		demoMode, parseErr := strconv.ParseBool(value)
