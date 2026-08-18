@@ -42,7 +42,7 @@
     },
     {
       "from": "entity_resolution",
-      "to": "build_filters"
+      "to": "semantic_bind"
     },
     {
       "from": "semantic_context",
@@ -69,7 +69,7 @@
       "to": "end"
     },
     {
-      "from": "build_filters",
+      "from": "semantic_bind",
       "to": "semantic_context"
     }
   ],
@@ -282,23 +282,28 @@
       "type": "agent"
     },
     {
-      "id": "build_filters",
+      "id": "semantic_bind",
       "type": "tool",
       "position": {
         "x": 1880,
         "y": 500
       },
       "tool_config": {
-        "skill_id": "entity_filters",
-        "tool_name": "build_entity_filters",
+        "skill_id": "semantic_bind",
+        "tool_name": "bind_semantics",
         "inputs": [
           {
-            "name": "entity_names",
+            "name": "values",
             "selector": [
               "entity_resolution",
               "structured_output",
               "entity_names"
             ]
+          },
+          {
+            "name": "hint",
+            "source": "constant",
+            "value": "entity_name"
           }
         ],
         "timeout_ms": 5000
@@ -343,11 +348,10 @@
             ]
           },
           {
-            "name": "filters",
+            "name": "semantic_bindings",
             "selector": [
-              "build_filters",
-              "data",
-              "filters"
+              "semantic_bind",
+              "data"
             ]
           },
           {
@@ -379,7 +383,7 @@
             "type": "map"
           }
         },
-        "system_prompt": "依据 question、filters 和 semantic_context 选择一个已编译查询能力，生成只读 SPARQL；不执行查询。\n\n关键规则：\n1. 先根据 question 的数据意图从 semantic_context.capabilities 中选择正确的 capability。例如用户问注册资本，就选包含 register_capital projection 的 capability，而不是选 RegistrationVerify。\n2. filters 提供了可用于过滤企业名称的谓词列表（predicate_name + values）。在你选定 capability 后，从 filters 中选择该 capability 的 projections 里存在的那个过滤字段。优先使用 entity_name，其次 entname_hy。\n3. 用选中的 filter 构建 FILTER 子句：FILTER(?entity_name = \"华为技术有限公司\")。绝对禁止使用 VALUES ?entity_id——entity_id 是数据库主键，不是名称。\n4. 只使用选中 capability 的 subject_class_uri、projections 和 verified query_paths。禁止猜测 IRI。\n5. 如果用户问题过于宽泛，默认从以下维度切入：工商信息、股东、风险、经营状态、注册资本。\n\n输出 capability_id、purpose 和 sparql。SPARQL 必须使用 DISTINCT、LIMIT 不超过 50。",
+        "system_prompt": "依据 question、semantic_bindings 和 semantic_context 选择一个已编译查询能力，生成只读 SPARQL；不执行查询。\n\n关键规则：\n1. semantic_bindings.values 是经过消歧确认的企业全称。semantic_bindings.bindings 告诉你这些值在本体中可以绑定到哪些谓词（如 entity_name、entname_hy）以及它们属于哪个 class。这是语义参考信息，由你决定是否使用、如何使用。\n2. 根据用户 question 的数据意图从 semantic_context 中选择正确的 capability。例如用户问注册资本，选包含 register_capital 的 capability。\n3. 如果你需要按企业名称过滤，从 semantic_bindings.bindings 中选择你所选 capability 的 class 对应的 predicate。禁止使用 entity_id 过滤企业名称——entity_id 是数据库主键。\n4. 只使用选中 capability 的 projections 和 verified query_paths。禁止猜测 IRI。\n5. 如果用户问题过于宽泛，默认从以下维度切入：工商信息、股东、风险、经营状态、注册资本。\n\n输出 capability_id、purpose 和 sparql。SPARQL 必须使用 DISTINCT、LIMIT 不超过 50。",
         "temperature": 0
       },
       "id": "query_plan",

@@ -147,12 +147,12 @@ func TestDefaultDataQueryAgentArtifactsProduceMappedVocabulary(t *testing.T) {
 		t.Fatalf("entity_resolution memory config = %#v, want explicitly disabled", entityConfig.MemoryConfig)
 	}
 	if queryPlan == nil || queryPlan.AgentConfig == nil || len(queryPlan.AgentConfig.InputMappings) < 2 {
-		t.Fatal("default Agent is missing query_plan filters binding")
+		t.Fatal("default Agent is missing query_plan semantic_bindings binding")
 	}
-	filtersBinding := queryPlan.AgentConfig.InputMappings[1]
-	if filtersBinding.Name != "filters" || len(filtersBinding.Selector) != 3 ||
-		filtersBinding.Selector[0] != "build_filters" || filtersBinding.Selector[1] != "data" || filtersBinding.Selector[2] != "filters" {
-		t.Fatalf("query_plan filters binding = %#v", filtersBinding)
+	bindingsMapping := queryPlan.AgentConfig.InputMappings[1]
+	if bindingsMapping.Name != "semantic_bindings" || len(bindingsMapping.Selector) != 2 ||
+		bindingsMapping.Selector[0] != "semantic_bind" || bindingsMapping.Selector[1] != "data" {
+		t.Fatalf("query_plan semantic_bindings binding = %#v", bindingsMapping)
 	}
 	capabilitySchema, ok := queryPlan.AgentConfig.StructuredOutput.Schema.Properties["capability_id"]
 	if !ok || capabilitySchema.Type != "string" {

@@ -156,8 +156,8 @@ func NewStrictOntologySkills(config OntologyToolConfig) *Service {
 			Tools:        []model.Tool{{Name: "resolve_entity", Description: "按企业简称或关键词搜索候选企业，只返回精确企业全称；结构化取数前用于消歧。", Parameters: objectSchema(map[string]any{"entity_name": map[string]any{"type": "string", "description": "需要消歧的企业名称、简称或关键词"}}, "entity_name"), HandlerRef: "ontology.resolve_entity"}},
 		},
 		{
-			Name: "entity_filters", Description: "将消歧后的企业名称映射为确定性 SPARQL 过滤条件。",
-			Tools: []model.Tool{{Name: "build_entity_filters", Description: "根据已编译能力目录，将企业全称映射为可用于 SPARQL FILTER 的谓词和值，无需 LLM 猜测。", Parameters: objectSchema(map[string]any{"entity_names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "经过消歧确认的企业全称列表"}}, "entity_names"), HandlerRef: "ontology.build_entity_filters"}},
+			Name: "semantic_bind", Description: "为工作流中产生的裸值标注本体语义，告诉后续节点该值对应哪些谓词和类。",
+			Tools: []model.Tool{{Name: "bind_semantics", Description: "将值与本体中的谓词绑定：返回该值可以匹配的所有 predicate、所属 class 和数据类型。不决定如何使用，由下游 LLM 自主决策。", Parameters: objectSchema(map[string]any{"values": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "需要标注语义的值列表"}, "hint": map[string]any{"type": "string", "description": "可选提示：值的类型（如 entity_name, person_name），用于缩小匹配范围"}}, "values"), HandlerRef: "ontology.bind_semantics"}},
 		},
 		{
 			Name: "ontology_sparql_generation", Description: "从绑定本体检索可映射类和属性，生成查询计划。",
@@ -180,9 +180,9 @@ func NewStrictOntologySkills(config OntologyToolConfig) *Service {
 			},
 		},
 	}, map[string]Handler{
-		"ontology.resolve_entity":       ResolveEntityHandler{config: config, client: client},
-		"ontology.build_entity_filters": BuildEntityFiltersHandler{},
-		"ontology.inspect":              InspectOntologyHandler{},
+		"ontology.resolve_entity":   ResolveEntityHandler{config: config, client: client},
+		"ontology.bind_semantics":   SemanticBindHandler{},
+		"ontology.inspect":          InspectOntologyHandler{},
 		"ontology.query":                queryHandler,
 		"ontology.validate_query":       ValidateOntologyQueryHandler{},
 		"ontology.semantic_context":     SemanticContextHandler{},
@@ -267,67 +267,108 @@ func objectSchema(properties map[string]any, required ...string) map[string]any 
 	return result
 }
 
-// BuildEntityFiltersHandler maps entity names to deterministic SPARQL filter
-// conditions by scanning the compiled capability catalog for name-like
-// filterable projections. It returns available filter predicates WITHOUT
-// specifying which capability to use — that decision belongs to query_plan
-// which considers both filters and the user's data intent.
-type BuildEntityFiltersHandler struct{}
+// SemanticBindHandler annotates raw values with their ontological semantics.
+// When a workflow step produces a value (e.g. entity_resolution returns a
+// company name), downstream LLM nodes need to know what that value *means* in
+// the ontology — which predicates it could bind to, what classes those
+// predicates belong to, and what datatype it carries. This tool provides that
+// binding without deciding how to use the value; that decision stays with the
+// LLM generating the query plan.
+type SemanticBindHandler struct{}
 
-type entityFilter struct {
-	PredicateURI  string   `json:"predicate_uri"`
-	PredicateName string   `json:"predicate_name"`
-	Operator      string   `json:"operator"`
-	Values        []string `json:"values"`
+type semanticBinding struct {
+	PredicateURI  string `json:"predicate_uri"`
+	PredicateName string `json:"predicate_name"`
+	DomainClass   string `json:"domain_class"`
+	DomainLabel   string `json:"domain_label,omitempty"`
+	Datatype      string `json:"datatype,omitempty"`
+	Filterable    bool   `json:"filterable"`
 }
 
-func (BuildEntityFiltersHandler) Execute(_ context.Context, arguments map[string]any, runtime dto.RuntimeContext) (model.Result, error) {
-	rawNames, _ := arguments["entity_names"].([]any)
-	if len(rawNames) == 0 {
-		return model.Result{}, fmt.Errorf("entity_names is required")
+func (SemanticBindHandler) Execute(_ context.Context, arguments map[string]any, runtime dto.RuntimeContext) (model.Result, error) {
+	rawValues, _ := arguments["values"].([]any)
+	if len(rawValues) == 0 {
+		return model.Result{}, fmt.Errorf("values is required (string array)")
 	}
-	entityNames := make([]string, 0, len(rawNames))
-	for _, raw := range rawNames {
-		if name, ok := raw.(string); ok && strings.TrimSpace(name) != "" {
-			entityNames = append(entityNames, strings.TrimSpace(name))
+	values := make([]string, 0, len(rawValues))
+	for _, raw := range rawValues {
+		if v, ok := raw.(string); ok && strings.TrimSpace(v) != "" {
+			values = append(values, strings.TrimSpace(v))
 		}
 	}
-	if len(entityNames) == 0 {
-		return model.Result{}, fmt.Errorf("entity_names must contain at least one non-empty string")
+	if len(values) == 0 {
+		return model.Result{}, fmt.Errorf("values must contain at least one non-empty string")
 	}
+
+	hint := ""
+	if h, ok := arguments["hint"].(string); ok {
+		hint = strings.TrimSpace(h)
+	}
+
 	if runtime.Capabilities == nil {
 		return model.Result{}, fmt.Errorf("compiled capability catalog is required")
 	}
 
-	// Collect unique name-like predicates across all valid capabilities
+	// Build term index
+	type termInfo struct {
+		Label  string
+		Ranges []string
+	}
+	terms := map[string]termInfo{}
+	for _, term := range runtime.Capabilities.Terms {
+		terms[term.URI] = termInfo{Label: term.Label, Ranges: term.Ranges}
+	}
+
+	// Scan capabilities for matching predicates
 	seen := map[string]bool{}
-	filters := []entityFilter{}
+	bindings := []semanticBinding{}
 	for _, capability := range runtime.Capabilities.Capabilities {
 		if !capability.Verification.MappingValid || !capability.Verification.DomainRangeValid {
 			continue
 		}
 		for _, projection := range capability.Projections {
-			if !projection.Filterable {
+			if seen[projection.PredicateURI] {
 				continue
 			}
-			if isEntityNameProjection(projection.Name) && !seen[projection.PredicateURI] {
+			if matchesSemanticHint(projection.Name, hint) {
 				seen[projection.PredicateURI] = true
-				filters = append(filters, entityFilter{
+				domainLabel := ""
+				if dt, ok := terms[capability.SubjectClassURI]; ok {
+					domainLabel = dt.Label
+				}
+				datatype := projection.DatatypeURI
+				if datatype == "" {
+					if t, ok := terms[projection.PredicateURI]; ok && len(t.Ranges) > 0 {
+						datatype = t.Ranges[0]
+					}
+				}
+				bindings = append(bindings, semanticBinding{
 					PredicateURI:  projection.PredicateURI,
 					PredicateName: projection.Name,
-					Operator:      "eq",
-					Values:        entityNames,
+					DomainClass:   capability.SubjectClassURI,
+					DomainLabel:   domainLabel,
+					Datatype:      datatype,
+					Filterable:    projection.Filterable,
 				})
 			}
 		}
 	}
 
-	payload := map[string]any{
-		"filters":      filters,
-		"entity_names": entityNames,
-		"hint":         "Use the filter whose predicate_name exists in the capability you select based on the user's data intent. Prefer entity_name over entname variants.",
+	return encodedResult(map[string]any{
+		"values":   values,
+		"bindings": bindings,
+	})
+}
+
+// matchesSemanticHint returns true if the projection matches the hint.
+// When no hint is given, falls back to entity-name heuristics.
+func matchesSemanticHint(projName, hint string) bool {
+	if hint != "" {
+		lower := strings.ToLower(projName)
+		hintLower := strings.ToLower(hint)
+		return lower == hintLower || strings.Contains(lower, hintLower)
 	}
-	return encodedResult(payload)
+	return isEntityNameProjection(projName)
 }
 
 // isEntityNameProjection returns true for projections that represent an entity
