@@ -1,4 +1,4 @@
-export function createAPI(baseURL, apiKey, ontologyService = {}, options = {}) {
+export function createAPI(baseURL, apiKey, options = {}) {
   // Deployed mode: the app runs behind the AlitaSense Manager gateway, which
   // authenticates via the session cookie and injects the user JWT — the
   // frontend must not send API keys and must include credentials.
@@ -6,10 +6,10 @@ export function createAPI(baseURL, apiKey, ontologyService = {}, options = {}) {
   const onUnauthorized = typeof options.onUnauthorized === "function" ? options.onUnauthorized : redirectToManagerLogin;
   const authHeaders = (headers, key) => (deployed ? headers : { "X-API-Key": key, ...headers });
   const jsonHeaders = authHeaders({ Accept: "application/json" }, apiKey);
-  // Ontology management (ontologies/rules/capabilities) lives on the standalone
-  // ontology service; it falls back to the main base URL when not configured.
-  const ontologyBaseURL = ontologyService.baseURL || baseURL;
-  const ontologyHeaders = authHeaders({ Accept: "application/json" }, ontologyService.apiKey ?? apiKey);
+  // The browser never reaches the internal ontology service directly. Agent
+  // service routes under /api authenticate and proxy these requests.
+  const ontologyBaseURL = baseURL.endsWith("/api") ? baseURL : `${baseURL}/api`;
+  const ontologyHeaders = jsonHeaders;
   const ontologyJSONHeaders = { ...ontologyHeaders, "Content-Type": "application/json" };
 
   async function fetchAPI(url, requestOptions = {}) {

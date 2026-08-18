@@ -98,17 +98,8 @@ const DEFAULT_API_BASE = DEPLOYED_MODE
     : `${window.location.origin}/api`;
 const API_BASE = localStorage.getItem("ontoagent.api.base") || DEFAULT_API_BASE;
 const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
-// The ontology service runs standalone (default port 8081) with its own key;
-// deployed behind Manager it is reached through the same gateway base path.
-const DEFAULT_ONTOLOGY_API_BASE = DEPLOYED_MODE
-  ? DEFAULT_API_BASE
-  : LOCAL_HOST
-    ? "http://127.0.0.1:8081"
-    : `${window.location.origin}/ontology-api`;
-const ONTOLOGY_API_BASE = localStorage.getItem("ontoagent.ontology.base") || DEFAULT_ONTOLOGY_API_BASE;
-const ONTOLOGY_API_KEY = localStorage.getItem("ontoagent.ontology.key") || "ontology-dev-key";
 const DEMO_MODE = demoModeEnabled(localStorage);
-const api = createAPI(API_BASE, API_KEY, { baseURL: ONTOLOGY_API_BASE, apiKey: ONTOLOGY_API_KEY }, { deployed: DEPLOYED_MODE });
+const api = createAPI(API_BASE, API_KEY, { deployed: DEPLOYED_MODE });
 
 let modelProviderStatus = {};
 
