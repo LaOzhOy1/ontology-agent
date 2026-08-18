@@ -188,6 +188,7 @@ const els = {
   zoomInButton: document.querySelector("#zoomInButton"),
   zoomSelect: document.querySelector("#zoomSelect"),
   fitViewButton: document.querySelector("#fitViewButton"),
+  autoLayoutButton: document.querySelector("#autoLayoutButton"),
   validationButton: document.querySelector("#validationButton"),
   validationButtonLabel: document.querySelector("#validationButtonLabel"),
   validationCount: document.querySelector("#validationCount"),
@@ -1460,6 +1461,7 @@ function bindEvents() {
   els.zoomInButton.addEventListener("click", () => zoomCanvasByStep(1));
   els.zoomSelect.addEventListener("change", () => setCanvasZoom(Number(els.zoomSelect.value)));
   els.fitViewButton.addEventListener("click", fitCanvasView);
+  els.autoLayoutButton.addEventListener("click", autoLayoutNodes);
   els.validationButton.addEventListener("click", () => {
     validationPanelOpen = !validationPanelOpen;
     renderValidationUI();
@@ -5142,6 +5144,83 @@ function setCanvasZoom(nextZoom) {
   });
   renderViewport();
   markDirty({ affectsExecution: false });
+}
+
+// autoLayoutNodes arranges nodes in a layered left-to-right graph layout
+// using topological sorting and lane assignment for branching paths.
+function autoLayoutNodes() {
+  const nodes = state.nodes;
+  const edges = state.edges;
+  if (!nodes || nodes.length === 0) return;
+
+  const X_GAP = 300;
+  const Y_GAP = 200;
+  const X_START = 80;
+  const Y_CENTER = 300;
+
+  // Build adjacency and in-degree
+  const adj = {};
+  const inDeg = {};
+  const parents = {};
+  for (const n of nodes) {
+    adj[n.id] = [];
+    inDeg[n.id] = 0;
+    parents[n.id] = [];
+  }
+  for (const e of edges) {
+    if (adj[e.from]) adj[e.from].push({ to: e.to, handle: e.source_handle || "" });
+    if (inDeg[e.to] !== undefined) inDeg[e.to]++;
+    if (parents[e.to]) parents[e.to].push(e.from);
+  }
+
+  // Topological sort (BFS) to assign columns
+  const queue = [];
+  const col = {};
+  for (const n of nodes) {
+    if (inDeg[n.id] === 0) {
+      queue.push(n.id);
+      col[n.id] = 0;
+    }
+  }
+  let maxCol = 0;
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const { to } of adj[cur]) {
+      col[to] = Math.max(col[to] || 0, col[cur] + 1);
+      maxCol = Math.max(maxCol, col[to]);
+      inDeg[to]--;
+      if (inDeg[to] === 0) queue.push(to);
+    }
+  }
+
+  // Group nodes by column
+  const columns = [];
+  for (let i = 0; i <= maxCol; i++) columns.push([]);
+  for (const n of nodes) {
+    const c = col[n.id] !== undefined ? col[n.id] : 0;
+    columns[c].push(n.id);
+  }
+
+  // Assign y positions: center each column, spread nodes vertically
+  const yPos = {};
+  for (const column of columns) {
+    const count = column.length;
+    const totalHeight = (count - 1) * Y_GAP;
+    const startY = Y_CENTER - totalHeight / 2;
+    for (let i = 0; i < count; i++) {
+      yPos[column[i]] = startY + i * Y_GAP;
+    }
+  }
+
+  // Apply positions
+  for (const n of nodes) {
+    const c = col[n.id] !== undefined ? col[n.id] : 0;
+    n.position = { x: X_START + c * X_GAP, y: yPos[n.id] };
+  }
+
+  renderNodes();
+  renderEdges();
+  fitCanvasView();
 }
 
 function fitCanvasView(persist = true) {
