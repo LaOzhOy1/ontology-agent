@@ -46,6 +46,35 @@ test("a disabled structured_output is normalized but not serialized", () => {
   assert.equal(serialized.agent_config.structured_output, undefined);
 });
 
+test("ontology_binding serializes at the DSL top level and survives normalizeState", () => {
+  const payload = draftPayload({
+    agentId: "agent-a",
+    agentName: "Agent A",
+    sessionId: "session-a",
+    failureStrategy: "fail_fast",
+    ontologyBinding: { ontology_id: "ontobiz-enterprise", version: "1", mapping_ids: ["map:enterprise"] },
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [{ id: "agent", type: "agent", x: 0, y: 0, config: { provider: "deepseek", model_id: "deepseek-v4-flash" } }],
+    edges: [],
+  });
+  assert.deepEqual(payload.dsl.ontology_binding, {
+    ontology_id: "ontobiz-enterprise",
+    version: "1",
+    mapping_ids: ["map:enterprise"],
+  });
+  assert.equal(payload.dsl.nodes[0].agent_config.ontology_binding, undefined);
+
+  const unbound = draftPayload({
+    agentId: "agent-a",
+    agentName: "Agent A",
+    sessionId: "session-a",
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [],
+    edges: [],
+  });
+  assert.equal(unbound.dsl.ontology_binding, undefined);
+});
+
 test("a removed provider recovers to the configured DeepSeek provider", () => {
   setModelProviders([
     { id: "deepseek", configured: true, default_model: "deepseek-v4-flash", models: [{ id: "deepseek-v4-flash" }] },

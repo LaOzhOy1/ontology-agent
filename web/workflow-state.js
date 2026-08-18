@@ -1,6 +1,7 @@
 import { defaultModelID, defaultProviderID, reconcileAgentModelConfig } from "./model-providers.js";
 import { normalizeViewport } from "./canvas-viewport.js";
 import { canonicalizeConditionOperator } from "./if-else-config.js";
+import { normalizeOntologyBinding } from "./ontology-binding.js";
 
 export function normalizeAgentConfig(config) {
   const normalized = {
@@ -182,6 +183,7 @@ export function draftPayload(state) {
       viewport: normalizeViewport(state.viewport),
       ...(state.semanticBundleRef ? { semantic_bundle_ref: normalizeSemanticBundleRef(state.semanticBundleRef) } : {}),
       ...(state.ontologyRef ? { ontology_ref: normalizeOntologyRef(state.ontologyRef) } : {}),
+      ...(normalizeOntologyBinding(state.ontologyBinding) ? { ontology_binding: normalizeOntologyBinding(state.ontologyBinding) } : {}),
       ...(state.ontologyFile ? { ontology_file: normalizeTTLFile(state.ontologyFile) } : {}),
       ...(state.mappingFile ? { mapping_file: normalizeTTLFile(state.mappingFile) } : {}),
       ...((state.chatVariables ?? []).length ? { chat_variables: normalizeChatVariables(state.chatVariables) } : {}),
@@ -269,6 +271,7 @@ export function normalizeState(nextState) {
   if (!("debugInput" in nextState)) nextState.debugInput = "hello";
   if (!("failureStrategy" in nextState)) nextState.failureStrategy = "fail_fast";
   if (!("semanticBundleRef" in nextState)) nextState.semanticBundleRef = null;
+  nextState.ontologyBinding = normalizeOntologyBinding(nextState.ontologyBinding);
   nextState.ontologyFile = normalizeTTLFile(nextState.ontologyFile);
   nextState.mappingFile = normalizeTTLFile(nextState.mappingFile);
   nextState.chatVariables = normalizeChatVariables(nextState.chatVariables);

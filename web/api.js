@@ -1,5 +1,57 @@
-export function createAPI(baseURL, apiKey) {
-  const jsonHeaders = { "X-API-Key": apiKey, Accept: "application/json" };
+export function createAPI(baseURL, apiKey, ontologyService = {}, options = {}) {
+  // Deployed mode: the app runs behind the AlitaSense Manager gateway, which
+  // authenticates via the session cookie and injects the user JWT — the
+  // frontend must not send API keys and must include credentials.
+  const deployed = Boolean(options.deployed);
+  const onUnauthorized = typeof options.onUnauthorized === "function" ? options.onUnauthorized : redirectToManagerLogin;
+  const authHeaders = (headers, key) => (deployed ? headers : { "X-API-Key": key, ...headers });
+  const jsonHeaders = authHeaders({ Accept: "application/json" }, apiKey);
+  // Ontology management (ontologies/rules/capabilities) lives on the standalone
+  // ontology service; it falls back to the main base URL when not configured.
+  const ontologyBaseURL = ontologyService.baseURL || baseURL;
+  const ontologyHeaders = authHeaders({ Accept: "application/json" }, ontologyService.apiKey ?? apiKey);
+  const ontologyJSONHeaders = { ...ontologyHeaders, "Content-Type": "application/json" };
+
+  async function fetchAPI(url, requestOptions = {}) {
+    const response = await fetch(url, deployed ? { ...requestOptions, credentials: "include" } : requestOptions);
+    if (deployed && response.status === 401) {
+      onUnauthorized();
+      throw new Error("HTTP 401");
+    }
+    return response;
+  }
+
+  async function requestJSON(url, requestOptions) {
+    const response = await fetchAPI(url, requestOptions);
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error ?? `HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  async function requestNoContent(url, requestOptions) {
+    const response = await fetchAPI(url, requestOptions);
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error ?? `HTTP ${response.status}`);
+    }
+  }
+
+  async function requestEventStream(url, payload) {
+    const response = await fetchAPI(url, {
+      method: "POST",
+      headers: authHeaders({ Accept: "text/event-stream", "Content-Type": "application/json" }, apiKey),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error ?? `SSE request failed: HTTP ${response.status}`);
+    }
+    if (!response.body) throw new Error("SSE request failed: empty response body");
+    return response;
+  }
+
   return {
     listAgents: () => requestJSON(`${baseURL}/agents`, { headers: jsonHeaders }),
     listModelProviders: () => requestJSON(`${baseURL}/model-providers`, { headers: jsonHeaders }),
@@ -41,7 +93,6 @@ export function createAPI(baseURL, apiKey) {
           session_id: sessionID || undefined,
           input_overrides: hasOverrides(inputOverrides) ? inputOverrides : undefined,
         },
-        apiKey,
       );
     },
     streamDraftRun(agentID, nodeID, input, sessionID, inputOverrides) {
@@ -55,39 +106,40 @@ export function createAPI(baseURL, apiKey) {
           session_id: sessionID || undefined,
           input_overrides: hasOverrides(inputOverrides) ? inputOverrides : undefined,
         },
-        apiKey,
       );
     },
     resumeRun: (runID, humanInput, option) =>
-      requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput, option }, apiKey),
-    listRules: () => requestJSON(`${baseURL}/rules`, { headers: jsonHeaders }),
-    getRule: (ruleID) => requestJSON(`${baseURL}/rules/${encodeURIComponent(ruleID)}`, { headers: jsonHeaders }),
+      requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput, option }),
+    listOntologies: (namespace = "") =>
+      requestJSON(`${ontologyBaseURL}/ontologies${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ""}`, { headers: ontologyHeaders }),
+    listRules: () => requestJSON(`${ontologyBaseURL}/rules`, { headers: ontologyHeaders }),
+    getRule: (ruleID) => requestJSON(`${ontologyBaseURL}/rules/${encodeURIComponent(ruleID)}`, { headers: ontologyHeaders }),
     createRule: (rule) =>
-      requestJSON(`${baseURL}/rules`, {
+      requestJSON(`${ontologyBaseURL}/rules`, {
         method: "POST",
-        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        headers: ontologyJSONHeaders,
         body: JSON.stringify(rule),
       }),
     updateRule: (ruleID, rule) =>
-      requestJSON(`${baseURL}/rules/${encodeURIComponent(ruleID)}`, {
+      requestJSON(`${ontologyBaseURL}/rules/${encodeURIComponent(ruleID)}`, {
         method: "PUT",
-        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        headers: ontologyJSONHeaders,
         body: JSON.stringify(rule),
       }),
     deleteRule: (ruleID) =>
-      requestNoContent(`${baseURL}/rules/${encodeURIComponent(ruleID)}`, { method: "DELETE", headers: jsonHeaders }),
+      requestNoContent(`${ontologyBaseURL}/rules/${encodeURIComponent(ruleID)}`, { method: "DELETE", headers: ontologyHeaders }),
     toggleRule: (ruleID) =>
-      requestJSON(`${baseURL}/rules/${encodeURIComponent(ruleID)}/toggle`, { method: "POST", headers: jsonHeaders }),
+      requestJSON(`${ontologyBaseURL}/rules/${encodeURIComponent(ruleID)}/toggle`, { method: "POST", headers: ontologyHeaders }),
     previewRule: (rule, ontologyID) =>
-      requestJSON(`${baseURL}/rules/preview`, {
+      requestJSON(`${ontologyBaseURL}/rules/preview`, {
         method: "POST",
-        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        headers: ontologyJSONHeaders,
         body: JSON.stringify({ rule, ontology_id: ontologyID }),
       }),
     getOntologyArtifacts: (ontologyID, options = {}) =>
-      requestJSON(`${baseURL}/ontologies/${encodeURIComponent(ontologyID)}/artifacts${ontologyQuery(options)}`, { headers: jsonHeaders }),
+      requestJSON(`${ontologyBaseURL}/ontologies/${encodeURIComponent(ontologyID)}/artifacts${ontologyQuery(options)}`, { headers: ontologyHeaders }),
     getOntologyCapabilities: (ontologyID, options = {}) =>
-      requestJSON(`${baseURL}/ontologies/${encodeURIComponent(ontologyID)}/capabilities${ontologyQuery(options)}`, { headers: jsonHeaders }),
+      requestJSON(`${ontologyBaseURL}/ontologies/${encodeURIComponent(ontologyID)}/capabilities${ontologyQuery(options)}`, { headers: ontologyHeaders }),
   };
 }
 
@@ -121,35 +173,8 @@ export async function consumeEventStream(response, onEvent) {
   }
 }
 
-async function requestJSON(url, options) {
-  const response = await fetch(url, options);
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.error ?? `HTTP ${response.status}`);
-  }
-  return response.json();
-}
-
-async function requestNoContent(url, options) {
-  const response = await fetch(url, options);
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.error ?? `HTTP ${response.status}`);
-  }
-}
-
-async function requestEventStream(url, payload, apiKey) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { Accept: "text/event-stream", "Content-Type": "application/json", "X-API-Key": apiKey },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    throw new Error(payload.error ?? `SSE request failed: HTTP ${response.status}`);
-  }
-  if (!response.body) throw new Error("SSE request failed: empty response body");
-  return response;
+function redirectToManagerLogin() {
+  if (typeof window !== "undefined") window.location.href = "/";
 }
 
 function parseSseChunk(chunk) {

@@ -55,7 +55,9 @@ import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection }
 import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
 import { createRunLogsView } from "./run-logs-view.js";
 import { createOntologyView } from "./rule-config.js";
+import { createOntologyBindingPanel, normalizeOntologyBinding } from "./ontology-binding.js";
 import { createAutoSaveController } from "./auto-save.js";
+import { detectRuntimeBasePath, isDeployedMode } from "./base-path.js";
 
 const NODE_DEFS = Object.fromEntries(
   // Keep the legacy For definition only so old drafts can render and be deleted;
@@ -84,13 +86,29 @@ const WORKFLOW_NODE_WIDTH = 208;
 const WORKFLOW_NODE_HEIGHT = 92;
 const AUTO_SAVE_DELAY_MS = 800;
 
-const DEFAULT_API_BASE = ["localhost", "127.0.0.1"].includes(window.location.hostname)
-  ? "http://127.0.0.1:8080"
-  : `${window.location.origin}/api`;
+const BASE_PATH = detectRuntimeBasePath();
+const DEPLOYED_MODE = isDeployedMode(BASE_PATH);
+const LOCAL_HOST = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+// Behind the AlitaSense Manager gateway every request stays same-origin under
+// the app base path; the gateway injects the user JWT, so no API key is sent.
+const DEFAULT_API_BASE = DEPLOYED_MODE
+  ? `${window.location.origin}${BASE_PATH.slice(0, -1)}`
+  : LOCAL_HOST
+    ? "http://127.0.0.1:8080"
+    : `${window.location.origin}/api`;
 const API_BASE = localStorage.getItem("ontoagent.api.base") || DEFAULT_API_BASE;
 const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
+// The ontology service runs standalone (default port 8081) with its own key;
+// deployed behind Manager it is reached through the same gateway base path.
+const DEFAULT_ONTOLOGY_API_BASE = DEPLOYED_MODE
+  ? DEFAULT_API_BASE
+  : LOCAL_HOST
+    ? "http://127.0.0.1:8081"
+    : `${window.location.origin}/ontology-api`;
+const ONTOLOGY_API_BASE = localStorage.getItem("ontoagent.ontology.base") || DEFAULT_ONTOLOGY_API_BASE;
+const ONTOLOGY_API_KEY = localStorage.getItem("ontoagent.ontology.key") || "ontology-dev-key";
 const DEMO_MODE = demoModeEnabled(localStorage);
-const api = createAPI(API_BASE, API_KEY);
+const api = createAPI(API_BASE, API_KEY, { baseURL: ONTOLOGY_API_BASE, apiKey: ONTOLOGY_API_KEY }, { deployed: DEPLOYED_MODE });
 
 let modelProviderStatus = {};
 
@@ -102,6 +120,7 @@ const initialState = {
   failureStrategy: "fail_fast",
   semanticBundleRef: null,
   ontologyRef: null,
+  ontologyBinding: null,
   ontologyFile: null,
   mappingFile: null,
   chatVariables: [],
@@ -287,6 +306,14 @@ let agentSummaries = [];
 let pendingCreationFiles = null;
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
 const ontologyView = createOntologyView({ api, onBack: showSpace, onToast: showToast });
+const ontologyBindingPanel = createOntologyBindingPanel({
+  api,
+  t,
+  getBinding: () => state.ontologyBinding ?? null,
+  setBinding: (binding) => { state.ontologyBinding = binding; },
+  onCommit: () => { markDirty(); renderInspector(); },
+  onRefresh: () => { if (els.editorView.classList.contains("active")) renderInspector(); },
+});
 let toastTimer = null;
 const storedBackendSave = storedDraft?.saveHistory?.filter((record) => record.source === "backend").at(-1);
 const storedSavedAt = Date.parse(storedBackendSave?.saved_at ?? "");
@@ -304,6 +331,7 @@ init();
 
 function init() {
   translatePage();
+  if (DEPLOYED_MODE) document.getElementById("backToAlitaSense")?.removeAttribute("hidden");
   els.agentName.value = state.agentName;
   els.agentIdInput.value = state.agentId;
   els.sessionIdInput.value = state.sessionId;
@@ -2197,7 +2225,9 @@ function renderInspector() {
   els.configContent.append(renderAgentInputMappings(selected));
   els.configContent.append(renderAgentStructuredOutput(selected));
   els.configContent.append(renderModelConfigSection(selected));
+  els.configContent.append(ontologyBindingPanel.render(selected));
   els.configContent.append(renderSkillBindings(selected));
+  els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
   appendOutputs();
   applyCollapsibleConfigGroups();
@@ -4021,6 +4051,7 @@ async function loadAgentIntoEditor(agentId) {
     state.failureStrategy = fallback.failureStrategy;
     state.semanticBundleRef = null;
     state.ontologyRef = null;
+    state.ontologyBinding = null;
     state.ontologyFile = null;
     state.mappingFile = null;
     state.viewport = fallback.viewport;
@@ -4049,6 +4080,7 @@ function applyDSLToEditor(dsl) {
   state.failureStrategy = dsl.execution?.failure_strategy ?? "fail_fast";
   state.semanticBundleRef = dsl.semantic_bundle_ref ?? null;
   state.ontologyRef = dsl.ontology_ref ?? null;
+  state.ontologyBinding = normalizeOntologyBinding(dsl.ontology_binding);
   state.ontologyFile = dsl.ontology_file ?? null;
   state.mappingFile = dsl.mapping_file ?? null;
   state.chatVariables = normalizeChatVariables(dsl.chat_variables);
@@ -4645,6 +4677,7 @@ function loadStoredDraft() {
           failureStrategy: dsl.execution?.failure_strategy ?? "fail_fast",
           semanticBundleRef: dsl.semantic_bundle_ref ?? null,
           ontologyRef: dsl.ontology_ref ?? null,
+          ontologyBinding: normalizeOntologyBinding(dsl.ontology_binding),
           ontologyFile: dsl.ontology_file ?? null,
           mappingFile: dsl.mapping_file ?? null,
           chatVariables: normalizeChatVariables(dsl.chat_variables),

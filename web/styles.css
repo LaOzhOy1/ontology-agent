@@ -376,6 +376,24 @@ select {
   border-radius: 8px;
 }
 
+.back-home-link {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.back-home-link:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 .utility-button {
   border: 1px solid transparent;
   background: transparent;
@@ -3080,6 +3098,38 @@ select {
 
 .mapping-editor .field-hint {
   margin-top: 0;
+}
+
+.ontology-binding-mappings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.ontology-binding-mapping {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.ontology-binding-mapping input[type="checkbox"] {
+  width: auto;
+  flex: none;
+  margin: 0;
+}
+
+.ontology-binding-mapping span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .structured-output-toggle {
