@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"ontofly/internal/agentdsl/model"
@@ -76,6 +77,97 @@ func TestStoreRepositoryPublishAndRollback(t *testing.T) {
 	}
 	if len(recordsAfterRollback) != len(records) {
 		t.Fatalf("record count after rollback = %d, want %d", len(recordsAfterRollback), len(records))
+	}
+}
+
+func TestStoreRepositoryMigratesLegacyOntologyReference(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store.json")
+	store := definitionStore{Records: []definitionRecordJSON{{
+		RecordID: "draft-1", AgentID: "legacy", State: model.DefinitionStateDraft,
+		DSLContent: model.AgentDefinition{
+			ID: "legacy",
+			OntologyRef: &model.OntologyReference{
+				Namespace: "default", OntologyID: "enterprise", Version: "2",
+			},
+		},
+	}}}
+	data, err := json.Marshal(store)
+	if err != nil {
+		t.Fatalf("Marshal returned error: %v", err)
+	}
+	if err := os.WriteFile(storePath, data, 0o644); err != nil {
+		t.Fatalf("WriteFile returned error: %v", err)
+	}
+
+	repository := NewStoreRepository(storePath)
+	if err := repository.Migrate(context.Background()); err != nil {
+		t.Fatalf("Migrate returned error: %v", err)
+	}
+	definition, err := repository.GetDraft(context.Background(), "legacy")
+	if err != nil {
+		t.Fatalf("GetDraft returned error: %v", err)
+	}
+	if definition.OntologyBinding == nil ||
+		definition.OntologyBinding.OntologyID != "enterprise" ||
+		definition.OntologyBinding.Version != "2" {
+		t.Fatalf("ontology_binding = %#v", definition.OntologyBinding)
+	}
+	if definition.OntologyRef == nil {
+		t.Fatal("legacy ontology_ref must remain during the transition")
+	}
+
+	persisted, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatalf("ReadFile returned error: %v", err)
+	}
+	if !strings.Contains(string(persisted), `"ontology_binding"`) {
+		t.Fatalf("migration was not persisted: %s", persisted)
+	}
+}
+
+func TestStoreRepositoryDoesNotMigrateNonDefaultNamespace(t *testing.T) {
+	store := definitionStore{Records: []definitionRecordJSON{{
+		DSLContent: model.AgentDefinition{OntologyRef: &model.OntologyReference{
+			Namespace: "tenant-a", OntologyID: "enterprise", Version: "1",
+		}},
+	}}}
+	if migrateOntologyBindings(&store) {
+		t.Fatal("non-default namespace was migrated lossily")
+	}
+	if store.Records[0].DSLContent.OntologyBinding != nil {
+		t.Fatalf("ontology_binding = %#v", store.Records[0].DSLContent.OntologyBinding)
+	}
+}
+
+func TestStoreRepositoryMigratesLegacySeed(t *testing.T) {
+	dir := t.TempDir()
+	seedPath := filepath.Join(dir, "seed.json")
+	storePath := filepath.Join(dir, "store.json")
+	definition := model.AgentDefinition{
+		ID: "legacy-seed",
+		OntologyRef: &model.OntologyReference{
+			OntologyID: "enterprise", Version: "1",
+		},
+	}
+	data, err := json.Marshal(definition)
+	if err != nil {
+		t.Fatalf("Marshal returned error: %v", err)
+	}
+	if err := os.WriteFile(seedPath, data, 0o644); err != nil {
+		t.Fatalf("WriteFile returned error: %v", err)
+	}
+
+	repository := NewStoreRepository(storePath, seedPath)
+	if err := repository.Migrate(context.Background()); err != nil {
+		t.Fatalf("Migrate returned error: %v", err)
+	}
+	draft, err := repository.GetDraft(context.Background(), "legacy-seed")
+	if err != nil {
+		t.Fatalf("GetDraft returned error: %v", err)
+	}
+	if draft.OntologyBinding == nil || draft.OntologyBinding.OntologyID != "enterprise" {
+		t.Fatalf("ontology_binding = %#v", draft.OntologyBinding)
 	}
 }
 

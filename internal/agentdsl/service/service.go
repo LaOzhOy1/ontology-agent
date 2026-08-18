@@ -107,8 +107,8 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	if err != nil {
 		return nil, err
 	}
-	if !exists && definition.OntologyRef == nil && definition.OntologyFile == nil && definition.MappingFile == nil {
-		return nil, fmt.Errorf("ontology_ref or ontology_file and mapping_file are required when creating an agent")
+	if !exists && definition.OntologyBinding == nil && definition.OntologyRef == nil && definition.OntologyFile == nil && definition.MappingFile == nil {
+		return nil, fmt.Errorf("ontology_binding, ontology_ref, or ontology_file and mapping_file are required when creating an agent")
 	}
 	if err := normalizeOntologyReference(definition.OntologyRef); err != nil {
 		return nil, err

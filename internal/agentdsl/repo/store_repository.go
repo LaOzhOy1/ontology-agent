@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +42,16 @@ func NewStoreRepository(path string, seedPaths ...string) *StoreRepository {
 		path:      path,
 		seedPaths: seedPaths,
 	}
+}
+
+// Migrate eagerly loads the store and persists supported in-place schema
+// migrations. cmd/api calls it during startup so migration failures fail fast.
+func (r *StoreRepository) Migrate(ctx context.Context) error {
+	_ = ctx
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.loadLocked()
+	return err
 }
 
 // GetDefinition returns the active published definition for runtime execution.
@@ -231,7 +242,40 @@ func (r *StoreRepository) loadLocked() (definitionStore, error) {
 	if err := json.Unmarshal(data, &store); err != nil {
 		return definitionStore{}, fmt.Errorf("decode definition store: %w", err)
 	}
+	if migrateOntologyBindings(&store) {
+		if err := r.saveLocked(store); err != nil {
+			return definitionStore{}, fmt.Errorf("persist ontology binding migration: %w", err)
+		}
+	}
 	return store, nil
+}
+
+// migrateOntologyBindings prepares legacy default-namespace definitions for
+// the standalone MCP path while retaining OntologyRef until the legacy skill
+// runtime is removed. Non-default namespaces cannot be represented by the
+// current OntologyBinding shape and are intentionally left unchanged.
+func migrateOntologyBindings(store *definitionStore) bool {
+	changed := false
+	for index := range store.Records {
+		definition := &store.Records[index].DSLContent
+		if definition.OntologyBinding != nil || definition.OntologyRef == nil {
+			continue
+		}
+		namespace := strings.TrimSpace(definition.OntologyRef.Namespace)
+		if namespace != "" && namespace != "default" {
+			continue
+		}
+		ontologyID := strings.TrimSpace(definition.OntologyRef.OntologyID)
+		if ontologyID == "" {
+			continue
+		}
+		definition.OntologyBinding = &model.OntologyBinding{
+			OntologyID: ontologyID,
+			Version:    strings.TrimSpace(definition.OntologyRef.Version),
+		}
+		changed = true
+	}
+	return changed
 }
 
 func (r *StoreRepository) seedLocked() (definitionStore, error) {
@@ -274,6 +318,7 @@ func (r *StoreRepository) seedLocked() (definitionStore, error) {
 	if len(store.Records) == 0 {
 		return definitionStore{}, fmt.Errorf("no seed definitions configured")
 	}
+	migrateOntologyBindings(&store)
 	if err := r.saveLocked(store); err != nil {
 		return definitionStore{}, err
 	}

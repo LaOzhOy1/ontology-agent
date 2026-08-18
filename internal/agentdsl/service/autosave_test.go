@@ -97,6 +97,21 @@ func TestUpdateDraftAcceptsPublishedOntologyReferenceForANewAgent(t *testing.T) 
 	}
 }
 
+func TestUpdateDraftAcceptsOntologyBindingForANewAgent(t *testing.T) {
+	draft := validDefinition()
+	draft.ID = "binding-agent"
+	draft.OntologyBinding = &model.OntologyBinding{OntologyID: "business"}
+	service := New(&memoryDraftRepository{})
+
+	result, err := service.UpdateDraft(context.Background(), draft.ID, dto.UpdateDraftRequest{Definition: *service.toDTO(draft)})
+	if err != nil {
+		t.Fatalf("UpdateDraft returned error: %v", err)
+	}
+	if result.OntologyBinding == nil || result.OntologyBinding.OntologyID != "business" {
+		t.Fatalf("ontology_binding = %#v", result.OntologyBinding)
+	}
+}
+
 func TestIncompleteDraftCanAutosaveButCannotRunOrPublish(t *testing.T) {
 	draft := validDefinition()
 	draft.Nodes[1].AgentConfig.Provider = ""

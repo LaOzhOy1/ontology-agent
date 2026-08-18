@@ -143,6 +143,10 @@ func main() {
 	}
 
 	dslRepo := agentdslrepo.NewStoreRepository(config.DefinitionStorePath, config.SeedDSLPaths()...)
+	if err := dslRepo.Migrate(ctx); err != nil {
+		log.Error(ctx, "migrate agent definition store failed", "error", err)
+		os.Exit(1)
+	}
 	dslService := agentdslservice.New(dslRepo, providerRegistry)
 	sessionRepo, err := buildSessionRepository(ctx, config, log)
 	if err != nil {
