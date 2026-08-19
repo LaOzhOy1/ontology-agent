@@ -75,6 +75,30 @@ test("ontology_binding serializes at the DSL top level and survives normalizeSta
   assert.equal(unbound.dsl.ontology_binding, undefined);
 });
 
+test("groups serialize at the DSL top level and are omitted when empty", () => {
+  const payload = draftPayload({
+    agentId: "agent-a",
+    agentName: "Agent A",
+    sessionId: "session-a",
+    failureStrategy: "fail_fast",
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [],
+    edges: [],
+    groups: [{ id: "g1", name: "准备阶段", x: 10.4, y: 20.6, width: 480, height: 320 }],
+  });
+  assert.deepEqual(payload.dsl.groups, [{ id: "g1", name: "准备阶段", x: 10, y: 21, width: 480, height: 320 }]);
+
+  const ungrouped = draftPayload({
+    agentId: "agent-a",
+    agentName: "Agent A",
+    sessionId: "session-a",
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [],
+    edges: [],
+  });
+  assert.equal(ungrouped.dsl.groups, undefined);
+});
+
 test("a removed provider recovers to the configured DeepSeek provider", () => {
   setModelProviders([
     { id: "deepseek", configured: true, default_model: "deepseek-v4-flash", models: [{ id: "deepseek-v4-flash" }] },

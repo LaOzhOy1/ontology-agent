@@ -52,6 +52,12 @@ import {
   zoomAtPoint,
 } from "./canvas-viewport.js";
 import { bezierPath, hitTestEdge, portPoint, sourceHandles, validateConnection } from "./workflow-connections.js";
+import {
+  GROUP_DEFAULT_HEIGHT,
+  GROUP_DEFAULT_WIDTH,
+  clampGroupSize,
+  normalizeGroups,
+} from "./workflow-groups.js";
 import { nodeConfigurationIssues, validateWorkflow } from "./workflow-validation.js";
 import { createRunLogsView } from "./run-logs-view.js";
 import { createOntologyView } from "./rule-config.js";
@@ -157,6 +163,7 @@ const initialState = {
     { id: "edge-1", source: "trigger", target: "agent" },
     { id: "edge-2", source: "agent", target: "end" },
   ],
+  groups: [],
   saveHistory: [],
   timeline: [],
 };
@@ -192,6 +199,7 @@ const els = {
   debugInput: document.querySelector("#debugInput"),
   canvas: document.querySelector("#canvas"),
   canvasViewport: document.querySelector("#canvasViewport"),
+  groupLayer: document.querySelector("#groupLayer"),
   nodeLayer: document.querySelector("#nodeLayer"),
   edgeLayer: document.querySelector("#edgeLayer"),
   zoomOutButton: document.querySelector("#zoomOutButton"),
@@ -199,7 +207,10 @@ const els = {
   zoomSelect: document.querySelector("#zoomSelect"),
   fitViewButton: document.querySelector("#fitViewButton"),
   autoLayoutButton: document.querySelector("#autoLayoutButton"),
+  addGroupButton: document.querySelector("#addGroupButton"),
   validationButton: document.querySelector("#validationButton"),
+  ontologyBindingButton: document.querySelector("#ontologyBindingButton"),
+  ontologyBindingLabel: document.querySelector("#ontologyBindingLabel"),
   validationButtonLabel: document.querySelector("#validationButtonLabel"),
   validationCount: document.querySelector("#validationCount"),
   validationPanel: document.querySelector("#validationPanel"),
@@ -268,6 +279,7 @@ normalizeState(state);
 
 let selectedNodeId = state.nodes[1]?.id ?? null;
 let selectedEdgeId = null;
+let selectedGroupId = null;
 let validationResult = validateWorkflow(state, { modelProviders: listModelProviders() });
 let validationPanelOpen = false;
 let variablePoolOpen = false;
@@ -302,10 +314,20 @@ const ontologyBindingPanel = createOntologyBindingPanel({
   t,
   getBinding: () => state.ontologyBinding ?? null,
   setBinding: (binding) => { state.ontologyBinding = binding; },
-  onCommit: () => { markDirty(); renderInspector(); },
-  onRefresh: () => { if (els.editorView.classList.contains("active")) renderInspector(); },
+  getAgentNodes: () => state.nodes.filter((node) => node.type === "agent"),
+  onCommit: () => {
+    markDirty();
+    syncOntologyBindingButton();
+    renderInspector();
+    refreshOntologyBindingDialog();
+  },
+  onRefresh: () => {
+    syncOntologyBindingButton();
+    refreshOntologyBindingDialog();
+  },
 });
 let toastTimer = null;
+let ontologyBindingDialogBody = null;
 const storedBackendSave = storedDraft?.saveHistory?.filter((record) => record.source === "backend").at(-1);
 const storedSavedAt = Date.parse(storedBackendSave?.saved_at ?? "");
 let lastSavedAt = Number.isFinite(storedSavedAt) ? storedSavedAt : null;
@@ -1401,6 +1423,7 @@ function replaceEditorState(next) {
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
+  selectedGroupId = null;
   hasSuccessfulWorkflowRun = false;
   selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
 }
@@ -1446,6 +1469,62 @@ async function openAgent(agentId) {
   if (loadResult.requiresSync) markDirty();
 }
 
+function syncOntologyBindingButton() {
+  const binding = state.ontologyBinding;
+  els.ontologyBindingLabel.textContent = binding
+    ? `${t("inspector.ontologyBinding")} · ${binding.ontology_id}`
+    : t("inspector.ontologyBinding");
+  els.ontologyBindingButton.classList.toggle("has-binding", Boolean(binding));
+}
+
+function refreshOntologyBindingDialog() {
+  if (!ontologyBindingDialogBody) return;
+  ontologyBindingDialogBody.innerHTML = "";
+  ontologyBindingDialogBody.append(ontologyBindingPanel.render());
+}
+
+function openOntologyBindingDialog() {
+  if (ontologyBindingDialogBody) return;
+  const backdrop = document.createElement("div");
+  backdrop.className = "dialog-backdrop ontology-binding-backdrop";
+
+  const dialog = document.createElement("section");
+  dialog.className = "capability-picker ontology-binding-dialog";
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+
+  const header = document.createElement("div");
+  header.className = "capability-picker-header";
+  const title = document.createElement("h2");
+  title.textContent = t("inspector.ontologyBinding");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "icon-button dialog-close";
+  close.setAttribute("aria-label", t("common.close"));
+  close.innerHTML = `<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>`;
+  header.append(title, close);
+
+  const body = document.createElement("div");
+  body.className = "capability-picker-body ontology-binding-dialog-body";
+  ontologyBindingDialogBody = body;
+  body.append(ontologyBindingPanel.render());
+
+  const teardown = () => {
+    document.removeEventListener("keydown", onKey);
+    ontologyBindingDialogBody = null;
+    backdrop.remove();
+    els.ontologyBindingButton.focus({ preventScroll: true });
+  };
+  const onKey = (event) => { if (event.key === "Escape") teardown(); };
+
+  close.addEventListener("click", teardown);
+  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) teardown(); });
+  document.addEventListener("keydown", onKey);
+  dialog.append(header, body);
+  backdrop.append(dialog);
+  document.body.append(backdrop);
+}
+
 function bindEvents() {
   document.querySelectorAll(".node-palette").forEach((button) => {
     button.addEventListener("click", () => addNode(button.dataset.nodeType));
@@ -1481,6 +1560,8 @@ function bindEvents() {
   els.zoomSelect.addEventListener("change", () => setCanvasZoom(Number(els.zoomSelect.value)));
   els.fitViewButton.addEventListener("click", fitCanvasView);
   els.autoLayoutButton.addEventListener("click", autoLayoutNodes);
+  els.addGroupButton.addEventListener("click", addGroup);
+  els.ontologyBindingButton.addEventListener("click", openOntologyBindingDialog);
   els.validationButton.addEventListener("click", () => {
     validationPanelOpen = !validationPanelOpen;
     renderValidationUI();
@@ -1641,6 +1722,7 @@ function render() {
   els.sessionIdInput.value = state.sessionId;
   els.debugInput.value = state.debugInput;
   renderViewport();
+  renderGroups();
   renderNodes();
   renderEdges();
   renderCanvasVariablePool();
@@ -1648,14 +1730,17 @@ function render() {
   renderTimeline();
   els.nodeCount.textContent = t("canvas.nodeCount", { count: state.nodes.length });
   els.saveCount.textContent = t("canvas.saveCount", { count: state.saveHistory.length });
+  syncOntologyBindingButton();
   renderValidationUI();
   syncActionAvailability();
   const selected = getSelectedNode();
-  els.selectedHint.textContent = selectedEdgeId
-    ? t("canvas.selectedConnectionHint")
-    : selected
-      ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
-      : t("canvas.selectHint");
+  els.selectedHint.textContent = selectedGroupId
+    ? t("canvas.selectedGroupHint")
+    : selectedEdgeId
+      ? t("canvas.selectedConnectionHint")
+      : selected
+        ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
+        : t("canvas.selectHint");
 }
 
 function renderViewport() {
@@ -1692,8 +1777,13 @@ function syncNodeSelection() {
   for (const element of els.nodeLayer.querySelectorAll(".workflow-node")) {
     element.classList.toggle("selected", element.dataset.nodeId === selectedNodeId);
   }
+  for (const element of els.groupLayer.querySelectorAll(".workflow-group")) {
+    element.classList.toggle("selected", element.dataset.groupId === selectedGroupId);
+  }
   const selected = getSelectedNode();
-  els.selectedHint.textContent = selectedEdgeId
+  els.selectedHint.textContent = selectedGroupId
+    ? t("canvas.selectedGroupHint")
+    : selectedEdgeId
     ? t("canvas.selectedConnectionHint")
     : selected
       ? t("canvas.selectedHint", { type: NODE_DEFS[selected.type].label })
@@ -1802,6 +1892,160 @@ function syncActionAvailability() {
   const publishDisabled = running || !hasSuccessfulWorkflowRun || !validationResult.valid;
   els.publishButton.disabled = publishDisabled;
   els.publishButton.classList.toggle("disabled", publishDisabled);
+}
+
+function renderGroups() {
+  els.groupLayer.innerHTML = "";
+  for (const group of state.groups) {
+    const element = document.createElement("div");
+    element.className = `workflow-group${group.id === selectedGroupId ? " selected" : ""}`;
+    element.style.transform = `translate(${group.x}px, ${group.y}px)`;
+    element.style.width = `${group.width}px`;
+    element.style.height = `${group.height}px`;
+    element.dataset.groupId = group.id;
+
+    const title = document.createElement("div");
+    title.className = "group-title";
+    title.textContent = group.name || t("canvas.groupDefaultName");
+    title.title = t("canvas.groupRenameHint");
+    title.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      startGroupTitleEdit(element, group);
+    });
+    element.appendChild(title);
+
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "group-delete-button";
+    deleteButton.type = "button";
+    deleteButton.textContent = "×";
+    deleteButton.setAttribute("aria-label", t("canvas.deleteGroup"));
+    deleteButton.title = t("canvas.deleteGroup");
+    deleteButton.addEventListener("pointerdown", (event) => event.stopPropagation());
+    deleteButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteGroup(group.id);
+    });
+    element.appendChild(deleteButton);
+
+    const resizeHandle = document.createElement("span");
+    resizeHandle.className = "group-resize-handle";
+    resizeHandle.setAttribute("aria-hidden", "true");
+    resizeHandle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      selectGroup(group.id);
+      const point = canvasPoint(event.clientX, event.clientY);
+      dragState = {
+        kind: "group-resize",
+        pointerId: event.pointerId,
+        groupId: group.id,
+        startPointX: point.x,
+        startPointY: point.y,
+        startWidth: group.width,
+        startHeight: group.height,
+        moved: false,
+      };
+      syncNodeSelection();
+    });
+    element.appendChild(resizeHandle);
+
+    element.addEventListener("pointerdown", (event) => {
+      if (![0, 1].includes(event.button)) return;
+      if (event.target.closest(".group-resize-handle, .group-delete-button, input")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.button === 1 || spacePressed) {
+        startCanvasPan(event);
+        return;
+      }
+      selectGroup(group.id);
+      const point = canvasPoint(event.clientX, event.clientY);
+      dragState = {
+        kind: "group",
+        pointerId: event.pointerId,
+        groupId: group.id,
+        offsetX: point.x - group.x,
+        offsetY: point.y - group.y,
+        startX: group.x,
+        startY: group.y,
+        moved: false,
+      };
+      renderInspector();
+      syncNodeSelection();
+    });
+
+    els.groupLayer.appendChild(element);
+  }
+}
+
+function startGroupTitleEdit(element, group) {
+  const title = element.querySelector(".group-title");
+  if (!title) return;
+  const input = document.createElement("input");
+  input.className = "group-title-input";
+  input.value = group.name;
+  input.placeholder = t("canvas.groupNamePlaceholder");
+  input.setAttribute("aria-label", t("canvas.addGroup"));
+  title.replaceWith(input);
+  input.focus();
+  input.select();
+  let committed = false;
+  const commit = (save) => {
+    if (committed) return;
+    committed = true;
+    if (save) {
+      const name = input.value.trim();
+      if (name && name !== group.name) {
+        group.name = name;
+        markDirty({ affectsExecution: false });
+      }
+    }
+    renderGroups();
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commit(true);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      commit(false);
+    }
+  });
+  input.addEventListener("blur", () => commit(true));
+  input.addEventListener("pointerdown", (event) => event.stopPropagation());
+}
+
+function addGroup() {
+  const count = state.groups.length + 1;
+  const id = `group-${Date.now().toString(36)}-${count}`;
+  const rect = els.canvas.getBoundingClientRect();
+  const visibleCenter = canvasPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const group = {
+    id,
+    name: `${t("canvas.groupDefaultName")} ${count}`,
+    x: clamp(visibleCenter.x - GROUP_DEFAULT_WIDTH / 2, -100000, 100000),
+    y: clamp(visibleCenter.y - GROUP_DEFAULT_HEIGHT / 2, -100000, 100000),
+    width: GROUP_DEFAULT_WIDTH,
+    height: GROUP_DEFAULT_HEIGHT,
+  };
+  state.groups.push(group);
+  selectGroup(id);
+  markDirty({ affectsExecution: false });
+  render();
+  const element = els.groupLayer.querySelector(`[data-group-id="${CSS.escape(id)}"]`);
+  if (element) startGroupTitleEdit(element, group);
+}
+
+function deleteGroup(groupId) {
+  const index = state.groups.findIndex((group) => group.id === groupId);
+  if (index < 0) return;
+  const [removed] = state.groups.splice(index, 1);
+  if (selectedGroupId === groupId) selectedGroupId = null;
+  markDirty({ affectsExecution: false });
+  showToast(t("canvas.groupDeleted", { name: removed.name }));
+  render();
 }
 
 function renderNodes() {
@@ -2216,7 +2460,6 @@ function renderInspector() {
   els.configContent.append(renderAgentInputMappings(selected));
   els.configContent.append(renderAgentStructuredOutput(selected));
   els.configContent.append(renderModelConfigSection(selected));
-  els.configContent.append(ontologyBindingPanel.render(selected));
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
   els.configContent.append(renderHITLToggle(selected));
@@ -2256,8 +2499,9 @@ function applyCollapsibleConfigGroups() {
     applyState();
 
     header.addEventListener("click", (event) => {
-      // Leave real controls (switches, inputs, buttons) to their own handlers.
-      if (event.target.closest("input, select, textarea, .switch") && !event.target.closest(".config-group-toggle")) {
+      // Leave real controls (switches, inputs, action buttons like the
+      // capability "+" picker) to their own handlers; the chevron toggles.
+      if (event.target.closest("input, select, textarea, button, .switch") && !event.target.closest(".config-group-toggle")) {
         return;
       }
       if (collapsedConfigGroups.has(key)) {
@@ -3681,6 +3925,7 @@ function renderSkillBindings(node) {
     configKey: "skill_ids",
     options: listSkills(),
     emptyKey: "inspector.skillsEmpty",
+    emptyMetaKey: "inspector.skillsEmptyShort",
     addKey: "inspector.addSkill",
     removeKey: "inspector.removeSkill",
     pickerTitleKey: "inspector.selectSkill",
@@ -3694,30 +3939,37 @@ function renderMCPBindings(node) {
     configKey: "mcp_server_ids",
     options: listMCPServers(),
     emptyKey: "inspector.mcpEmpty",
+    emptyMetaKey: "inspector.mcpEmptyShort",
     addKey: "inspector.addMcp",
     removeKey: "inspector.removeMcp",
     pickerTitleKey: "inspector.selectMcp",
     selectedCountKey: "inspector.selectedMcpCount",
     footerHintKey: "inspector.mcpHint",
-    describe: (server) => {
-      const toolSummary = server.tools.map((tool) => `${tool.label}: ${tool.detail}`).join(" · ");
-      return [server.detail, toolSummary].filter(Boolean).join(" · ");
-    },
+    // Tool names and descriptions are listed per tool row below the server
+    // description, so the summary line only needs the server detail itself.
+    describe: (server) => server.detail,
   });
 }
 
-// renderCapabilityBindings shows a guided empty state until the user adds a
-// skill or MCP server, then switches to a list of the added items (each
-// removable) with a picker to add more. Skills and MCP servers share this
-// layout; only labels, the config key, and the detail line differ.
+// renderCapabilityBindings renders skills / MCP servers as a collapsible
+// config-group card, consistent with the other inspector sections: the header
+// shows a selection summary and a "+" picker button, the body holds the added
+// items (each removable) or a guided empty state.
 function renderCapabilityBindings(node, opts) {
   const describe = opts.describe ?? ((item) => item.detail);
-  const wrapper = document.createElement("div");
-  wrapper.className = "field capability-field";
+  const { section, body } = renderConfigGroup(opts.labelKey, opts.labelKey);
+  const header = section.querySelector(".config-group-header");
+  const meta = section.querySelector(".config-group-meta");
 
   const options = opts.options;
   const optionsByID = new Map(options.map((item) => [item.id, item]));
   const selectedIDs = (node.config[opts.configKey] ??= []).filter((id) => optionsByID.has(id));
+
+  meta.textContent = !hasUICatalog()
+    ? t("inspector.catalogUnavailable")
+    : selectedIDs.length
+      ? t(opts.selectedCountKey, { count: selectedIDs.length })
+      : t(opts.emptyMetaKey);
 
   const commit = (next) => {
     node.config[opts.configKey] = next;
@@ -3725,13 +3977,6 @@ function renderCapabilityBindings(node, opts) {
     renderInspector();
   };
 
-  // Header: label on the left, a small "+" icon on the right that opens the
-  // card-style picker modal (mirrors the reference editor's section header).
-  const header = document.createElement("div");
-  header.className = "capability-field-header";
-  const label = document.createElement("label");
-  label.textContent = t(opts.labelKey);
-  header.append(label);
   if (hasUICatalog()) {
     const add = document.createElement("button");
     add.type = "button";
@@ -3752,28 +3997,31 @@ function renderCapabilityBindings(node, opts) {
     });
     header.append(add);
   }
-  wrapper.append(header);
 
   if (!hasUICatalog()) {
-    wrapper.append(hint(t("inspector.catalogUnavailable"), "warning"));
-    return wrapper;
+    body.append(hint(t("inspector.catalogUnavailable"), "warning"));
+    return section;
   }
 
   if (selectedIDs.length === 0) {
-    wrapper.append(emptyState(t(opts.emptyKey)));
+    body.append(emptyState(t(opts.emptyKey)));
   } else {
-    wrapper.append(renderCapabilityList(selectedIDs, optionsByID, describe, opts.removeKey, (id) => {
+    body.append(renderCapabilityList(selectedIDs, optionsByID, describe, opts.removeKey, (id) => {
       commit(selectedIDs.filter((value) => value !== id));
     }));
   }
 
-  if (opts.footerHintKey) wrapper.append(hint(t(opts.footerHintKey)));
-  return wrapper;
+  if (opts.footerHintKey) body.append(hint(t(opts.footerHintKey)));
+  return section;
 }
 
 // renderCapabilityList builds the vertical list of added capability cards.
 // Each card reveals its delete button on hover; long lists scroll inside the
 // card and show a bottom fade while more content sits below the fold.
+// expandedCapabilityTools remembers which cards have their tool list unfolded
+// so inspector re-renders don't collapse them.
+const expandedCapabilityTools = new Set();
+
 function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onRemove) {
   const container = document.createElement("div");
   container.className = "capability-list-wrapper";
@@ -3792,16 +4040,44 @@ function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onR
     if (Array.isArray(item.tools) && item.tools.length > 0) {
       const tools = document.createElement("div");
       tools.className = "capability-tools";
+      tools.hidden = !expandedCapabilityTools.has(id);
       for (const tool of item.tools) {
+        const toolRow = document.createElement("div");
+        toolRow.className = "capability-tool-row";
+        const toolInfo = document.createElement("span");
+        toolInfo.className = "capability-tool-info";
+        toolInfo.innerHTML = `<strong></strong><small></small>`;
+        toolInfo.querySelector("strong").textContent = tool.label;
+        toolInfo.querySelector("small").textContent = tool.detail ?? "";
         const debug = document.createElement("button");
         debug.type = "button";
         debug.className = "button secondary capability-debug";
         debug.textContent = t("inspector.debugTool");
-        debug.title = tool.label;
+        debug.title = t("inspector.debugToolNamed", { name: tool.label });
+        debug.setAttribute("aria-label", debug.title);
         debug.addEventListener("click", (event) => { event.stopPropagation(); openToolDebugDialog(tool); });
-        tools.append(debug);
+        toolRow.append(toolInfo, debug);
+        tools.append(toolRow);
       }
       text.append(tools);
+
+      // The service header row toggles its tool list; the expanded state is
+      // remembered per item so inspector re-renders don't collapse it.
+      const toolsToggle = document.createElement("button");
+      toolsToggle.type = "button";
+      toolsToggle.className = "icon-button compact capability-tools-toggle";
+      toolsToggle.title = t("inspector.toggleTools", { count: item.tools.length });
+      toolsToggle.setAttribute("aria-label", toolsToggle.title);
+      toolsToggle.setAttribute("aria-expanded", String(!tools.hidden));
+      toolsToggle.innerHTML = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      toolsToggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (expandedCapabilityTools.has(id)) expandedCapabilityTools.delete(id);
+        else expandedCapabilityTools.add(id);
+        tools.hidden = !expandedCapabilityTools.has(id);
+        toolsToggle.setAttribute("aria-expanded", String(!tools.hidden));
+      });
+      row.append(toolsToggle);
     }
     const remove = document.createElement("button");
     remove.type = "button";
@@ -3967,26 +4243,25 @@ function openCapabilityPicker({ titleKey, options, selectedIDs, describe, emptyK
 }
 
 function renderHITLToggle(node) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field hitl-field";
-  const setEnabled = (enabled) => {
-    node.config.hitl = enabled;
+  const enabled = Boolean(node.config.hitl);
+  const { section } = renderConfigGroup("inspector.hitl", enabled ? "inspector.hitlActiveTitle" : "inspector.hitlEmptyShort");
+  // No body: the card is header-only, so applyCollapsibleConfigGroups leaves it
+  // without a chevron and the header never toggles.
+  section.querySelector(".config-group-body").remove();
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = `toggle-switch${enabled ? " on" : ""}`;
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(enabled));
+  toggle.setAttribute("aria-label", enabled ? t("inspector.removeHITL") : t("inspector.enableHITL"));
+  toggle.innerHTML = "<span></span>";
+  toggle.addEventListener("click", () => {
+    node.config.hitl = !enabled;
     markDirty();
     renderInspector();
-  };
-
-  const row = document.createElement("div");
-  row.className = "hitl-toggle-row";
-  row.innerHTML = `<span class="hitl-toggle-copy"><strong></strong><small></small></span><button type="button" class="toggle-switch" role="switch"><span></span></button>`;
-  row.querySelector("strong").textContent = t("inspector.hitl");
-  row.querySelector("small").textContent = node.config.hitl ? t("inspector.hitlActiveTitle") : t("inspector.hitlEmptyShort");
-  const toggle = row.querySelector(".toggle-switch");
-  toggle.classList.toggle("on", Boolean(node.config.hitl));
-  toggle.setAttribute("aria-checked", String(Boolean(node.config.hitl)));
-  toggle.setAttribute("aria-label", node.config.hitl ? t("inspector.removeHITL") : t("inspector.enableHITL"));
-  toggle.addEventListener("click", () => setEnabled(!node.config.hitl));
-  wrapper.append(row);
-  return wrapper;
+  });
+  section.querySelector(".config-group-header").append(toggle);
+  return section;
 }
 
 function renderTimeline() {
@@ -4038,6 +4313,7 @@ async function loadAgentIntoEditor(agentId) {
     const fallback = structuredClone(initialState);
     state.nodes = fallback.nodes;
     state.edges = fallback.edges;
+    state.groups = fallback.groups;
     state.timeline = [];
     state.failureStrategy = fallback.failureStrategy;
     state.semanticBundleRef = null;
@@ -4075,11 +4351,13 @@ function applyDSLToEditor(dsl) {
   state.ontologyFile = dsl.ontology_file ?? null;
   state.mappingFile = dsl.mapping_file ?? null;
   state.chatVariables = normalizeChatVariables(dsl.chat_variables);
+  state.groups = normalizeGroups(dsl.groups);
   state.viewport = normalizeViewport(dsl.viewport);
   state.timeline = [];
   nodeRunMap = {};
   nodePanelMode = "settings";
   selectedEdgeId = null;
+  selectedGroupId = null;
   hasSuccessfulWorkflowRun = false;
   pendingResume = null;
   resetNodeStatuses();
@@ -4672,6 +4950,7 @@ function loadStoredDraft() {
           ontologyFile: dsl.ontology_file ?? null,
           mappingFile: dsl.mapping_file ?? null,
           chatVariables: normalizeChatVariables(dsl.chat_variables),
+          groups: normalizeGroups(dsl.groups),
           nodes: (dsl.nodes ?? []).map((node) => ({
             id: node.id,
             type: node.type,
@@ -4716,6 +4995,7 @@ function selectNode(nodeId, preferLastRun) {
   const changedNode = selectedNodeId !== nodeId;
   selectedNodeId = nodeId;
   selectedEdgeId = null;
+  selectedGroupId = null;
   if (preferLastRun) {
     nodePanelMode = nodeRunMap[nodeId] ? "last-run" : "settings";
     setActiveTab("config");
@@ -4727,8 +5007,16 @@ function selectNode(nodeId, preferLastRun) {
 function selectEdge(edgeId) {
   selectedEdgeId = edgeId;
   selectedNodeId = null;
+  selectedGroupId = null;
   nodePanelMode = "settings";
   setActiveTab("config");
+}
+
+function selectGroup(groupId) {
+  selectedGroupId = groupId;
+  selectedNodeId = null;
+  selectedEdgeId = null;
+  nodePanelMode = "settings";
 }
 
 function updateAgentConfig(node, key, value, parameterKey = "") {
@@ -4951,6 +5239,32 @@ function onPointerMove(event) {
     return;
   }
 
+  if (dragState.kind === "group" || dragState.kind === "group-resize") {
+    const group = state.groups.find((candidate) => candidate.id === dragState.groupId);
+    if (!group) return;
+    const point = canvasPoint(event.clientX, event.clientY);
+    if (dragState.kind === "group") {
+      group.x = clamp(point.x - dragState.offsetX, -100000, 100000);
+      group.y = clamp(point.y - dragState.offsetY, -100000, 100000);
+      dragState.moved ||= Math.abs(group.x - dragState.startX) + Math.abs(group.y - dragState.startY) > 0.5;
+    } else {
+      const size = clampGroupSize(
+        dragState.startWidth + (point.x - dragState.startPointX),
+        dragState.startHeight + (point.y - dragState.startPointY),
+      );
+      dragState.moved ||= size.width !== group.width || size.height !== group.height;
+      group.width = size.width;
+      group.height = size.height;
+    }
+    const element = els.groupLayer.querySelector(`[data-group-id="${CSS.escape(group.id)}"]`);
+    if (element) {
+      element.style.transform = `translate(${group.x}px, ${group.y}px)`;
+      element.style.width = `${group.width}px`;
+      element.style.height = `${group.height}px`;
+    }
+    return;
+  }
+
   const node = state.nodes.find((candidate) => candidate.id === dragState.nodeId);
   if (!node) return;
   const point = canvasPoint(event.clientX, event.clientY);
@@ -4989,6 +5303,7 @@ function onCanvasPointerDown(event) {
   if (!event.target.closest(".workflow-node")) {
     selectedNodeId = null;
     selectedEdgeId = null;
+    selectedGroupId = null;
     nodePanelMode = "settings";
     renderInspector();
     syncNodeSelection();
@@ -5048,6 +5363,10 @@ function onPointerEnd(event) {
   if (didMove) markDirty({ affectsExecution: false });
   if (didMove && kind === "pan") suppressNodeClickUntil = performance.now() + 250;
   if (kind === "node") renderNodes();
+  // Rebuilding the group DOM on every pointerup would destroy the title
+  // element between the two clicks of a double-click, so only re-render after
+  // an actual move/resize.
+  if (didMove && (kind === "group" || kind === "group-resize")) renderGroups();
 }
 
 function updateConnectionDropTarget(clientX, clientY) {
@@ -5275,6 +5594,11 @@ function onCanvasKeyDown(event) {
   if (["Delete", "Backspace"].includes(event.key) && selectedNodeId) {
     event.preventDefault();
     deleteNode(selectedNodeId);
+    return;
+  }
+  if (["Delete", "Backspace"].includes(event.key) && selectedGroupId) {
+    event.preventDefault();
+    deleteGroup(selectedGroupId);
     return;
   }
   if (event.code === "Space") {

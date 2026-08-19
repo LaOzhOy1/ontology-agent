@@ -37,6 +37,7 @@ type AgentDefinition struct {
 	MappingFile          *TTLFile                 `json:"mapping_file,omitempty"`
 	ChatVariables        []ChatVariableDecl       `json:"chat_variables,omitempty"`
 	EnvironmentVariables []EnvVariableDecl        `json:"environment_variables,omitempty"`
+	Groups               []Group                  `json:"groups,omitempty"`
 	Nodes                []Node                   `json:"nodes"`
 	Edges                []Edge                   `json:"edges"`
 }
@@ -95,6 +96,18 @@ type Viewport struct {
 	X    float64 `json:"x"`
 	Y    float64 `json:"y"`
 	Zoom float64 `json:"zoom"`
+}
+
+// Group is a purely visual editor annotation: a named rectangle on the canvas
+// that visually contains several nodes. It carries no execution semantics;
+// membership is derived geometrically from node positions.
+type Group struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
 }
 
 type Position struct {

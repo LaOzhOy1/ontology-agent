@@ -88,3 +88,32 @@ func TestAgentDefinitionUnmarshalsOntologyBindingFromJSON(t *testing.T) {
 		t.Fatalf("version = %q, want empty", definition.OntologyBinding.Version)
 	}
 }
+
+func TestAgentDefinitionGroupsRoundTrip(t *testing.T) {
+	definition := AgentDefinition{
+		ID:     "agent-a",
+		Groups: []Group{{ID: "g1", Name: "准备阶段", X: 10, Y: 20, Width: 480, Height: 320}},
+		Nodes:  []Node{},
+		Edges:  []Edge{},
+	}
+
+	data, err := json.Marshal(definition)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded AgentDefinition
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(decoded.Groups) != 1 || decoded.Groups[0].Name != "准备阶段" || decoded.Groups[0].Width != 480 {
+		t.Fatalf("groups lost in round trip: %s", data)
+	}
+
+	empty, err := json.Marshal(AgentDefinition{ID: "agent-a"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(empty), "groups") {
+		t.Fatalf("groups should be omitted when empty: %s", empty)
+	}
+}

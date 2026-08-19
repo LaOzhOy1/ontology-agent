@@ -1,8 +1,9 @@
-// Ontology binding panel for the agent node inspector: picks an ontology,
-// version and data mappings from the standalone ontology service and stores
-// the selection as the top-level `ontology_binding` of the Agent definition.
-// Selecting a binding also wires the `ontology-service` MCP server into the
-// agent node's `mcp_server_ids`.
+// Ontology binding panel: picks an ontology, version and data mappings from
+// the standalone ontology service and stores the selection as the top-level
+// `ontology_binding` of the Agent definition. The binding is workflow-level,
+// so the panel is rendered from the canvas toolbar (workflow scope) rather
+// than per node; committing also wires the `ontology-service` MCP server into
+// every agent node's `mcp_server_ids` (and removes it when unbound).
 
 export const ONTOLOGY_MCP_SERVER_ID = "ontology-service";
 
@@ -67,13 +68,13 @@ export function mappingOptionsFromCatalog(catalog) {
   return options;
 }
 
-// createOntologyBindingPanel renders the config-group section. The binding
-// itself lives on the Agent definition (top-level `ontology_binding`), exposed
-// through getBinding/setBinding; the agent node only receives the ontology
-// MCP server id. Data is fetched lazily through the ontology service API and
-// cached; `onRefresh` re-renders the inspector once a request settles,
-// `onCommit` persists a binding change.
-export function createOntologyBindingPanel({ api, t, getBinding, setBinding, onCommit, onRefresh }) {
+// createOntologyBindingPanel renders the workflow-level binding form. The
+// binding lives on the Agent definition (top-level `ontology_binding`),
+// exposed through getBinding/setBinding; every agent node receives the
+// ontology MCP server id while a binding is active. Data is fetched lazily
+// through the ontology service API and cached; `onRefresh` re-renders the
+// dialog once a request settles, `onCommit` persists a binding change.
+export function createOntologyBindingPanel({ api, t, getBinding, setBinding, getAgentNodes, onCommit, onRefresh }) {
   const cache = { records: null, error: "", loading: false, catalogs: new Map() };
 
   function ensureOntologies() {
@@ -114,37 +115,22 @@ export function createOntologyBindingPanel({ api, t, getBinding, setBinding, onC
     return element;
   }
 
-  function commit(node, binding) {
+  function commit(binding) {
     setBinding(binding);
-    syncOntologyMCPServer(node.config, binding);
+    for (const agentNode of getAgentNodes()) syncOntologyMCPServer(agentNode.config, binding);
     onCommit();
   }
 
-  function render(node) {
+  // render returns the binding form fields (without a card frame), ready to
+  // drop into a dialog body.
+  function render() {
     ensureOntologies();
     const binding = getBinding();
-    const section = document.createElement("section");
-    section.className = "config-group ontology-binding-group";
-
-    const header = document.createElement("div");
-    header.className = "config-group-header";
-    const title = document.createElement("div");
-    title.className = "config-group-title";
-    const label = document.createElement("div");
-    label.className = "config-group-label";
-    label.textContent = t("inspector.ontologyBinding");
-    const meta = document.createElement("div");
-    meta.className = "config-group-meta";
-    meta.textContent = binding ? binding.ontology_id : t("inspector.ontologyBindingNone");
-    title.append(label, meta);
-    header.append(title);
-    section.append(header);
-
-    const body = document.createElement("div");
-    body.className = "config-group-body";
+    const container = document.createElement("div");
+    container.className = "ontology-binding-form";
 
     if (cache.error) {
-      body.append(hint(t("inspector.ontologyBindingLoadFailed", { error: cache.error }), "warning"));
+      container.append(hint(t("inspector.ontologyBindingLoadFailed", { error: cache.error }), "warning"));
     }
 
     const ontologyField = document.createElement("div");
@@ -161,14 +147,14 @@ export function createOntologyBindingPanel({ api, t, getBinding, setBinding, onC
     ontologySelect.addEventListener("change", () => {
       const ontologyID = ontologySelect.value;
       if (!ontologyID) {
-        commit(node, null);
+        commit(null);
         return;
       }
       const next = { ontology_id: ontologyID, mapping_ids: [] };
-      commit(node, next);
+      commit(next);
     });
     ontologyField.append(ontologyLabel, ontologySelect);
-    body.append(ontologyField);
+    container.append(ontologyField);
 
     if (binding) {
       const versions = versionsFromRecords(cache.records, binding.ontology_id);
@@ -181,10 +167,10 @@ export function createOntologyBindingPanel({ api, t, getBinding, setBinding, onC
       for (const version of versions) versionSelect.append(new Option(version, version));
       versionSelect.value = binding.version ?? "";
       versionSelect.addEventListener("change", () => {
-        commit(node, { ontology_id: binding.ontology_id, ...(versionSelect.value ? { version: versionSelect.value } : {}), mapping_ids: binding.mapping_ids ?? [] });
+        commit({ ontology_id: binding.ontology_id, ...(versionSelect.value ? { version: versionSelect.value } : {}), mapping_ids: binding.mapping_ids ?? [] });
       });
       versionField.append(versionLabel, versionSelect);
-      body.append(versionField);
+      container.append(versionField);
 
       ensureCatalog(binding.ontology_id, binding.version ?? "");
       const entry = catalogEntry(binding.ontology_id, binding.version ?? "");
@@ -213,7 +199,7 @@ export function createOntologyBindingPanel({ api, t, getBinding, setBinding, onC
             const next = new Set(selected);
             if (checkbox.checked) next.add(id);
             else next.delete(id);
-            commit(node, { ...binding, mapping_ids: entry.options.filter((option) => next.has(option)) });
+            commit({ ...binding, mapping_ids: entry.options.filter((option) => next.has(option)) });
           });
           const text = document.createElement("span");
           text.textContent = id;
@@ -222,12 +208,11 @@ export function createOntologyBindingPanel({ api, t, getBinding, setBinding, onC
         }
         mappingField.append(list);
       }
-      body.append(mappingField);
+      container.append(mappingField);
     }
 
-    body.append(hint(t("inspector.ontologyBindingHint")));
-    section.append(body);
-    return section;
+    container.append(hint(t("inspector.ontologyBindingHint")));
+    return container;
   }
 
   return { render };

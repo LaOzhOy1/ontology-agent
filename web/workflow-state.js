@@ -2,6 +2,7 @@ import { defaultModelID, defaultProviderID, reconcileAgentModelConfig } from "./
 import { normalizeViewport } from "./canvas-viewport.js";
 import { canonicalizeConditionOperator } from "./if-else-config.js";
 import { normalizeOntologyBinding } from "./ontology-binding.js";
+import { toDslGroup } from "./workflow-groups.js";
 
 export function normalizeAgentConfig(config) {
   const normalized = {
@@ -187,6 +188,7 @@ export function draftPayload(state) {
       ...(state.ontologyFile ? { ontology_file: normalizeTTLFile(state.ontologyFile) } : {}),
       ...(state.mappingFile ? { mapping_file: normalizeTTLFile(state.mappingFile) } : {}),
       ...((state.chatVariables ?? []).length ? { chat_variables: normalizeChatVariables(state.chatVariables) } : {}),
+      ...((state.groups ?? []).length ? { groups: state.groups.map(toDslGroup) } : {}),
       nodes: state.nodes.map(toDslNode),
       edges: state.edges.map((edge) => ({
         from: edge.source,

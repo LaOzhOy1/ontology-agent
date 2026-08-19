@@ -12,6 +12,11 @@ import {
 } from "./if-else-config.js";
 import { formatSelector, variableSuggestions } from "./variable-selectors.js";
 
+// Tracks which nodes have their outgoing-routes section manually expanded, so
+// an inspector re-render does not collapse it again. Routes with a missing
+// source handle always force the section open regardless of this set.
+const userExpandedRoutes = new Set();
+
 export function renderIfElseEditor(options) {
   const editor = {
     ...options,
@@ -100,24 +105,6 @@ function renderCase(editor, conditionCase, caseIndex) {
   });
   header.append(title, caseID, removeCase);
 
-  const logic = document.createElement("div");
-  logic.className = "if-else-case-logic";
-  const logicLabel = document.createElement("span");
-  logicLabel.textContent = t("ifElse.matchMode");
-  const logicSelect = document.createElement("select");
-  for (const value of ["and", "or"]) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = t(`ifElse.logical.${value}`);
-    logicSelect.append(option);
-  }
-  logicSelect.value = conditionCase.logical_operator ?? "and";
-  logicSelect.addEventListener("change", () => {
-    conditionCase.logical_operator = logicSelect.value;
-    editor.onDirty();
-  });
-  logic.append(logicLabel, logicSelect);
-
   const conditions = document.createElement("div");
   conditions.className = "if-else-condition-list";
   for (const [conditionIndex, condition] of (conditionCase.conditions ?? []).entries()) {
@@ -133,8 +120,35 @@ function renderCase(editor, conditionCase, caseIndex) {
     editor.onDirty();
     editor.onInspectorRender();
   });
-  card.append(header, logic, conditions, addCondition);
+  card.append(header);
+  if ((conditionCase.conditions ?? []).length > 1) card.append(renderLogicToggle(editor, conditionCase));
+  card.append(conditions, addCondition);
   return card;
+}
+
+function renderLogicToggle(editor, conditionCase) {
+  const { t } = editor;
+  const group = document.createElement("div");
+  group.className = "if-else-logic-toggle";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", t("ifElse.matchMode"));
+  const current = conditionCase.logical_operator ?? "and";
+  for (const value of ["and", "or"]) {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = `if-else-logic-option${current === value ? " active" : ""}`;
+    option.textContent = t(`ifElse.logicShort.${value}`);
+    option.setAttribute("aria-pressed", String(current === value));
+    option.title = t(`ifElse.logical.${value}`);
+    option.addEventListener("click", () => {
+      if (current === value) return;
+      conditionCase.logical_operator = value;
+      editor.onDirty();
+      editor.onInspectorRender();
+    });
+    group.append(option);
+  }
+  return group;
 }
 
 function renderCondition(editor, conditionCase, condition, conditionIndex) {
@@ -209,28 +223,26 @@ function renderConditionValue(editor, condition, selectorType) {
   if (!conditionOperatorNeedsValue(condition.operator)) return null;
   const wrapper = document.createElement("div");
   wrapper.className = "if-else-value-control";
-  const mode = document.createElement("select");
-  mode.className = "if-else-value-mode";
-  for (const value of ["literal", "variable"]) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = t(`ifElse.valueMode.${value}`);
-    mode.append(option);
-  }
-  mode.value = condition.value_selector?.length ? "variable" : "literal";
-  mode.addEventListener("change", () => {
-    if (mode.value === "variable") {
-      delete condition.value;
-      condition.value_selector = firstSelector(editor);
-    } else {
+  const isVariable = Boolean(condition.value_selector?.length);
+  const modeToggle = document.createElement("button");
+  modeToggle.className = "icon-button compact if-else-value-mode-toggle";
+  modeToggle.type = "button";
+  modeToggle.textContent = isVariable ? "{x}" : "ab";
+  modeToggle.title = t(`ifElse.valueMode.${isVariable ? "variable" : "literal"}`);
+  modeToggle.setAttribute("aria-label", modeToggle.title);
+  modeToggle.addEventListener("click", () => {
+    if (isVariable) {
       delete condition.value_selector;
       condition.value = defaultLiteralForVariableType(selectorType, condition.operator);
+    } else {
+      delete condition.value;
+      condition.value_selector = firstSelector(editor);
     }
     editor.onDirty();
     editor.onInspectorRender();
   });
-  wrapper.append(mode);
-  if (mode.value === "variable") {
+  wrapper.append(modeToggle);
+  if (isVariable) {
     wrapper.append(editor.createSelectorInput(node, condition.value_selector, (value) => {
       condition.value_selector = value;
       editor.onDirty();
@@ -294,17 +306,48 @@ function renderElseField(editor) {
     editor.onDirty();
     editor.onRender();
   });
-  field.append(input, createHint(t("ifElse.routeHint"), "warning"));
+  field.append(input);
   return field;
 }
 
 function renderRoutes(editor) {
   const { node, nodes, edges, t } = editor;
   const routes = document.createElement("div");
-  routes.className = "field";
-  routes.innerHTML = `<label>${t("ifElse.outgoingRoutes")}</label>`;
+  routes.className = "field if-else-routes";
   const outgoing = edges.filter((edge) => edge.source === node.id);
-  if (outgoing.length === 0) routes.append(createHint(t("ifElse.noOutgoingRoutes"), "warning"));
+  const unconfigured = outgoing.filter((edge) => !edge.sourceHandle).length;
+  const expanded = unconfigured > 0 || userExpandedRoutes.has(node.id);
+
+  const header = document.createElement("button");
+  header.className = "if-else-routes-header";
+  header.type = "button";
+  header.setAttribute("aria-expanded", String(expanded));
+  const headerTitle = document.createElement("span");
+  headerTitle.className = "if-else-routes-title";
+  headerTitle.textContent = t("ifElse.outgoingRoutes");
+  const summary = document.createElement("span");
+  summary.className = `if-else-routes-summary${unconfigured ? " warning" : ""}`;
+  summary.textContent = outgoing.length
+    ? t("ifElse.routesConfigured", { done: outgoing.length - unconfigured, total: outgoing.length })
+    : "";
+  const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  chevron.setAttribute("viewBox", "0 0 16 16");
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.classList.add("if-else-routes-chevron");
+  chevron.innerHTML = `<path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`;
+  header.append(headerTitle, summary, chevron);
+  header.addEventListener("click", () => {
+    if (userExpandedRoutes.has(node.id)) userExpandedRoutes.delete(node.id);
+    else userExpandedRoutes.add(node.id);
+    editor.onInspectorRender();
+  });
+  routes.append(header);
+  if (!expanded) return routes;
+
+  const body = document.createElement("div");
+  body.className = "if-else-routes-body";
+  if (outgoing.length === 0) body.append(createHint(t("ifElse.noOutgoingRoutes"), "warning"));
+  if (unconfigured) body.append(createHint(t("ifElse.routeHint"), "warning"));
   const handles = [...(node.config.cases ?? []).map((item) => item.id), node.config.else_case_id].filter(Boolean);
   for (const edge of outgoing) {
     const row = document.createElement("div");
@@ -330,8 +373,9 @@ function renderRoutes(editor) {
       editor.onEdgesChanged();
     });
     row.append(targetLabel, select);
-    routes.append(row);
+    body.append(row);
   }
+  routes.append(body);
   return routes;
 }
 
