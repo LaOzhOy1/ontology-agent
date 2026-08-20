@@ -38,11 +38,12 @@ export function createAPI(baseURL, apiKey, options = {}) {
     }
   }
 
-  async function requestEventStream(url, payload) {
+  async function requestEventStream(url, payload, options = {}) {
     const response = await fetchAPI(url, {
       method: "POST",
       headers: authHeaders({ Accept: "text/event-stream", "Content-Type": "application/json" }, apiKey),
       body: JSON.stringify(payload),
+      signal: options.signal,
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
@@ -84,7 +85,7 @@ export function createAPI(baseURL, apiKey, options = {}) {
       }),
     publishAgent: (agentID) =>
       requestJSON(`${baseURL}/agents/${encodeURIComponent(agentID)}/publish`, { method: "POST", headers: jsonHeaders }),
-    streamRun(agentID, nodeID, input, sessionID, inputOverrides) {
+    streamRun(agentID, nodeID, input, sessionID, inputOverrides, options = {}) {
       const path = nodeID
         ? `/agents/${encodeURIComponent(agentID)}/nodes/${encodeURIComponent(nodeID)}/run`
         : `/agents/${encodeURIComponent(agentID)}/run`;
@@ -95,9 +96,10 @@ export function createAPI(baseURL, apiKey, options = {}) {
           session_id: sessionID || undefined,
           input_overrides: hasOverrides(inputOverrides) ? inputOverrides : undefined,
         },
+        options,
       );
     },
-    streamDraftRun(agentID, nodeID, input, sessionID, inputOverrides) {
+    streamDraftRun(agentID, nodeID, input, sessionID, inputOverrides, options = {}) {
       const path = nodeID
         ? `/agents/${encodeURIComponent(agentID)}/draft/nodes/${encodeURIComponent(nodeID)}/run`
         : `/agents/${encodeURIComponent(agentID)}/draft/run`;
@@ -108,10 +110,15 @@ export function createAPI(baseURL, apiKey, options = {}) {
           session_id: sessionID || undefined,
           input_overrides: hasOverrides(inputOverrides) ? inputOverrides : undefined,
         },
+        options,
       );
     },
-    resumeRun: (runID, humanInput, option) =>
-      requestEventStream(`${baseURL}/runs/${encodeURIComponent(runID)}/resume`, { human_input: humanInput, option }),
+    resumeRun: (runID, humanInput, option, options = {}) =>
+      requestEventStream(
+        `${baseURL}/runs/${encodeURIComponent(runID)}/resume`,
+        { human_input: humanInput, option },
+        options,
+      ),
     listOntologies: (namespace = "") =>
       requestJSON(`${ontologyBaseURL}/ontologies${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ""}`, { headers: ontologyHeaders }),
     listRules: () => requestJSON(`${ontologyBaseURL}/rules`, { headers: ontologyHeaders }),

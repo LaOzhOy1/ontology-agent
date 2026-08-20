@@ -242,12 +242,63 @@ func (r *StoreRepository) loadLocked() (definitionStore, error) {
 	if err := json.Unmarshal(data, &store); err != nil {
 		return definitionStore{}, fmt.Errorf("decode definition store: %w", err)
 	}
-	if migrateOntologyBindings(&store) {
+	changed := migrateOntologyBindings(&store)
+	added, err := r.appendMissingSeeds(&store)
+	if err != nil {
+		return definitionStore{}, err
+	}
+	if changed || added {
 		if err := r.saveLocked(store); err != nil {
-			return definitionStore{}, fmt.Errorf("persist ontology binding migration: %w", err)
+			return definitionStore{}, fmt.Errorf("persist definition store migration: %w", err)
 		}
 	}
 	return store, nil
+}
+
+func (r *StoreRepository) appendMissingSeeds(store *definitionStore) (bool, error) {
+	existing := map[string]bool{}
+	for _, record := range store.Records {
+		existing[record.AgentID] = true
+	}
+	changed := false
+	now := time.Now().UTC()
+	for _, seedPath := range r.seedPaths {
+		if seedPath == "" {
+			continue
+		}
+		data, err := os.ReadFile(seedPath)
+		if err != nil {
+			return false, fmt.Errorf("read seed definition %q: %w", seedPath, err)
+		}
+		var definition model.AgentDefinition
+		if err := json.Unmarshal(data, &definition); err != nil {
+			return false, fmt.Errorf("decode seed definition %q: %w", seedPath, err)
+		}
+		if definition.ID == "" {
+			return false, fmt.Errorf("seed definition %q has no id", seedPath)
+		}
+		if existing[definition.ID] {
+			continue
+		}
+		existing[definition.ID] = true
+		store.Records = append(store.Records,
+			definitionRecordJSON{
+				RecordID:   newRecordID("draft"),
+				AgentID:    definition.ID,
+				State:      model.DefinitionStateDraft,
+				DSLContent: definition,
+			},
+			definitionRecordJSON{
+				RecordID:    newRecordID("published"),
+				AgentID:     definition.ID,
+				State:       model.DefinitionStatePublished,
+				DSLContent:  definition,
+				PublishedAt: &now,
+			},
+		)
+		changed = true
+	}
+	return changed, nil
 }
 
 // migrateOntologyBindings prepares legacy default-namespace definitions for

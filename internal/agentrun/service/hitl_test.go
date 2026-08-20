@@ -69,6 +69,42 @@ func TestRunAgentSuspendsOnHumanHandoff(t *testing.T) {
 	}
 }
 
+func TestHITLExposesBuiltInHumanHandoff(t *testing.T) {
+	service := New(&hitlAdapter{}, nil)
+
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID:  "run-built-in",
+		NodeID: "agent",
+		Input:  "please approve",
+		Config: dto.AgentConfig{Provider: "anthropic", ModelID: "m", HITL: true},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if !response.Suspended || response.Suspension == nil {
+		t.Fatalf("expected built-in handoff suspension, got %#v", response)
+	}
+	if response.Suspension.HumanPrompt != "approve?" {
+		t.Fatalf("human prompt = %q", response.Suspension.HumanPrompt)
+	}
+
+	resumed, err := service.ResumeAgent(context.Background(), dto.ResumeAgentRequest{
+		RunID:       "run-built-in",
+		NodeID:      "agent",
+		Input:       "please approve",
+		HumanInput:  "approved",
+		Config:      dto.AgentConfig{Provider: "anthropic", ModelID: "m", HITL: true},
+		Messages:    response.Suspension.Messages,
+		PendingTool: response.Suspension.PendingTool,
+	})
+	if err != nil {
+		t.Fatalf("ResumeAgent returned error: %v", err)
+	}
+	if resumed.Text != "done after human said: approved" {
+		t.Fatalf("resumed text = %q", resumed.Text)
+	}
+}
+
 func TestResumeAgentContinuesFromSnapshot(t *testing.T) {
 	adapter := &hitlAdapter{}
 	service := New(adapter, nil, &hitlDispatcher{})

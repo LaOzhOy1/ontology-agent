@@ -6,7 +6,7 @@ import { hasMessage, setLocale, supportedLocales, t } from "./i18n.js";
 import { applicationType, listMCPServers, listSkills, nodeDefinition, setUICatalog } from "./ui-catalog.js";
 
 test("fixed UI copy covers every statically referenced translation key", async () => {
-  const sources = await Promise.all(["app.js", "index.html", "variable-picker.js", "rule-config.js", "ontology-binding.js"].map((name) => readFile(new URL(name, import.meta.url), "utf8")));
+  const sources = await Promise.all(["app.js", "builder-view.js", "index.html", "variable-picker.js", "rule-config.js", "ontology-binding.js"].map((name) => readFile(new URL(name, import.meta.url), "utf8")));
   const keys = new Set();
   for (const source of sources) {
     for (const match of source.matchAll(/\bt\(["']([^"']+)["']/g)) keys.add(match[1]);

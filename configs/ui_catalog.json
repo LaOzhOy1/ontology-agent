@@ -698,6 +698,129 @@
           ]
         }
       ]
+    },
+    {
+      "id": "agent-builder-service",
+      "name": {
+        "zh-CN": "Agent 构建服务",
+        "en-US": "Agent Builder Service"
+      },
+      "description": {
+        "zh-CN": "提供工作流 Schema、能力目录和 Agent 草稿发布工具。",
+        "en-US": "Provides workflow schema, capability catalog, and Agent draft/publish tools."
+      },
+      "tools": [
+        {
+          "id": "get_workflow_schema",
+          "name": {
+            "zh-CN": "获取工作流 Schema",
+            "en-US": "Get workflow schema"
+          },
+          "description": {
+            "zh-CN": "返回节点类型、绑定规则、图约束和最小示例。",
+            "en-US": "Returns node types, binding rules, graph constraints, and a minimal example."
+          }
+        },
+        {
+          "id": "get_skill_catalog",
+          "name": {
+            "zh-CN": "获取能力目录",
+            "en-US": "Get capability catalog"
+          },
+          "description": {
+            "zh-CN": "返回可绑定的 Skill、工具与 MCP 服务。",
+            "en-US": "Returns bindable Skills, tools, and MCP servers."
+          }
+        },
+        {
+          "id": "list_agents",
+          "name": {
+            "zh-CN": "列出 Agent",
+            "en-US": "List Agents"
+          },
+          "description": {
+            "zh-CN": "列出当前空间中的 Agent 摘要。",
+            "en-US": "Lists Agent summaries in the current workspace."
+          }
+        },
+        {
+          "id": "get_agent_definition",
+          "name": {
+            "zh-CN": "读取 Agent 定义",
+            "en-US": "Get Agent definition"
+          },
+          "description": {
+            "zh-CN": "读取指定 Agent 的完整草稿定义。",
+            "en-US": "Loads the complete draft definition of an Agent."
+          }
+        },
+        {
+          "id": "save_agent_draft",
+          "name": {
+            "zh-CN": "保存 Agent 草稿",
+            "en-US": "Save Agent draft"
+          },
+          "description": {
+            "zh-CN": "保存完整定义并返回可运行校验结果。",
+            "en-US": "Saves a complete definition and reports runnable validation."
+          }
+        },
+        {
+          "id": "publish_agent",
+          "name": {
+            "zh-CN": "发布 Agent",
+            "en-US": "Publish Agent"
+          },
+          "description": {
+            "zh-CN": "发布已通过校验的 Agent 草稿。",
+            "en-US": "Publishes a validated Agent draft."
+          }
+        },
+        {
+          "id": "clone_agent",
+          "name": {
+            "zh-CN": "克隆 Agent",
+            "en-US": "Clone Agent"
+          },
+          "description": {
+            "zh-CN": "将现有 Agent 草稿克隆到新的 Agent ID。",
+            "en-US": "Clones an existing Agent draft to a new Agent id."
+          }
+        },
+        {
+          "id": "list_ontologies",
+          "name": {
+            "zh-CN": "列出本体",
+            "en-US": "List ontologies"
+          },
+          "description": {
+            "zh-CN": "列出新 Agent 可绑定的已发布本体。",
+            "en-US": "Lists published ontologies available for new Agent bindings."
+          }
+        },
+        {
+          "id": "list_rules",
+          "name": {
+            "zh-CN": "列出业务规则",
+            "en-US": "List business rules"
+          },
+          "description": {
+            "zh-CN": "列出业务规则，可按本体 ID 过滤。",
+            "en-US": "Lists business rules, optionally filtered by ontology id."
+          }
+        },
+        {
+          "id": "create_rule",
+          "name": {
+            "zh-CN": "创建业务规则",
+            "en-US": "Create business rule"
+          },
+          "description": {
+            "zh-CN": "为目标本体创建配套业务规则。",
+            "en-US": "Creates a business rule for the target ontology."
+          }
+        }
+      ]
     }
   ]
 }

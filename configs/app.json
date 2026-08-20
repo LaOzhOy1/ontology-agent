@@ -23,13 +23,22 @@
   "alitasense_enabled": false,
   "model_provider_path": "configs/model_providers",
   "ui_catalog_path": "configs/ui_catalog.json",
-  "seed_dsl_paths": [],
+  "seed_dsl_paths": [
+    "examples/agent_builder.json"
+  ],
   "mcp_servers": [
     {
       "id": "ontology-service",
       "transport": "http",
       "url": "http://localhost:8081/mcp",
       "api_key": "ontology-dev-key",
+      "timeout_ms": 30000
+    },
+    {
+      "id": "agent-builder-service",
+      "transport": "http",
+      "url": "http://127.0.0.1:8080/_internal/builder-mcp",
+      "api_key": "dev-api-key",
       "timeout_ms": 30000
     }
   ]

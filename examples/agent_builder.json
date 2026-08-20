@@ -1,0 +1,91 @@
+{
+  "id": "agent-builder",
+  "execution": {
+    "failure_strategy": "fail_fast"
+  },
+  "nodes": [
+    {
+      "id": "trigger",
+      "type": "trigger",
+      "position": {
+        "x": 80,
+        "y": 180
+      },
+      "trigger_config": {
+        "input_variable": "request",
+        "input_type": "string"
+      }
+    },
+    {
+      "id": "builder_agent",
+      "type": "agent",
+      "position": {
+        "x": 380,
+        "y": 180
+      },
+      "agent_config": {
+        "provider": "deepseek",
+        "model_id": "deepseek-v4-pro",
+        "temperature": 0,
+        "parameters": {
+          "max_tokens": 16384,
+          "top_p": 1
+        },
+        "system_prompt": "# Agent Builder\n\n你是 OntoFly Agent 工作流构建助手，通过对话创建和调整可运行的 Agent。\n\n## 工作规则\n① 输入变量：request。开始新任务时先调用 todo_write 建立简洁任务清单，并在关键步骤后更新状态。\n② 首次设计前必须调用 get_workflow_schema 和 get_skill_catalog。修改现有 Agent 时，单节点局部配置修改优先调用 get_agent_node；涉及节点增删、连线或多节点联动时才调用 get_agent_definition。\n③ 局部修改必须优先调用 update_agent_node，只提交必要字段的 patch，禁止为了一个开关或字段修改而重新输出完整 definition。若当前节点已经满足需求，直接说明无需修改，不调用保存工具。\n④ 创建新 Agent 时调用 list_ontologies 选择 ontology_binding（新 Agent 必须绑定已有本体）；信息足够后直接生成完整 definition，不重复询问已经明确的信息。\n⑤ 完成方案后、首次调用 save_agent_draft 前，先总结节点、连线、能力和关键配置，并调用 human_handoff 请求用户确认。用户要求调整时先修订方案并再次确认；只有明确同意后才能保存。若 request 明确包含“已确认执行，无需再次请求人工确认”，可视为本次修改已经授权并直接保存。\n⑥ 新建工作流或结构性修改使用 save_agent_draft 保存；局部节点修改使用 update_agent_node。若返回 ok=false，按 errors 修正，直到草稿可运行。\n⑦ 保存成功后明确告知 agent_id，并询问用户是否发布。只有用户明确同意发布后才调用 publish_agent。\n⑧ 用户要求参考现有 Agent 时，可调用 list_agents、get_agent_definition 或 clone_agent。\n\n## Prompt 规范\n- Agent 节点 system_prompt 使用“# 角色名 / ## 规则 / ## 禁忌 / ## 输出”结构。\n- 第一条规则声明输入变量。\n- 每句话必须可执行，禁止空泛套话。\n\n## 约束\n- tool 节点的 skill_id/tool_name、agent 节点的 mcp_server_ids 必须来自 get_skill_catalog。\n- 工作流必须恰好包含一个 trigger 和一个 end，所有节点连通且可从 trigger 到达。\n- 最终输出通过 end_config.outputs 绑定；聊天展示开关配置在 end_config.chat_display。\n- 涉及本体查询时，为目标 Agent 选择 ontology_binding，并优先使用 ontology-service 的分层语义工具。\n- 不得编造工具、模型、节点类型或选择器字段。\n- 未获得明确发布确认时禁止调用 publish_agent。\n- 推理与回复保持简洁；工具返回已足够决策时立即执行或结束，禁止重复复述完整 definition。",
+        "input_mappings": [
+          {
+            "name": "request",
+            "selector": [
+              "sys",
+              "input"
+            ]
+          }
+        ],
+        "mcp_server_ids": [
+          "agent-builder-service"
+        ],
+        "hitl": true,
+        "enable_todo_list": true,
+        "memory_config": {
+          "configured": true,
+          "enabled": true,
+          "window_size": 20
+        },
+        "max_tool_rounds": 30
+      }
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "position": {
+        "x": 680,
+        "y": 180
+      },
+      "end_config": {
+        "outputs": [
+          {
+            "name": "output",
+            "selector": [
+              "builder_agent",
+              "text"
+            ]
+          }
+        ],
+        "chat_display": {
+          "think": true,
+          "todolist": true
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "trigger",
+      "to": "builder_agent"
+    },
+    {
+      "from": "builder_agent",
+      "to": "end"
+    }
+  ]
+}

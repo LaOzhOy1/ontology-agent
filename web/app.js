@@ -67,6 +67,13 @@ import { createOntologyView } from "./rule-config.js";
 import { createOntologyBindingPanel, normalizeOntologyBinding } from "./ontology-binding.js";
 import { createAutoSaveController } from "./auto-save.js";
 import { detectRuntimeBasePath, isDeployedMode } from "./base-path.js";
+import { createBuilderView } from "./builder-view.js";
+import {
+  createRequirementSession,
+  normalizeRequirementSession,
+  requirementSessionExpired,
+  requirementSessionLocksEditor,
+} from "./requirement-session.js";
 
 const NODE_DEFS = Object.fromEntries(
   // Keep the legacy For definition only so old drafts can render and be deleted;
@@ -94,6 +101,7 @@ const NODE_DEFS = Object.fromEntries(
 const WORKFLOW_NODE_WIDTH = 208;
 const WORKFLOW_NODE_HEIGHT = 92;
 const AUTO_SAVE_DELAY_MS = 800;
+const REQUIREMENT_STORAGE_KEY = "ontoagent.requirement.session";
 
 const BASE_PATH = detectRuntimeBasePath();
 const DEPLOYED_MODE = isDeployedMode(BASE_PATH);
@@ -111,6 +119,7 @@ const DEMO_MODE = demoModeEnabled(localStorage);
 const api = createAPI(API_BASE, API_KEY, { deployed: DEPLOYED_MODE });
 const ENTRY_PARAMS = new URLSearchParams(window.location.search);
 const ENTRY_AGENT_ID = ENTRY_PARAMS.get("agent_id") || ENTRY_PARAMS.get("agentId") || "";
+const ENTRY_VIEW = ENTRY_PARAMS.get("view") || "";
 const ENTRY_SOURCE = ENTRY_PARAMS.get("source") || "";
 const ENTRY_MODE = ENTRY_PARAMS.get("mode") || "";
 const ALITA_AGENT_ENTRY = ENTRY_SOURCE === "alita-agent";
@@ -178,6 +187,7 @@ const initialState = {
 
 const els = {
   spaceView: document.querySelector("#spaceView"),
+  builderView: document.querySelector("#builderView"),
   logsView: document.querySelector("#logsView"),
   ontologyView: document.querySelector("#ontologyView"),
   editorView: document.querySelector("#editorView"),
@@ -185,6 +195,7 @@ const els = {
   agentCountLabel: document.querySelector("#agentCountLabel"),
   agentSearch: document.querySelector("#agentSearch"),
   newAgentButton: document.querySelector("#newAgentButton"),
+  openBuilderButton: document.querySelector("#openBuilderButton"),
   openRunLogsButton: document.querySelector("#openRunLogsButton"),
   openOntologyButton: document.querySelector("#openOntologyButton"),
   statusFilter: document.querySelector("#statusFilter"),
@@ -204,6 +215,8 @@ const els = {
   publishButton: document.querySelector("#publishButton"),
   agentIdInput: document.querySelector("#agentIdInput"),
   sessionIdInput: document.querySelector("#sessionIdInput"),
+  editorLockStatus: document.querySelector("#editorLockStatus"),
+  editorLockSurfaces: [...document.querySelectorAll("[data-editor-lock-surface]")],
   debugInput: document.querySelector("#debugInput"),
   canvas: document.querySelector("#canvas"),
   canvasViewport: document.querySelector("#canvasViewport"),
@@ -253,11 +266,14 @@ const els = {
   workflowRunDialog: document.querySelector("#workflowRunDialog"),
   workflowRunDialogTitle: document.querySelector("#workflowRunDialogTitle"),
   workflowRunForm: document.querySelector("#workflowRunForm"),
+  workflowSendMode: document.querySelector("#workflowSendMode"),
+  workflowSendModeButtons: document.querySelectorAll("[data-workflow-send-mode]"),
   closeWorkflowRunDialog: document.querySelector("#closeWorkflowRunDialog"),
   cancelWorkflowRun: document.querySelector("#cancelWorkflowRun"),
   maximizeWorkflowRunDialog: document.querySelector("#maximizeWorkflowRunDialog"),
   startWorkflowRun: document.querySelector("#startWorkflowRun"),
   workflowRunSendLabel: document.querySelector("#workflowRunSendLabel"),
+  workflowRunInputHint: document.querySelector("#workflowRunInputHint"),
   workflowRunAgentMeta: document.querySelector("#workflowRunAgentMeta"),
   workflowRunSessionMeta: document.querySelector("#workflowRunSessionMeta"),
   workflowChatEmpty: document.querySelector("#workflowChatEmpty"),
@@ -312,11 +328,24 @@ let workflowChatMaximized = false;
 let workflowChatPendingReplyId = null;
 let workflowChatStreamNodeId = null;
 let workflowChatMode = "debug";
+let workflowSendMode = "debug";
+let requirementSession = loadRequirementSession();
+let requirementAbortController = null;
+let requirementWatchdogTimer = null;
 
 let agentSummaries = [];
 let pendingCreationFiles = null;
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
 const ontologyView = createOntologyView({ api, onBack: showSpace, onToast: showToast });
+const builderView = createBuilderView({
+  api,
+  onBack: showSpace,
+  onOpenEditor: (agentID) => {
+    builderView.deactivate();
+    void openAgent(agentID);
+  },
+  showToast,
+});
 const ontologyBindingPanel = createOntologyBindingPanel({
   api,
   t,
@@ -367,7 +396,11 @@ function init() {
   els.runSummary.textContent = t("inspector.notRun");
   render();
   applyEntryModeControls();
-  if (ENTRY_AGENT_ID && (!ENTRY_MODE || ENTRY_MODE === "editor")) {
+  if (requirementSession?.status === "running") {
+    void restoreRequirementSession();
+  } else if (ENTRY_VIEW === "builder") {
+    showBuilder();
+  } else if (ENTRY_AGENT_ID && (!ENTRY_MODE || ENTRY_MODE === "editor")) {
     void openAgent(ENTRY_AGENT_ID);
   } else {
     showSpace();
@@ -405,6 +438,7 @@ function changeLocale(nextLocale) {
   refreshOpenDialogLocale();
   runLogsView.localeChanged();
   ontologyView.localeChanged?.();
+  builderView.localeChanged();
   els.runDebugButtonLabel.textContent = activeRunMode === "workflow" ? t("editor.running") : t("editor.debugRun");
   if (els.spaceView.classList.contains("active")) renderAgentList(els.agentSearch.value);
 }
@@ -438,6 +472,7 @@ function renderNodePalette() {
 function bindSpaceEvents() {
   els.backButton.addEventListener("click", showSpace);
   els.newAgentButton.addEventListener("click", openCreateDialog);
+  els.openBuilderButton.addEventListener("click", showBuilder);
   els.openRunLogsButton.addEventListener("click", () => showRunLogs("logs"));
   els.openOntologyButton.addEventListener("click", () => showOntology());
   els.closeCreateDialog.addEventListener("click", closeCreateDialog);
@@ -452,10 +487,17 @@ function bindSpaceEvents() {
     state.debugInput = els.debugInput.value;
     if (workflowChatMode === "published") {
       void runPublishedChat();
+    } else if (workflowSendMode === "requirement" && requirementSession?.status === "running") {
+      stopRequirementChange("stopped");
+    } else if (workflowSendMode === "requirement") {
+      void runRequirementChange();
     } else {
       void runDebug();
     }
   });
+  for (const button of els.workflowSendModeButtons) {
+    button.addEventListener("click", () => setWorkflowSendMode(button.dataset.workflowSendMode));
+  }
   els.debugInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
@@ -531,6 +573,7 @@ async function showSpace() {
   closeWorkflowRunDialog();
   closeNodeRunDialog();
   els.spaceView.classList.add("active");
+  builderView.deactivate();
   els.logsView.classList.remove("active");
   els.ontologyView.classList.remove("active");
   els.editorView.classList.remove("active");
@@ -540,6 +583,7 @@ async function showSpace() {
 function showEditor() {
   els.editorView.classList.add("active");
   els.spaceView.classList.remove("active");
+  builderView.deactivate();
   els.logsView.classList.remove("active");
   els.ontologyView.classList.remove("active");
   render();
@@ -551,6 +595,7 @@ function showOntology() {
   closeNodeRunDialog();
   els.ontologyView.classList.add("active");
   els.spaceView.classList.remove("active");
+  builderView.deactivate();
   els.logsView.classList.remove("active");
   els.editorView.classList.remove("active");
   void ontologyView.activate();
@@ -562,10 +607,22 @@ function showRunLogs(mode) {
   closeNodeRunDialog();
   els.logsView.classList.add("active");
   els.spaceView.classList.remove("active");
+  builderView.deactivate();
   els.ontologyView.classList.remove("active");
   els.editorView.classList.remove("active");
   runLogsView.setAgents(agentSummaries);
   runLogsView.activate(mode);
+}
+
+function showBuilder() {
+  closeCreateDialog();
+  closeWorkflowRunDialog();
+  closeNodeRunDialog();
+  els.spaceView.classList.remove("active");
+  els.logsView.classList.remove("active");
+  els.ontologyView.classList.remove("active");
+  els.editorView.classList.remove("active");
+  void builderView.activate();
 }
 
 async function showRunLogDetail(runId) {
@@ -804,6 +861,7 @@ function openWorkflowRunDialog(mode = "debug") {
     return;
   }
   workflowChatMode = mode;
+  if (workflowChatMode === "published") workflowSendMode = "debug";
   closeCreateDialog();
   closeNodeRunDialog();
   if (workflowChatMode === "published") {
@@ -817,14 +875,9 @@ function openWorkflowRunDialog(mode = "debug") {
   els.workflowRunAgentMeta.textContent = state.agentId;
   els.workflowRunSessionMeta.textContent = state.sessionId || "—";
   els.workflowRunDialog.classList.toggle("published-chat", workflowChatMode === "published");
+  els.workflowSendMode.hidden = workflowChatMode === "published";
   els.workflowRunDialogTitle.textContent = t(workflowChatMode === "published" ? "workflowRun.chatTitle" : "workflowRun.previewTitle");
-  if (els.workflowChatEmptyTitle) {
-    els.workflowChatEmptyTitle.textContent = t(workflowChatMode === "published" ? "workflowRun.publishedEmptyTitle" : "workflowRun.emptyTitle");
-  }
-  if (els.workflowChatEmptyDescription) {
-    els.workflowChatEmptyDescription.textContent = t(workflowChatMode === "published" ? "workflowRun.publishedEmptyDescription" : "workflowRun.emptyDescription");
-  }
-  els.debugInput.placeholder = t(workflowChatMode === "published" ? "workflowRun.publishedChatPlaceholder" : "workflowRun.chatPlaceholder");
+  syncWorkflowSendModeUI();
   els.workflowRunDialog.hidden = false;
   els.workflowRunDialog.classList.remove("is-maximized");
   els.workflowRunDialog.setAttribute("aria-modal", "true");
@@ -834,6 +887,7 @@ function openWorkflowRunDialog(mode = "debug") {
 }
 
 function closeWorkflowRunDialog() {
+  if (requirementSession?.status === "running") return;
   const wasPublished = workflowChatMode === "published";
   els.workflowRunDialog.hidden = true;
   workflowChatMode = "debug";
@@ -932,8 +986,13 @@ async function runPublishedChat() {
 }
 
 function clearWorkflowDebugChat() {
-  if (activeRunMode === "workflow") return;
-  resetWorkflowDebugMessages();
+  if (activeRunMode === "workflow" || requirementSession?.status === "running") return;
+  const channel = currentWorkflowChannel();
+  workflowChatMessages = workflowChatMessages.filter((message) => message.channel !== channel);
+  if (channel === "requirement") {
+    requirementSession = null;
+    persistRequirementSession();
+  }
   state.sessionId = `session-${Date.now().toString(36).slice(-6)}`;
   els.sessionIdInput.value = state.sessionId;
   els.workflowRunSessionMeta.textContent = state.sessionId;
@@ -948,6 +1007,52 @@ function resetWorkflowDebugMessages() {
   workflowChatPendingReplyId = null;
   workflowChatStreamNodeId = null;
   renderWorkflowDebugChat();
+}
+
+function currentWorkflowChannel() {
+  if (workflowChatMode === "published") return "published";
+  return workflowSendMode === "requirement" ? "requirement" : "debug";
+}
+
+function setWorkflowSendMode(mode) {
+  if (workflowChatMode === "published" || !["debug", "requirement"].includes(mode)) return;
+  if (requirementSession?.status === "running" && mode !== "requirement") return;
+  workflowSendMode = mode;
+  state.debugInput = "";
+  els.debugInput.value = "";
+  syncWorkflowSendModeUI();
+  renderWorkflowDebugChat();
+  els.debugInput.focus();
+}
+
+function syncWorkflowSendModeUI() {
+  const channel = currentWorkflowChannel();
+  const requirementRunning = requirementSession?.status === "running";
+  for (const button of els.workflowSendModeButtons) {
+    const active = button.dataset.workflowSendMode === workflowSendMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+    button.disabled = requirementRunning && !active;
+  }
+  const published = workflowChatMode === "published";
+  const requirement = !published && workflowSendMode === "requirement";
+  els.workflowRunDialog.classList.toggle("requirement-mode", requirement);
+  els.workflowChatEmptyTitle.textContent = t(published
+    ? "workflowRun.publishedEmptyTitle"
+    : requirement ? "workflowRun.requirementEmptyTitle" : "workflowRun.emptyTitle");
+  els.workflowChatEmptyDescription.textContent = t(published
+    ? "workflowRun.publishedEmptyDescription"
+    : requirement ? "workflowRun.requirementEmptyDescription" : "workflowRun.emptyDescription");
+  els.debugInput.placeholder = t(published
+    ? "workflowRun.publishedChatPlaceholder"
+    : requirement ? "workflowRun.requirementPlaceholder" : "workflowRun.chatPlaceholder");
+  els.workflowRunInputHint.textContent = t(requirement ? "workflowRun.requirementHint" : "workflowRun.inputHint");
+  els.debugInput.disabled = requirementRunning;
+  els.startWorkflowRun.classList.toggle("requirement-stop", requirementRunning);
+  els.startWorkflowRun.classList.toggle("is-running", requirementRunning || activeRunMode === "workflow");
+  els.workflowRunSendLabel.textContent = requirementRunning
+    ? t("workflowRun.stop")
+    : activeRunMode === "workflow" ? t("workflowRun.sending") : t("workflowRun.send");
 }
 
 function toggleWorkflowDebugMaximize() {
@@ -1048,11 +1153,12 @@ function syncDialogBodyState() {
   document.body.classList.toggle("dialog-open", hasOpenDialog);
 }
 
-function appendWorkflowChatMessage(role, content, status = "completed") {
+function appendWorkflowChatMessage(role, content, status = "completed", channel = currentWorkflowChannel()) {
   workflowChatMessageSequence += 1;
   const message = {
     id: `workflow-chat-${workflowChatMessageSequence}`,
     role,
+    channel,
     content,
     think: "",
     contentKey: "",
@@ -1071,14 +1177,17 @@ function updateWorkflowChatMessage(messageId, updates) {
   const message = workflowChatMessages.find((candidate) => candidate.id === messageId);
   if (!message) return;
   Object.assign(message, updates);
+  if (message.channel === "requirement") persistRequirementSession();
   renderWorkflowDebugChat();
 }
 
 function renderWorkflowDebugChat() {
   if (!els.workflowChatMessages || !els.workflowChatEmpty) return;
-  els.workflowChatEmpty.hidden = workflowChatMessages.length > 0;
+  const channel = currentWorkflowChannel();
+  const visibleMessages = workflowChatMessages.filter((message) => (message.channel ?? "debug") === channel);
+  els.workflowChatEmpty.hidden = visibleMessages.length > 0;
   els.workflowChatMessages.innerHTML = "";
-  for (const message of workflowChatMessages) {
+  for (const message of visibleMessages) {
     const article = document.createElement("article");
     article.className = `workflow-chat-message ${message.role} ${message.status}`.trim();
     article.dataset.messageId = message.id;
@@ -1087,7 +1196,9 @@ function renderWorkflowDebugChat() {
     header.className = "workflow-chat-message-header";
     const identity = document.createElement("span");
     identity.className = "workflow-chat-identity";
-    identity.textContent = message.role === "user" ? t("workflowRun.you") : t("workflowRun.assistant");
+    identity.textContent = message.role === "user"
+      ? t("workflowRun.you")
+      : t(message.channel === "requirement" ? "workflowRun.builder" : "workflowRun.assistant");
     const time = document.createElement("time");
     time.dateTime = new Date(message.createdAt).toISOString();
     time.textContent = new Date(message.createdAt).toLocaleTimeString(currentLocale(), { hour: "2-digit", minute: "2-digit" });
@@ -1128,7 +1239,7 @@ function renderWorkflowDebugChat() {
     if (message.role === "assistant" && message.status === "waiting" && pendingResume?.runId === message.runId) {
       article.append(renderWorkflowChatResumeControls());
     }
-    if (message.role === "assistant" && message.status !== "running" && message.nodeCount > 0) {
+    if (message.channel !== "requirement" && message.role === "assistant" && message.status !== "running" && message.nodeCount > 0) {
       const meta = document.createElement("button");
       meta.type = "button";
       meta.className = "workflow-chat-trace-link";
@@ -1204,6 +1315,11 @@ function todoPanelLabels() {
 // message belongs to, so the running assistant bubble tracks todo_update
 // events and full re-renders show the same state.
 function workflowChatTodoPanels(message) {
+  if (message.channel === "requirement") {
+    return Array.isArray(message.todos) && message.todos.length
+      ? [buildTodoPanel(message.todos, todoPanelLabels())]
+      : [];
+  }
   const panels = [];
   for (const record of Object.values(nodeRunMap)) {
     if (!Array.isArray(record?.todos) || record.todos.length === 0) continue;
@@ -1782,6 +1898,7 @@ function bindEvents() {
 }
 
 function addNode(type, x, y) {
+  if (workflowEditingLocked()) return;
   const count = state.nodes.filter((node) => node.type === type).length + 1;
   const id = `${type}-${Date.now().toString(36)}-${count}`;
   const rect = els.canvas.getBoundingClientRect();
@@ -2037,10 +2154,11 @@ function ensureNodeValid(node) {
 }
 
 function syncActionAvailability() {
-  const running = Boolean(activeRunMode);
+  const requirementRunning = requirementSession?.status === "running";
+  const running = Boolean(activeRunMode) || requirementRunning;
   els.runDebugButton.disabled = running || ALITA_AGENT_ENTRY;
   els.nodeRunButton.disabled = running || ALITA_AGENT_ENTRY;
-  els.startWorkflowRun.disabled = running || ALITA_AGENT_ENTRY;
+  els.startWorkflowRun.disabled = requirementRunning ? false : running || ALITA_AGENT_ENTRY;
   els.startNodeRun.disabled = running || ALITA_AGENT_ENTRY;
   const publishDisabled = running || ALITA_AGENT_ENTRY || !hasSuccessfulWorkflowRun || !validationResult.valid;
   els.publishButton.disabled = publishDisabled;
@@ -2135,6 +2253,7 @@ function renderGroups() {
 }
 
 function startGroupTitleEdit(element, group) {
+  if (workflowEditingLocked()) return;
   const title = element.querySelector(".group-title");
   if (!title) return;
   const input = document.createElement("input");
@@ -2172,6 +2291,7 @@ function startGroupTitleEdit(element, group) {
 }
 
 function addGroup() {
+  if (workflowEditingLocked()) return;
   const count = state.groups.length + 1;
   const id = `group-${Date.now().toString(36)}-${count}`;
   const rect = els.canvas.getBoundingClientRect();
@@ -2193,6 +2313,7 @@ function addGroup() {
 }
 
 function deleteGroup(groupId) {
+  if (workflowEditingLocked()) return;
   const index = state.groups.findIndex((group) => group.id === groupId);
   if (index < 0) return;
   const [removed] = state.groups.splice(index, 1);
@@ -3948,6 +4069,7 @@ function renderNumberConfigField(node, key, label, minimum, maximum) {
 }
 
 function updateNodeConfig(node, key, value, rerenderNodes = true) {
+  if (workflowEditingLocked()) return;
   node.config[key] = value;
   markDirty();
   if (rerenderNodes) renderNodes();
@@ -4967,6 +5089,246 @@ async function runDebug() {
   }
 }
 
+async function runRequirementChange() {
+  const requirement = String(state.debugInput ?? "").trim();
+  if (!requirement || !state.agentId || requirementSession?.status === "running") return;
+
+  const previousMessages = requirementSession?.agentId === state.agentId ? requirementSession.messages : [];
+  const sessionId = requirementSession?.agentId === state.agentId && requirementSession.sessionId
+    ? requirementSession.sessionId
+    : `builder-${Date.now().toString(36)}`;
+  requirementSession = createRequirementSession(state.agentId, sessionId);
+  requirementSession.messages = previousMessages;
+  workflowChatMessages = workflowChatMessages.filter((message) => message.channel !== "requirement");
+  workflowChatMessages.push(...requirementSession.messages);
+  appendWorkflowChatMessage("user", requirement, "completed", "requirement");
+  const replyMessageId = appendWorkflowChatMessage("assistant", "", "running", "requirement");
+  updateWorkflowChatMessage(replyMessageId, { contentKey: "workflowRun.requirementRunning" });
+  requirementSession.messages = workflowChatMessages.filter((message) => message.channel === "requirement");
+  state.debugInput = "";
+  els.debugInput.value = "";
+  requirementAbortController = new AbortController();
+  syncRequirementRunningState();
+  persistRequirementSession();
+  scheduleRequirementWatchdog();
+
+  const request = [
+    `目标 Agent ID：${state.agentId}`,
+    "",
+    `用户需求：${requirement}`,
+    "",
+    "执行要求：先读取目标 Agent 当前状态。单节点局部配置修改优先使用 get_agent_node 和 update_agent_node；仅在节点增删、连线或多节点联动时读取完整 definition 并使用 save_agent_draft。",
+    "该需求由用户在目标 Agent 编辑器内明确下发，视为已确认执行，无需再次请求人工确认。",
+    "只保存草稿，不要发布；修改完成后简要说明变更结果。",
+  ].join("\n");
+
+  try {
+    const draftSave = await saveDraft("requirement");
+    if (!draftSave.synced) {
+      throw new Error(t("run.draftSyncRequired", {
+        error: draftSave.error?.message ?? t("common.unknownError"),
+      }));
+    }
+    const response = await api.streamRun(
+      "agent-builder",
+      "",
+      request,
+      requirementSession.sessionId,
+      null,
+      { signal: requirementAbortController.signal },
+    );
+    await consumeEventStream(response, (raw) => applyRequirementEvent(replyMessageId, normalizeRunEvent(raw)));
+    if (requirementSession?.status !== "running") return;
+    const reply = workflowChatMessages.find((message) => message.id === replyMessageId);
+    if (reply?.status === "failed") throw new Error(reply.content || t("run.backendReportedFailure"));
+    updateWorkflowChatMessage(replyMessageId, {
+      content: reply?.content || t("workflowRun.requirementCompleted"),
+      contentKey: "",
+      status: "completed",
+    });
+    const loadResult = await loadAgentIntoEditor(state.agentId);
+    if (!loadResult.loaded) throw new Error(t("workflowRun.requirementReloadFailed"));
+    lastSyncedHash = await contentHash(draftPayload(state));
+    lastSavedAt = Date.now();
+    draftAutoSave.reset();
+    setDraftState("draft.saved", "saved");
+    requirementSession.status = "completed";
+    requirementSession.messages = workflowChatMessages.filter((message) => message.channel === "requirement");
+    clearRequirementWatchdog();
+    render();
+    showToast(t("workflowRun.requirementApplied"));
+  } catch (error) {
+    if (error?.name === "AbortError" || requirementSession?.status !== "running") return;
+    updateWorkflowChatMessage(replyMessageId, {
+      content: error.message ?? String(error),
+      contentKey: "",
+      status: "failed",
+    });
+    requirementSession.status = "failed";
+    clearRequirementWatchdog();
+    showToast(t("workflowRun.requirementFailed", { error: error.message ?? error }), "error");
+  } finally {
+    requirementAbortController = null;
+    if (requirementSession) {
+      requirementSession.messages = workflowChatMessages.filter((message) => message.channel === "requirement");
+      persistRequirementSession();
+    }
+    syncRequirementRunningState();
+  }
+}
+
+function applyRequirementEvent(replyMessageId, event) {
+  const message = workflowChatMessages.find((candidate) => candidate.id === replyMessageId);
+  if (!message || message.status !== "running") return;
+  if (event.run_id && event.run_id !== "backend-run") {
+    message.runId = event.run_id;
+    requirementSession.runId = event.run_id;
+  }
+  if (event.node_id === "builder_agent") {
+    if (event.type === "text_delta") {
+      message.content = `${message.contentKey ? "" : message.content}${event.delta ?? ""}`;
+      message.contentKey = "";
+    } else if (event.type === "text_reset") {
+      message.content = "";
+      message.contentKey = "workflowRun.requirementRunning";
+    } else if (event.type === "think_delta") {
+      message.think = `${message.think ?? ""}${event.delta ?? ""}`;
+    } else if (event.type === "todo_update") {
+      message.todos = event.todos ?? [];
+    } else if (event.status === "failed") {
+      message.status = "failed";
+      message.content = event.error || message.content;
+      message.contentKey = "";
+    }
+  }
+  if ((event.node_type === "end" || event.node_id === "end") && event.status === "success") {
+    const finalText = workflowReplyText(event.output_json);
+    if (finalText) message.content = finalText;
+    message.contentKey = "";
+    message.status = "completed";
+  }
+  requirementSession.messages = workflowChatMessages.filter((candidate) => candidate.channel === "requirement");
+  persistRequirementSession();
+  renderWorkflowDebugChat();
+}
+
+function stopRequirementChange(status = "stopped") {
+  if (requirementSession?.status !== "running") return;
+  requirementSession.status = status;
+  requirementAbortController?.abort();
+  requirementAbortController = null;
+  clearRequirementWatchdog();
+  const runningReply = [...workflowChatMessages].reverse().find(
+    (message) => message.channel === "requirement" && message.role === "assistant" && message.status === "running",
+  );
+  if (runningReply) {
+    runningReply.status = "failed";
+    runningReply.content = t(status === "timed_out" ? "workflowRun.requirementTimedOut" : "workflowRun.requirementStopped");
+    runningReply.contentKey = "";
+  }
+  requirementSession.messages = workflowChatMessages.filter((message) => message.channel === "requirement");
+  persistRequirementSession();
+  syncRequirementRunningState();
+  renderWorkflowDebugChat();
+}
+
+function syncRequirementRunningState() {
+  const running = workflowEditingLocked();
+  document.body.classList.toggle("requirement-running", running);
+  els.editorView.setAttribute("aria-busy", String(running));
+  els.editorView.setAttribute("aria-readonly", String(running));
+  els.editorLockStatus.hidden = !running;
+  for (const surface of els.editorLockSurfaces) {
+    surface.inert = running;
+    surface.setAttribute("aria-disabled", String(running));
+  }
+  for (const button of document.querySelectorAll(".node-palette")) {
+    button.draggable = !running;
+  }
+  if (running) cancelWorkflowEditingInteraction();
+  els.saveDraftButton.disabled = running;
+  els.runDebugButton.disabled = running || Boolean(activeRunMode) || ALITA_AGENT_ENTRY;
+  els.publishButton.disabled = running || Boolean(activeRunMode) || ALITA_AGENT_ENTRY || !hasSuccessfulWorkflowRun || !validationResult.valid;
+  els.cancelWorkflowRun.disabled = running;
+  els.closeWorkflowRunDialog.disabled = running;
+  syncWorkflowSendModeUI();
+  syncActionAvailability();
+}
+
+function workflowEditingLocked() {
+  return requirementSessionLocksEditor(requirementSession);
+}
+
+function cancelWorkflowEditingInteraction() {
+  dragState = null;
+  resetCanvasKeyboardState();
+  els.canvas.classList.remove("is-connecting", "is-panning", "drag-over");
+  clearConnectionDropTargets();
+  const activeElement = document.activeElement;
+  if (activeElement instanceof HTMLElement && els.editorLockSurfaces.some((surface) => surface.contains(activeElement))) {
+    activeElement.blur();
+  }
+  renderEdges();
+}
+
+function scheduleRequirementWatchdog() {
+  clearRequirementWatchdog();
+  if (requirementSession?.status !== "running") return;
+  const remaining = Math.max(0, requirementSession.deadlineAt - Date.now());
+  requirementWatchdogTimer = window.setTimeout(() => stopRequirementChange("timed_out"), remaining);
+}
+
+function clearRequirementWatchdog() {
+  if (requirementWatchdogTimer) window.clearTimeout(requirementWatchdogTimer);
+  requirementWatchdogTimer = null;
+}
+
+function persistRequirementSession() {
+  try {
+    if (!requirementSession) localStorage.removeItem(REQUIREMENT_STORAGE_KEY);
+    else localStorage.setItem(REQUIREMENT_STORAGE_KEY, JSON.stringify(requirementSession));
+  } catch {
+    // Requirement persistence is best-effort; the backend draft remains authoritative.
+  }
+}
+
+function loadRequirementSession() {
+  try {
+    const session = normalizeRequirementSession(JSON.parse(localStorage.getItem(REQUIREMENT_STORAGE_KEY) || "null"));
+    if (requirementSessionExpired(session)) {
+      session.status = "timed_out";
+      const reply = [...session.messages].reverse().find(
+        (message) => message.role === "assistant" && message.status === "running",
+      );
+      if (reply) {
+        reply.status = "failed";
+        reply.contentKey = "workflowRun.requirementTimedOut";
+      }
+      localStorage.setItem(REQUIREMENT_STORAGE_KEY, JSON.stringify(session));
+    }
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+async function restoreRequirementSession() {
+  const session = requirementSession;
+  if (!session) return;
+  await openAgent(session.agentId);
+  requirementSession = session;
+  workflowSendMode = "requirement";
+  state.debugInput = "";
+  els.debugInput.value = "";
+  workflowChatMessages = workflowChatMessages.filter((message) => message.channel !== "requirement");
+  workflowChatMessages.push(...session.messages);
+  workflowChatMessageSequence = Math.max(workflowChatMessageSequence, workflowChatMessages.length);
+  openWorkflowRunDialog("debug");
+  syncRequirementRunningState();
+  if (session.status === "running") scheduleRequirementWatchdog();
+  renderWorkflowDebugChat();
+}
+
 async function runSingleNode(nodeId, input, inputOverrides = null) {
   const node = state.nodes.find((candidate) => candidate.id === nodeId);
   if (!node || node.type === "end" || activeRunMode || !ensureNodeValid(node)) return;
@@ -5012,10 +5374,10 @@ function setRunBusy(mode, isBusy, nodeId = null) {
   els.runDebugButton.setAttribute("aria-busy", String(isBusy && mode === "workflow"));
   els.runDebugButtonLabel.textContent = isBusy && mode === "workflow" ? t("editor.running") : t("editor.debugRun");
   const workflowRunning = isBusy && mode === "workflow";
-  els.debugInput.disabled = workflowRunning;
+  els.debugInput.disabled = workflowRunning || requirementSession?.status === "running";
   els.cancelWorkflowRun.disabled = workflowRunning;
   els.startWorkflowRun.classList.toggle("is-running", workflowRunning);
-  els.workflowRunSendLabel.textContent = workflowRunning ? t("workflowRun.sending") : t("workflowRun.send");
+  syncWorkflowSendModeUI();
   syncActionAvailability();
 }
 
@@ -5448,6 +5810,7 @@ function selectGroup(groupId) {
 }
 
 function updateAgentConfig(node, key, value, parameterKey = "") {
+  if (workflowEditingLocked()) return;
   if (parameterKey) {
     node.config.parameters ??= {};
     node.config.parameters[parameterKey] = value;
@@ -5647,6 +6010,10 @@ function hint(text, variant = "") {
 }
 
 function onPointerMove(event) {
+  if (workflowEditingLocked()) {
+    if (dragState) cancelWorkflowEditingInteraction();
+    return;
+  }
   if (!dragState || event.pointerId !== dragState.pointerId) return;
   if (dragState.kind === "pan") {
     const deltaX = event.clientX - dragState.startClientX;
@@ -5709,6 +6076,7 @@ function canvasPoint(clientX, clientY) {
 }
 
 function onCanvasPointerDown(event) {
+  if (workflowEditingLocked()) return;
   if (![0, 1].includes(event.button) || event.target.closest("[data-canvas-control]")) return;
   if (event.target.closest(".workflow-node") && event.button === 0 && !spacePressed) return;
   if (event.button === 0 && !spacePressed) {
@@ -5741,6 +6109,7 @@ function onCanvasPointerDown(event) {
 }
 
 function startConnection(event, node, kind, handleID) {
+  if (workflowEditingLocked()) return;
   selectedEdgeId = null;
   const point = portPoint(node, kind, handleID, {
     width: WORKFLOW_NODE_WIDTH,
@@ -5761,6 +6130,7 @@ function startConnection(event, node, kind, handleID) {
 }
 
 function startCanvasPan(event) {
+  if (workflowEditingLocked()) return;
   dragState = {
     kind: "pan",
     pointerId: event.pointerId,
@@ -5775,6 +6145,10 @@ function startCanvasPan(event) {
 }
 
 function onPointerEnd(event) {
+  if (workflowEditingLocked()) {
+    if (dragState) cancelWorkflowEditingInteraction();
+    return;
+  }
   if (!dragState || event.pointerId !== dragState.pointerId) return;
   if (dragState.kind === "connect") {
     const connection = dragState;
@@ -5822,6 +6196,10 @@ function clearConnectionDropTargets() {
 }
 
 function completeConnection(connectionState, clientX, clientY) {
+  if (workflowEditingLocked()) {
+    renderEdges();
+    return;
+  }
   const expectedKind = connectionState.originKind === "source" ? "target" : "source";
   const port = document.elementFromPoint(clientX, clientY)?.closest(`.node-port[data-port-kind="${expectedKind}"]`);
   if (!port) {
@@ -5865,6 +6243,7 @@ function connectionFromPorts(connectionState, port) {
 }
 
 function deleteEdge(edgeId) {
+  if (workflowEditingLocked()) return;
   const index = state.edges.findIndex((edge) => edge.id === edgeId);
   if (index < 0) return;
   state.edges.splice(index, 1);
@@ -5875,7 +6254,7 @@ function deleteEdge(edgeId) {
 }
 
 function deleteNode(nodeId) {
-  if (activeRunMode) return;
+  if (activeRunMode || workflowEditingLocked()) return;
   const result = removeNodeFromWorkflow(state.nodes, state.edges, nodeId);
   if (!result.removed) return;
   state.nodes = result.nodes;
@@ -5890,6 +6269,7 @@ function deleteNode(nodeId) {
 }
 
 function onCanvasWheel(event) {
+  if (workflowEditingLocked()) return;
   if (event.target.closest("[data-canvas-control]")) return;
   event.preventDefault();
   const rect = els.canvas.getBoundingClientRect();
@@ -5920,6 +6300,7 @@ function setCanvasZoom(nextZoom) {
 // autoLayoutNodes arranges nodes in a layered left-to-right graph layout
 // using topological sorting and lane assignment for branching paths.
 function autoLayoutNodes() {
+  if (workflowEditingLocked()) return;
   const nodes = state.nodes;
   const edges = state.edges;
   if (!nodes || nodes.length === 0) return;
@@ -6006,6 +6387,7 @@ function fitCanvasView(persist = true) {
 
 function onCanvasKeyDown(event) {
   if (!els.editorView.classList.contains("active") || isEditableTarget(event.target)) return;
+  if (workflowEditingLocked()) return;
   if (event.key === "Escape" && dragState?.kind === "connect") {
     event.preventDefault();
     dragState = null;

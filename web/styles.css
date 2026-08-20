@@ -116,6 +116,284 @@ svg {
   flex-direction: column;
 }
 
+/* Agent Builder */
+.builder-header {
+  flex: 0 0 auto;
+}
+
+.builder-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.builder-target label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.builder-target input {
+  width: 210px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.builder-workbench {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(380px, 42%) minmax(520px, 58%);
+  border-top: 1px solid var(--border);
+}
+
+.builder-chat-pane,
+.builder-preview-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.builder-chat-pane {
+  border-right: 1px solid var(--border);
+  background: var(--bg-deep);
+}
+
+.builder-messages {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 24px;
+}
+
+.builder-empty {
+  min-height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 40px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.builder-empty-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 14px;
+  border: 1px solid var(--blue-border);
+  border-radius: var(--radius-sm);
+  color: var(--blue-hover);
+  background: var(--blue-soft);
+}
+
+.builder-empty-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.builder-empty h2 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 18px;
+  letter-spacing: 0;
+}
+
+.builder-empty p {
+  max-width: 380px;
+  margin: 0;
+  line-height: 1.65;
+}
+
+.builder-messages .workflow-chat-message {
+  max-width: 720px;
+  margin-bottom: 18px;
+}
+
+.builder-messages .workflow-chat-message.user {
+  margin-left: auto;
+}
+
+.builder-composer {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.builder-composer textarea {
+  min-height: 72px;
+  max-height: 180px;
+  resize: vertical;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-deep);
+  line-height: 1.55;
+}
+
+.builder-composer .stop-button-icon {
+  display: none;
+}
+
+.builder-composer .builder-stop .button-spinner,
+.builder-composer .builder-stop .run-button-icon {
+  display: none;
+}
+
+.builder-composer .builder-stop .stop-button-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+  fill: currentColor;
+}
+
+.builder-composer .builder-stop {
+  border-color: rgba(236, 109, 118, 0.55);
+  background: rgba(187, 67, 77, 0.92);
+}
+
+.builder-resume-form {
+  width: min(88%, 620px);
+  display: grid;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 12px;
+  border: 1px solid rgba(216, 169, 79, 0.3);
+  border-radius: var(--radius-sm);
+  background: rgba(216, 169, 79, 0.07);
+}
+
+.builder-resume-prompt {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.builder-resume-input {
+  min-height: 58px;
+  resize: vertical;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-deep);
+  color: var(--text);
+  font: inherit;
+}
+
+.builder-resume-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.builder-messages .workflow-chat-content pre {
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-deep);
+}
+
+.builder-messages .workflow-chat-content pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  white-space: pre;
+}
+
+.builder-preview-pane {
+  background: var(--surface);
+}
+
+.builder-preview-header {
+  height: 72px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.builder-preview-header h2 {
+  margin: 3px 0 0;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+.builder-preview {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background-color: var(--bg-deep);
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.builder-preview-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.builder-preview-stage {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+}
+
+.builder-preview-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.builder-preview-edges path {
+  fill: none;
+  stroke: #555b67;
+  stroke-width: 2;
+}
+
+.builder-preview-node {
+  position: absolute;
+  cursor: default;
+  pointer-events: none;
+}
+
+.builder-statusbar {
+  height: 34px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  background: var(--surface);
+}
+
+.builder-statusbar > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 /* Shared controls */
 .button {
   min-height: 36px;
@@ -5492,6 +5770,119 @@ body.published-chat-page .workflow-chat-composer textarea {
   border-radius: 13px;
   background: #25272c;
   box-shadow: 0 -12px 34px rgba(0, 0, 0, 0.16);
+}
+
+.workflow-send-mode {
+  width: fit-content;
+  display: inline-flex;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #1d1f23;
+}
+
+.workflow-send-mode-button {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 620;
+}
+
+.workflow-send-mode-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.workflow-send-mode-button:hover:not(:disabled) {
+  color: var(--text-2);
+}
+
+.workflow-send-mode-button.active {
+  background: var(--surface-hover);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.workflow-send-mode-button:disabled:not(.active) {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.workflow-debug-panel.requirement-mode .workflow-chat-empty-icon {
+  border-color: rgba(216, 169, 79, 0.28);
+  background: rgba(216, 169, 79, 0.1);
+  color: #dfbd78;
+}
+
+.workflow-chat-send.requirement-stop {
+  border-color: rgba(236, 109, 118, 0.55);
+  background: rgba(187, 67, 77, 0.92);
+}
+
+.workflow-chat-send.requirement-stop .button-spinner {
+  display: none;
+}
+
+.workflow-chat-send .stop-button-icon {
+  display: none;
+}
+
+.workflow-chat-send.requirement-stop .run-button-icon {
+  display: none;
+}
+
+.workflow-chat-send.requirement-stop .stop-button-icon {
+  width: 13px;
+  height: 13px;
+  display: block;
+  fill: currentColor;
+}
+
+body.requirement-running [data-editor-lock-surface] {
+  filter: saturate(0.72);
+  user-select: none;
+}
+
+.editor-lock-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #dfbd78;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.editor-lock-status[hidden] {
+  display: none;
+}
+
+.editor-lock-status svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+body.requirement-running [data-editor-lock-surface] button,
+body.requirement-running [data-editor-lock-surface] input,
+body.requirement-running [data-editor-lock-surface] select,
+body.requirement-running [data-editor-lock-surface] textarea,
+body.requirement-running [data-editor-lock-surface] .workflow-node,
+body.requirement-running [data-editor-lock-surface] .workflow-group {
+  cursor: not-allowed;
 }
 
 .workflow-chat-composer:focus-within {

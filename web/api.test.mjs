@@ -40,6 +40,44 @@ test("SSE errors preserve the backend message", async () => {
   }
 });
 
+test("streaming run forwards the abort signal", async () => {
+  const controller = new AbortController();
+  let requestSignal = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, options) => {
+    requestSignal = options.signal;
+    return new Response("data: [DONE]\n\n", { status: 200 });
+  };
+  try {
+    const api = createAPI("http://127.0.0.1:8080", "test-key");
+    await api.streamRun("agent-builder", "", "change it", "builder-session", null, {
+      signal: controller.signal,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requestSignal, controller.signal);
+});
+
+test("resume run forwards the abort signal", async () => {
+  const controller = new AbortController();
+  let requestSignal = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, options) => {
+    requestSignal = options.signal;
+    return new Response("data: [DONE]\n\n", { status: 200 });
+  };
+  try {
+    const api = createAPI("http://127.0.0.1:8080", "test-key");
+    await api.resumeRun("run-a", "approved", undefined, { signal: controller.signal });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requestSignal, controller.signal);
+});
+
 test("run logs use authenticated list and detail routes", async () => {
   const requests = [];
   const originalFetch = globalThis.fetch;

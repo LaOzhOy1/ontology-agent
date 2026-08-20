@@ -171,6 +171,50 @@ func TestStoreRepositoryMigratesLegacySeed(t *testing.T) {
 	}
 }
 
+func TestStoreRepositoryAddsOnlyMissingSeeds(t *testing.T) {
+	dir := t.TempDir()
+	firstSeed := filepath.Join(dir, "first.json")
+	secondSeed := filepath.Join(dir, "second.json")
+	storePath := filepath.Join(dir, "store.json")
+	if err := os.WriteFile(firstSeed, mustDefinitionJSON(t, "first-agent", "original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repository := NewStoreRepository(storePath, firstSeed)
+	if err := repository.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := repository.GetDraft(context.Background(), "first-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Nodes[1].AgentConfig.SystemPrompt = "user edit"
+	if err := repository.UpdateDraft(context.Background(), "first-agent", *draft); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secondSeed, mustDefinitionJSON(t, "second-agent", "new seed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	repository = NewStoreRepository(storePath, firstSeed, secondSeed)
+	if err := repository.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	preserved, err := repository.GetDraft(context.Background(), "first-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preserved.Nodes[1].AgentConfig.SystemPrompt != "user edit" {
+		t.Fatalf("existing draft was overwritten: %q", preserved.Nodes[1].AgentConfig.SystemPrompt)
+	}
+	added, err := repository.GetDefinition(context.Background(), "second-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.Nodes[1].AgentConfig.SystemPrompt != "new seed" {
+		t.Fatalf("new seed prompt = %q", added.Nodes[1].AgentConfig.SystemPrompt)
+	}
+}
+
 func mustDefinitionJSON(t *testing.T, agentID string, prompt string) []byte {
 	t.Helper()
 	definition := model.AgentDefinition{

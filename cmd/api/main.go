@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"ontofly/internal/agentbuilder"
 	agentdslhandler "ontofly/internal/agentdsl/handler"
 	agentdslrepo "ontofly/internal/agentdsl/repo"
 	agentdslservice "ontofly/internal/agentdsl/service"
@@ -23,6 +24,7 @@ import (
 	chatvarrepo "ontofly/internal/chatvar/repo"
 	chatvarservice "ontofly/internal/chatvar/service"
 	healthhandler "ontofly/internal/health"
+	"ontofly/internal/mcpserver"
 	"ontofly/internal/modelprovider"
 	anthropicprovider "ontofly/internal/modelprovider/anthropic"
 	deepseekprovider "ontofly/internal/modelprovider/deepseek"
@@ -35,7 +37,6 @@ import (
 	ontologyservice "ontofly/internal/ontology/service"
 	"ontofly/internal/registration"
 	rulerepo "ontofly/internal/rule/repo"
-	ruleengine "ontofly/internal/rule/engine"
 	sessionhandler "ontofly/internal/session/handler"
 	sessionrepo "ontofly/internal/session/repo"
 	sessionservice "ontofly/internal/session/service"
@@ -212,7 +213,7 @@ func main() {
 		agentService.WithAdapter(provider.ID(), provider)
 	}
 	ontologyService, ontologyArtifacts := buildOntologyService(config)
-	var ruleRepo ruleengine.ActiveRuleLister
+	var ruleRepo rulerepo.Repository
 	if mysqlDB != nil {
 		ruleRepo = rulerepo.NewMySQLRepository(mysqlDB)
 	} else {
@@ -240,6 +241,10 @@ func main() {
 	modelHandler := modelprovider.NewModelHandler(handlerAPIKey, providerRegistry)
 	uiCatalogHandler := uicatalog.NewHandler(handlerAPIKey, uiCatalog)
 	skillDebugHandler := skillhandler.New(skillService, handlerAPIKey, mcpPool)
+	builderMCPHandler := mcpserver.New(handlerAPIKey, agentbuilder.Tools(dslService, uiCatalog, agentbuilder.Dependencies{
+		Ontologies: ontologyService,
+		Rules:      ruleRepo,
+	})...)
 	ontologyProxy, err := ontologyproxy.New(ontologyproxy.Config{
 		BaseURL:        config.OntologyServiceBaseURL,
 		APIKey:         config.OntologyServiceAPIKey,
@@ -258,6 +263,7 @@ func main() {
 	mux.Handle("/model-providers", modelHandler)
 	mux.Handle("/ui-catalog", uiCatalogHandler)
 	mux.Handle("/tools/debug", skillDebugHandler)
+	mux.Handle("/_internal/builder-mcp", builderMCPHandler)
 	mux.Handle("/api/ontologies", ontologyProxy)
 	mux.Handle("/api/ontologies/", ontologyProxy)
 	mux.Handle("/api/rules", ontologyProxy)

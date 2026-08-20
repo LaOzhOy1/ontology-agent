@@ -49,6 +49,10 @@
             <p class="space-subtitle" data-i18n="space.subtitle">创建、编排并管理你的 AI 应用工作流。</p>
           </div>
           <div class="space-actions">
+            <button class="button secondary workspace-tool-button" id="openBuilderButton" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3" /><path d="M12 4v3M8 13h8M12 9v8" /></svg>
+              <span>AI 创建 Agent</span>
+            </button>
             <button class="button secondary workspace-tool-button" id="openRunLogsButton" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12M6 10h12M6 15h8M6 20h5" /></svg>
               <span data-i18n="space.runLogs">日志查询</span>
@@ -100,6 +104,68 @@
           <span data-i18n="space.footerHint">拖拽节点，构建可运行的 AI 应用</span>
         </footer>
       </main>
+    </section>
+
+    <section id="builderView" class="view">
+      <header class="app-header builder-header">
+        <div class="logs-header-title">
+          <button class="icon-button back-button" id="builderBackButton" type="button" aria-label="返回工作室" data-i18n-aria-label="builder.back">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <span class="brand-mark logs-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3" /><path d="M12 4v3M8 13h8M12 9v8" /></svg>
+          </span>
+          <div>
+            <span class="editor-breadcrumb" data-i18n="builder.breadcrumb">工作室 / Agent Builder</span>
+            <strong data-i18n="builder.title">AI 创建 Agent</strong>
+          </div>
+        </div>
+        <div class="builder-target">
+          <label for="builderTargetAgent" data-i18n="builder.target">目标 Agent ID</label>
+          <input id="builderTargetAgent" type="text" value="new-agent" list="builderAgentOptions" />
+          <datalist id="builderAgentOptions"></datalist>
+          <button id="builderRefreshPreview" class="icon-button compact" type="button" aria-label="刷新预览" title="刷新预览" data-i18n-aria-label="builder.refresh" data-i18n-title="builder.refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M7.5 7.5A7 7 0 0 1 19 10M5 14a7 7 0 0 0 11.5 2.5" /></svg>
+          </button>
+          <button id="builderOpenEditor" class="button secondary" type="button" data-i18n="builder.openEditor">在编辑器中打开</button>
+        </div>
+      </header>
+      <main class="builder-workbench">
+        <section class="builder-chat-pane" aria-label="Agent Builder 对话" data-i18n-aria-label="builder.chatLabel">
+          <div id="builderMessages" class="builder-messages" aria-live="polite">
+            <div id="builderEmpty" class="builder-empty">
+              <span class="builder-empty-icon"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3" /><path d="M12 4v3M8 13h8M12 9v8" /></svg></span>
+              <h2 data-i18n="builder.emptyTitle">描述你要制作的 Agent</h2>
+              <p data-i18n="builder.emptyDescription">Builder 会规划工作流、选择能力，并在保存草稿前等待确认。</p>
+            </div>
+          </div>
+          <form id="builderForm" class="builder-composer">
+            <textarea id="builderInput" rows="3" placeholder="例如：制作一个查询企业股东和风险信息的 Agent" data-i18n-placeholder="builder.placeholder"></textarea>
+            <button id="builderSend" class="button primary" type="submit">
+              <span class="button-spinner" aria-hidden="true"></span>
+              <svg class="run-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 14-7-4 14-3-6z" /></svg>
+              <svg class="stop-button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1" /></svg>
+              <span id="builderSendLabel" data-i18n="workflowRun.send">发送</span>
+            </button>
+          </form>
+        </section>
+        <section class="builder-preview-pane" aria-label="工作流预览" data-i18n-aria-label="builder.previewLabel">
+          <div class="builder-preview-header">
+            <div>
+              <span class="panel-kicker">LIVE DRAFT</span>
+              <h2 id="builderPreviewTitle">new-agent</h2>
+            </div>
+            <span id="builderPreviewStatus" class="draft-state" data-i18n="builder.waitingDraft">等待草稿</span>
+          </div>
+          <div id="builderPreview" class="builder-preview">
+            <div class="builder-preview-empty" data-i18n="builder.previewEmpty">确认方案并保存草稿后，工作流会显示在这里。</div>
+          </div>
+        </section>
+      </main>
+      <footer class="builder-statusbar">
+        <span><i class="status-dot"></i><span>Builder Agent</span></span>
+        <span id="builderSessionStatus" data-i18n="builder.newSession">新会话</span>
+      </footer>
     </section>
 
     <section id="logsView" class="view">
@@ -473,7 +539,7 @@
     </section>
 
     <section id="editorView" class="view">
-      <header class="topbar">
+      <header class="topbar" data-editor-lock-surface>
         <div class="title-area">
           <button class="icon-button back-button" id="backButton" type="button" aria-label="返回工作室" data-i18n-aria-label="editor.back">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
@@ -509,7 +575,7 @@
         </div>
       </header>
 
-      <div class="editor-context-bar">
+      <div class="editor-context-bar" data-editor-lock-surface>
         <div class="context-field">
           <span data-i18n="editor.agentID">应用 ID</span>
           <input id="agentIdInput" class="compact-input" value="default-data-query-agent" aria-label="应用 ID" data-i18n-aria-label="editor.agentID" />
@@ -519,10 +585,14 @@
           <input id="sessionIdInput" class="compact-input" value="session-a" aria-label="会话 ID" data-i18n-aria-label="editor.sessionID" />
         </div>
         <div class="context-run-hint"><span></span><span data-i18n="editor.runHint">顶部运行完整工作流，节点面板运行单个节点</span></div>
+        <div id="editorLockStatus" class="editor-lock-status" role="status" aria-live="polite" hidden="hidden">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8" rx="1.5" /><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5" /></svg>
+          <span data-i18n="workflowRun.editorLocked">Builder 正在修改，工作流已锁定</span>
+        </div>
         <div class="context-tip"><span></span><span data-i18n="editor.apiConnected">API 已连接</span></div>
       </div>
 
-      <section class="editor-grid">
+      <section class="editor-grid" data-editor-lock-surface>
         <section class="canvas-wrap" aria-label="工作流画布" data-i18n-aria-label="canvas.label">
           <div class="canvas-toolbar">
             <div class="canvas-heading">
@@ -785,13 +855,24 @@
         <div id="workflowChatMessages" class="workflow-chat-messages" role="log" aria-live="polite"></div>
       </div>
       <form id="workflowRunForm" class="workflow-chat-composer">
+        <div id="workflowSendMode" class="workflow-send-mode" role="tablist" aria-label="发送模式">
+          <button class="workflow-send-mode-button active" type="button" role="tab" aria-selected="true" data-workflow-send-mode="debug">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 5 8 5-8 5z" /></svg>
+            <span data-i18n="workflowRun.modeDebug">运行调试</span>
+          </button>
+          <button class="workflow-send-mode-button" type="button" role="tab" aria-selected="false" data-workflow-send-mode="requirement">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h8M4 15h10" /></svg>
+            <span data-i18n="workflowRun.modeRequirement">需求修改</span>
+          </button>
+        </div>
         <label class="sr-only" for="debugInput" data-i18n="workflowRun.input">工作流输入</label>
         <textarea id="debugInput" rows="3" placeholder="输入消息，Enter 发送，Shift + Enter 换行" aria-label="工作流调试输入" data-i18n-placeholder="workflowRun.chatPlaceholder" data-i18n-aria-label="workflowRun.input">hello</textarea>
         <div class="workflow-chat-composer-footer">
-          <span data-i18n="workflowRun.inputHint">该内容将作为开始节点的输入。</span>
+          <span id="workflowRunInputHint" data-i18n="workflowRun.inputHint">该内容将作为开始节点的输入。</span>
           <button id="startWorkflowRun" class="button primary workflow-chat-send" type="submit">
             <span class="button-spinner" aria-hidden="true"></span>
             <svg class="run-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5z" /></svg>
+            <svg class="stop-button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1" /></svg>
             <span id="workflowRunSendLabel" data-i18n="workflowRun.send">发送</span>
           </button>
         </div>

@@ -22,15 +22,8 @@ func NewMySQLRepository(db *sql.DB, seedPaths ...string) *MySQLRepository {
 	return &MySQLRepository{db: db, seedPaths: seedPaths}
 }
 
-// Migrate seeds the table if empty.
+// Migrate adds configured seed Agents that are not already present.
 func (r *MySQLRepository) Migrate(ctx context.Context) error {
-	var count int
-	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ontofly_agent_definitions").Scan(&count); err != nil {
-		return fmt.Errorf("check agent definitions count: %w", err)
-	}
-	if count > 0 {
-		return nil
-	}
 	return r.seed(ctx)
 }
 
@@ -266,6 +259,17 @@ func (r *MySQLRepository) seed(ctx context.Context) error {
 		var definition model.AgentDefinition
 		if err := json.Unmarshal(data, &definition); err != nil {
 			return fmt.Errorf("decode seed %q: %w", seedPath, err)
+		}
+		var exists int
+		err = r.db.QueryRowContext(ctx,
+			"SELECT 1 FROM ontofly_agent_definitions WHERE agent_id = ? LIMIT 1",
+			definition.ID,
+		).Scan(&exists)
+		if err == nil {
+			continue
+		}
+		if err != sql.ErrNoRows {
+			return fmt.Errorf("check seed agent %q: %w", definition.ID, err)
 		}
 		now := time.Now().UTC()
 		content, _ := json.Marshal(definition)

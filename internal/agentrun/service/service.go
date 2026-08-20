@@ -233,6 +233,12 @@ func (s *Service) boundTools(ctx context.Context, config dto.AgentConfig) ([]dto
 		tools = append(tools, todoWriteToolDefinition())
 		routes[todoWriteToolName] = toolRoute{builtin: true}
 	}
+	if config.HITL {
+		if _, exists := routes[humanHandoffToolName]; !exists {
+			tools = append(tools, humanHandoffToolDefinition())
+			routes[humanHandoffToolName] = toolRoute{builtin: true}
+		}
+	}
 
 	if len(tools) == 0 {
 		return nil, nil, nil
@@ -342,6 +348,37 @@ func (s *Service) runToolLoop(
 			})
 
 			if route.builtin {
+				if toolCall.Name == humanHandoffToolName {
+					prompt, parseErr := parseHumanHandoffPrompt(toolCall.Arguments)
+					if parseErr != nil {
+						errContent := fmt.Sprintf(`{"error":true,"message":"tool %s rejected: %s"}`, toolCall.Name, parseErr.Error())
+						invocation.Status = "failed"
+						invocation.Output = errContent
+						invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+						invocations = append(invocations, invocation)
+						messages = append(messages, dto.Message{
+							Role:       "tool",
+							Content:    errContent,
+							ToolCallID: toolCall.ID,
+							ToolName:   toolCall.Name,
+						})
+						continue
+					}
+					invocation.Status = "waiting_human"
+					invocation.Output = map[string]any{"human_prompt": prompt}
+					invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+					invocations = append(invocations, invocation)
+					return &dto.RunAgentResponse{
+						Suspended:   true,
+						Invocations: append([]dto.Invocation(nil), invocations...),
+						Suspension: &dto.Suspension{
+							Messages:    append([]dto.Message(nil), messages...),
+							PendingTool: toolCall,
+							HumanPrompt: prompt,
+							Todos:       append([]dto.TodoItem(nil), todos...),
+						},
+					}, nil
+				}
 				parsed, parseErr := parseTodoWriteArguments(toolCall.Arguments)
 				if parseErr != nil {
 					errContent := fmt.Sprintf(`{"error":true,"message":"tool %s rejected: %s"}`, toolCall.Name, parseErr.Error())
@@ -491,6 +528,9 @@ func (s *Service) configWithSkillInstructions(ctx context.Context, config dto.Ag
 	if config.EnableTodoList {
 		config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n" + todoListInstruction
 	}
+	if config.HITL {
+		config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n" + humanHandoffInstruction
+	}
 	return config, nil
 }
 
@@ -577,7 +617,7 @@ func responseFormatForRound(responseFormat *dto.ResponseFormat, tools []dto.Tool
 		// The built-in todo_write tool is loop infrastructure, not a model
 		// tool binding conflict: structured output stays enabled for agents
 		// that combine it with the todo list.
-		if tool.Name != todoWriteToolName {
+		if tool.Name != todoWriteToolName && tool.Name != humanHandoffToolName {
 			return nil
 		}
 	}
