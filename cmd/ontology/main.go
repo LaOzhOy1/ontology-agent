@@ -100,6 +100,8 @@ func main() {
 	mcpHandler := mcpserver.New(
 		config.APIKey,
 		ontologytool.NewQueryContextTool(toolDeps),
+		ontologytool.NewSearchOntologyTool(toolDeps),
+		ontologytool.NewCapabilityDetailTool(toolDeps),
 		ontologytool.NewValidateSPARQLTool(toolDeps),
 		ontologytool.NewExecuteSPARQLTool(toolDeps),
 	)

@@ -583,6 +583,68 @@
           ]
         },
         {
+          "id": "search_ontology",
+          "name": {
+            "zh-CN": "检索本体语义",
+            "en-US": "Search ontology"
+          },
+          "description": {
+            "zh-CN": "按关键词定向检索查询能力、术语或查询路径，返回瘦身摘要。",
+            "en-US": "Targeted keyword search over capabilities, terms, or query paths."
+          },
+          "parameters": [
+            {
+              "name": "keywords",
+              "type": "string",
+              "required": true,
+              "description": {
+                "zh-CN": "检索关键词（属性、关系或类名）",
+                "en-US": "Search keywords (property, relation, or class name)"
+              }
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "required": false,
+              "description": {
+                "zh-CN": "检索维度：capability / term / path，缺省全部",
+                "en-US": "Search dimension: capability / term / path, defaults to all"
+              }
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "required": false,
+              "description": {
+                "zh-CN": "每个维度返回的最大条数，默认 8，上限 20",
+                "en-US": "Max entries per dimension, default 8, capped at 20"
+              }
+            }
+          ]
+        },
+        {
+          "id": "get_capability_detail",
+          "name": {
+            "zh-CN": "获取能力详情",
+            "en-US": "Get capability detail"
+          },
+          "description": {
+            "zh-CN": "获取单个查询能力的完整投影、已验证路径（含 join 列）和规则约束。",
+            "en-US": "Returns full projections, verified paths (with join columns) and rule constraints of one capability."
+          },
+          "parameters": [
+            {
+              "name": "capability_id",
+              "type": "string",
+              "required": true,
+              "description": {
+                "zh-CN": "目标查询能力 ID（来自 search_ontology 或 get_query_context 返回）",
+                "en-US": "Target capability id (from search_ontology or get_query_context)"
+              }
+            }
+          ]
+        },
+        {
           "id": "validate_sparql",
           "name": {
             "zh-CN": "校验 SPARQL",

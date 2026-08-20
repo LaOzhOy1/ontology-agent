@@ -47,12 +47,12 @@ func SearchCapabilityCatalog(query string, limit int, catalog *ontologymodel.Cap
 			continue
 		}
 		subject := terms[capability.SubjectClassURI]
-		score := semanticTextScore(queryLower, tokens, strings.Join([]string{
+		score := SemanticTextScore(queryLower, tokens, strings.Join([]string{
 			subject.URI, subject.Label, subject.Comment, LocalName(subject.URI),
 		}, " "))
 		for _, projection := range capability.Projections {
 			term := terms[projection.PredicateURI]
-			projectionScore := semanticTextScore(queryLower, tokens, strings.Join([]string{
+			projectionScore := SemanticTextScore(queryLower, tokens, strings.Join([]string{
 				term.URI, term.Label, term.Comment, projection.Name,
 			}, " "))
 			if projectionScore > 0 {
@@ -66,7 +66,7 @@ func SearchCapabilityCatalog(query string, limit int, catalog *ontologymodel.Cap
 				continue
 			}
 			pathTerm := terms[path.PredicateURI]
-			pathScore := semanticTextScore(queryLower, tokens, strings.Join([]string{
+			pathScore := SemanticTextScore(queryLower, tokens, strings.Join([]string{
 				path.PredicateURI, pathTerm.Label, pathTerm.Comment, terms[path.ToClassURI].Label,
 			}, " "))
 			if pathScore > 0 {
@@ -112,9 +112,9 @@ func SearchCapabilityCatalog(query string, limit int, catalog *ontologymodel.Cap
 	}
 }
 
-// semanticTextScore scores how well text matches the query: whole-field
+// SemanticTextScore scores how well text matches the query: whole-field
 // containment in the query weighs most, token hits add one point each.
-func semanticTextScore(queryLower string, tokens []string, text string) int {
+func SemanticTextScore(queryLower string, tokens []string, text string) int {
 	haystack := strings.ToLower(text)
 	score := 0
 	for _, field := range strings.Fields(text) {
