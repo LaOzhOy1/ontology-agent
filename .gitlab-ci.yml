@@ -1,0 +1,38 @@
+image: 10.12.0.78:5000/cosmos/ci:latest
+
+stages:
+  - image
+
+variables:
+  REGISTRY_URL: "10.12.0.78:5000"
+  BUILDCTL_ADDR: "tcp://10.12.0.1:2234"
+  PLATFORM: "linux/amd64"
+  NGINX_BASE_IMAGE: "docker.m.daocloud.io/library/nginx:1.29-alpine"
+
+build-web-image:
+  stage: image
+  script:
+    - mkdir -p ~/.docker
+    - if [ -n "$HARBOR_USERNAME" ] && [ -n "$HARBOR_PASSWORD" ]; then echo "{\"auths\":{\"$REGISTRY_URL\":{\"auth\":\"$(echo -n $HARBOR_USERNAME:$HARBOR_PASSWORD | base64)\"}}}" > ~/.docker/config.json; fi
+    - VERSION="$(echo "${CI_COMMIT_REF_NAME:-master}" | sed -e "s/\//-/g")"
+    - WEB_IMAGE="$REGISTRY_URL/jewel-dev/ontofly-web:${VERSION}-${CI_COMMIT_SHORT_SHA}"
+    - echo "WebImageID=$WEB_IMAGE"
+    - >
+      buildctl --addr "$BUILDCTL_ADDR" build
+      --frontend dockerfile.v0
+      --local context=.
+      --local dockerfile=.
+      --output type=image,registry.insecure=true,name="$WEB_IMAGE",push=true
+      --allow security.insecure
+      --opt filename=Dockerfile
+      --opt target=web
+      --opt platform="$PLATFORM"
+      --opt build-arg:NGINX_BASE_IMAGE="$NGINX_BASE_IMAGE"
+  only:
+    - master
+    - dev
+    - /^dev-.*$/
+    - /^feature\/.*$/
+    - /^release\/.*$/
+  tags:
+    - k8s-ci

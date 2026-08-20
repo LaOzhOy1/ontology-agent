@@ -15,7 +15,8 @@ USER ontofly
 EXPOSE 8080
 ENTRYPOINT ["ontofly-api"]
 
-FROM nginx:1.29-alpine AS web
+ARG NGINX_BASE_IMAGE=docker.m.daocloud.io/library/nginx:1.29-alpine
+FROM ${NGINX_BASE_IMAGE} AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY web /usr/share/nginx/html
 EXPOSE 8080
