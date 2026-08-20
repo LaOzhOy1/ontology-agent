@@ -25,7 +25,21 @@ type AgentConfig struct {
 	MaxRetries       int
 	RetryIntervalMS  int
 	MaxToolRounds    int
+	// EnableTodoList exposes the built-in todo_write tool so the model can
+	// maintain a task checklist during the run.
+	EnableTodoList bool
 }
+
+// TodoItem is one entry of the agent-maintained task checklist.
+type TodoItem struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// TodoUpdateHandler receives the full todo list snapshot every time the model
+// rewrites it through the built-in todo_write tool. It is an in-process
+// callback and is never serialized into a provider request.
+type TodoUpdateHandler func(todos []TodoItem)
 
 // Message contains one conversational turn passed to a model adapter.
 type Message struct {
@@ -123,6 +137,8 @@ type Suspension struct {
 	PendingTool  ToolCall
 	HumanPrompt  string
 	HumanOptions []HumanOption
+	// Todos preserves the todo_write checklist snapshot across the suspension.
+	Todos []TodoItem
 }
 
 type HumanOption struct {
@@ -143,6 +159,7 @@ type RunAgentRequest struct {
 	ResponseFormat *ResponseFormat
 	OnTextDelta    TextDeltaHandler
 	OnTextReset    TextResetHandler
+	OnTodoUpdate   TodoUpdateHandler
 }
 
 // RunAgentResponse contains the adapter text output.
@@ -154,6 +171,9 @@ type RunAgentResponse struct {
 	FinishReason string
 	ToolCalls    []ToolCall
 	Invocations  []Invocation
+	// Todos is the final todo_write checklist snapshot. It stays nil when the
+	// todo list tool is disabled or the model never called it.
+	Todos []TodoItem
 	// Suspended is true when the agent paused mid tool loop for human input.
 	Suspended  bool
 	Suspension *Suspension
@@ -161,18 +181,21 @@ type RunAgentResponse struct {
 
 // ResumeAgentRequest continues a suspended agent tool loop with human input.
 type ResumeAgentRequest struct {
-	RunID          string
-	NodeID         string
-	SessionID      string
-	Input          string
-	HumanInput     string
-	Config         AgentConfig
-	ToolRuntime    ToolRuntimeContext
-	Messages       []Message
-	PendingTool    ToolCall
+	RunID       string
+	NodeID      string
+	SessionID   string
+	Input       string
+	HumanInput  string
+	Config      AgentConfig
+	ToolRuntime ToolRuntimeContext
+	Messages    []Message
+	PendingTool ToolCall
+	// Todos restores the todo_write checklist snapshot captured at suspension.
+	Todos          []TodoItem
 	ResponseFormat *ResponseFormat
 	OnTextDelta    TextDeltaHandler
 	OnTextReset    TextResetHandler
+	OnTodoUpdate   TodoUpdateHandler
 }
 
 // InvokeRequest is the fully assembled model adapter request.

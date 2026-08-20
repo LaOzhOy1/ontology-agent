@@ -10,10 +10,11 @@ import {
   setModelProviders,
   SYSTEM_PROMPT_FIELD,
 } from "./model-providers.js";
-import { applyNodeTextDelta, normalizeRunEvent, normalizeStatus, resetNodeTextStream } from "./run-events.js";
+import { applyNodeTextDelta, applyNodeTodoSnapshot, normalizeRunEvent, normalizeStatus, resetNodeTextStream } from "./run-events.js";
 import { renderIfElseEditor } from "./if-else-editor.js";
 import {
   countCompletedWorkflowNodes,
+  findChatDisplaySource,
   findStreamingReplyNode,
   findWorkflowEndOutput,
   workflowReplyText,
@@ -41,6 +42,7 @@ import {
 import { formatSelector, insertPlaceholderAtCursor, nodeOutputSuggestions, variableSuggestions } from "./variable-selectors.js";
 import { renderVariableInserter, renderVariablePicker, renderVariablePool } from "./variable-picker.js";
 import { removeNodeFromWorkflow } from "./workflow-node-actions.js";
+import { buildTodoPanel } from "./todo-panel.js";
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -1109,6 +1111,11 @@ function renderWorkflowDebugChat() {
       content.textContent = workflowReplyText(message.content) || formatRunValue(message.content);
     }
     bubble.append(content);
+    if (message.role === "assistant" && message.status === "running") {
+      for (const panel of workflowChatTodoPanels(message)) bubble.append(panel);
+    } else if (message.role === "assistant" && message.status === "completed") {
+      appendChatDisplayExtras(bubble, message);
+    }
 
     article.append(header, bubble);
     if (message.role === "assistant" && message.status === "waiting" && pendingResume?.runId === message.runId) {
@@ -1138,6 +1145,59 @@ function renderWorkflowDebugChat() {
     els.workflowChatMessages.append(article);
   }
   els.workflowChatMessages.scrollTop = els.workflowChatMessages.scrollHeight;
+}
+
+function todoPanelLabels() {
+  return {
+    title: t("todo.title"),
+    progress: (viewModel) => t("todo.progress", { done: viewModel.done, total: viewModel.total }),
+    statusLabel: (status) => t(`todo.status.${status}`),
+  };
+}
+
+// workflowChatTodoPanels collects the live todo snapshots for the run a chat
+// message belongs to, so the running assistant bubble tracks todo_update
+// events and full re-renders show the same state.
+function workflowChatTodoPanels(message) {
+  const panels = [];
+  for (const record of Object.values(nodeRunMap)) {
+    if (!Array.isArray(record?.todos) || record.todos.length === 0) continue;
+    if (message.runId && record.runId !== message.runId) continue;
+    panels.push(buildTodoPanel(record.todos, todoPanelLabels()));
+  }
+  return panels;
+}
+
+// appendChatDisplayExtras renders the final assistant message extras the
+// source agent node opted into via chat_display: a collapsible think block
+// and the final todo panel, both read from that node's run record.
+function appendChatDisplayExtras(bubble, message) {
+  const chatDisplay = findChatDisplaySource(state.nodes);
+  if (!chatDisplay) return;
+  const record = nodeRunMap[chatDisplay.nodeId];
+  if (!record || (message.runId && record.runId !== message.runId)) return;
+  const output = record.output && typeof record.output === "object" && !Array.isArray(record.output)
+    ? record.output
+    : {};
+  if (chatDisplay.think && typeof output.think === "string" && output.think.trim() !== "") {
+    const details = document.createElement("details");
+    details.className = "workflow-chat-think";
+    const summary = document.createElement("summary");
+    summary.textContent = t("workflowRun.thinkLabel");
+    const body = document.createElement("div");
+    body.className = "workflow-chat-think-body";
+    body.textContent = output.think;
+    details.append(summary, body);
+    bubble.append(details);
+  }
+  const todos = Array.isArray(record.todos) && record.todos.length
+    ? record.todos
+    : Array.isArray(output.todos) && output.todos.length
+      ? output.todos
+      : null;
+  if (chatDisplay.todolist && todos) {
+    bubble.append(buildTodoPanel(todos, todoPanelLabels()));
+  }
 }
 
 function renderWorkflowChatResumeControls() {
@@ -1681,6 +1741,8 @@ function defaultNodeConfig(type, nodeId) {
       skill_ids: ["ontology_sparql_generation"],
       mcp_server_ids: [],
       hitl: false,
+      enable_todo_list: false,
+      chat_display: { think: false, todolist: false },
     };
   }
   if (type === "tool") {
@@ -2479,6 +2541,7 @@ function renderInspector() {
 
   els.configContent.append(renderAgentInputMappings(selected));
   els.configContent.append(renderAgentStructuredOutput(selected));
+  els.configContent.append(renderAgentTodoToggle(selected));
   els.configContent.append(renderModelConfigSection(selected));
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
@@ -2831,6 +2894,8 @@ function renderAgentStructuredOutput(node) {
   toggleRow.append(toggle, toggleText);
   body.append(toggleRow);
 
+  body.append(renderAgentChatDisplayOptions(node));
+
   if (structured.enabled) {
     if (Object.keys(structured.schema.properties).length === 0) {
       body.append(hint(t("structuredOutput.noProperties")));
@@ -2839,6 +2904,39 @@ function renderAgentStructuredOutput(node) {
   }
 
   return section;
+}
+
+// renderAgentChatDisplayOptions renders the "chat output content" checkboxes
+// (think / todo list) written to agent_config.chat_display. They are display
+// preferences for the debug chat window and stay usable independently of
+// structured_output.enabled.
+function renderAgentChatDisplayOptions(node) {
+  node.config.chat_display ??= { think: false, todolist: false };
+  const chatDisplay = node.config.chat_display;
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "chat-display-options";
+  const label = document.createElement("div");
+  label.className = "chat-display-label";
+  label.textContent = t("structuredOutput.chatDisplay");
+  wrapper.append(label);
+
+  for (const key of ["think", "todolist"]) {
+    const row = document.createElement("label");
+    row.className = "structured-output-toggle";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = Boolean(chatDisplay[key]);
+    checkbox.addEventListener("change", () => {
+      chatDisplay[key] = checkbox.checked;
+      markDirty();
+    });
+    const text = document.createElement("span");
+    text.textContent = t(`structuredOutput.chatDisplay.${key}`);
+    row.append(checkbox, text);
+    wrapper.append(row);
+  }
+  return wrapper;
 }
 
 function renderStructuredOutputProperties(properties, depth) {
@@ -3043,6 +3141,19 @@ function renderNodeLastRun(node, record) {
   ioSection.innerHTML = `<div class="node-run-section-title"><span>${t("run.inputOutput")}</span></div>`;
   ioSection.append(renderRunDataBlock(t("run.input"), record.input), renderRunDataBlock(t("run.output"), record.output));
   fragment.append(ioSection);
+
+  const outputTodos = record.output && typeof record.output === "object" && !Array.isArray(record.output)
+    ? record.output.todos
+    : null;
+  const lastRunTodos = Array.isArray(record.todos) && record.todos.length ? record.todos
+    : Array.isArray(outputTodos) && outputTodos.length ? outputTodos : null;
+  if (lastRunTodos) {
+    const todoSection = document.createElement("section");
+    todoSection.className = "node-run-section node-run-todos";
+    todoSection.innerHTML = `<div class="node-run-section-title"><span>${t("todo.title")}</span></div>`;
+    todoSection.append(buildTodoPanel(lastRunTodos, todoPanelLabels()));
+    fragment.append(todoSection);
+  }
 
   const metadata = document.createElement("section");
   metadata.className = "node-run-section run-metadata";
@@ -3957,6 +4068,7 @@ function renderMCPBindings(node) {
   return renderCapabilityBindings(node, {
     labelKey: "inspector.mcpServers",
     configKey: "mcp_server_ids",
+    mcp: true,
     options: listMCPServers(),
     emptyKey: "inspector.mcpEmpty",
     emptyMetaKey: "inspector.mcpEmptyShort",
@@ -4028,7 +4140,7 @@ function renderCapabilityBindings(node, opts) {
   } else {
     body.append(renderCapabilityList(selectedIDs, optionsByID, describe, opts.removeKey, (id) => {
       commit(selectedIDs.filter((value) => value !== id));
-    }));
+    }, opts.mcp));
   }
 
   if (opts.footerHintKey) body.append(hint(t(opts.footerHintKey)));
@@ -4042,7 +4154,7 @@ function renderCapabilityBindings(node, opts) {
 // so inspector re-renders don't collapse them.
 const expandedCapabilityTools = new Set();
 
-function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onRemove) {
+function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onRemove, mcp = false) {
   const container = document.createElement("div");
   container.className = "capability-list-wrapper";
   const list = document.createElement("div");
@@ -4075,7 +4187,7 @@ function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onR
         debug.textContent = t("inspector.debugTool");
         debug.title = t("inspector.debugToolNamed", { name: tool.label });
         debug.setAttribute("aria-label", debug.title);
-        debug.addEventListener("click", (event) => { event.stopPropagation(); openToolDebugDialog(tool); });
+        debug.addEventListener("click", (event) => { event.stopPropagation(); openToolDebugDialog(tool, mcp ? { serverID: id } : {}); });
         toolRow.append(toolInfo, debug);
         tools.append(toolRow);
       }
@@ -4123,32 +4235,173 @@ function renderCapabilityList(selectedIDs, optionsByID, describe, removeKey, onR
   return container;
 }
 
-function openToolDebugDialog(tool) {
+function openToolDebugDialog(tool, options = {}) {
   const backdrop = document.createElement("div");
   backdrop.className = "dialog-backdrop capability-picker-backdrop";
+
   const panel = document.createElement("section");
-  panel.className = "capability-picker";
-  panel.innerHTML = `<div class="capability-picker-header"><h2></h2><button class="icon-button dialog-close" type="button">×</button></div><div class="capability-picker-body"><p class="muted"></p><textarea class="debug-input tool-debug-json" rows="10">{}</textarea><pre class="tool-debug-result"></pre></div><div class="capability-picker-footer"><button class="button primary tool-debug-run" type="button"></button></div>`;
-  panel.querySelector("h2").textContent = tool.label;
-  panel.querySelector("p").textContent = tool.detail || "";
-  panel.querySelector(".tool-debug-run").textContent = t("inspector.debugRunTool");
-  panel.querySelector(".dialog-close").addEventListener("click", () => backdrop.remove());
-  panel.querySelector(".tool-debug-run").addEventListener("click", async () => {
-    const output = panel.querySelector(".tool-debug-result");
+  panel.className = "capability-picker tool-debug-dialog";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+
+  const header = document.createElement("div");
+  header.className = "capability-picker-header";
+  const headerText = document.createElement("div");
+  headerText.className = "tool-debug-heading";
+  headerText.innerHTML = `<h2></h2><span class="tool-debug-id"></span>`;
+  headerText.querySelector("h2").textContent = tool.label;
+  headerText.querySelector(".tool-debug-id").textContent = tool.id;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "icon-button dialog-close";
+  close.setAttribute("aria-label", t("common.close"));
+  close.innerHTML = `<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>`;
+  header.append(headerText, close);
+
+  const body = document.createElement("div");
+  body.className = "capability-picker-body tool-debug-body";
+  if (tool.detail) {
+    const description = document.createElement("p");
+    description.className = "tool-debug-description";
+    description.textContent = tool.detail;
+    body.append(description);
+  }
+  const parameters = Array.isArray(tool.parameters) ? tool.parameters : [];
+  if (parameters.length) {
+    body.append(renderToolParamDocs(parameters));
+  }
+  const argsField = document.createElement("div");
+  argsField.className = "field";
+  argsField.innerHTML = `<label>${t("inspector.debugInputArgs")}</label>`;
+  const argsInput = document.createElement("textarea");
+  argsInput.className = "debug-input tool-debug-json";
+  argsInput.rows = 6;
+  argsInput.spellcheck = false;
+  argsInput.value = toolArgsTemplate(parameters);
+  argsField.append(argsInput);
+  body.append(argsField);
+
+  const resultField = document.createElement("div");
+  resultField.className = "field tool-debug-result-field";
+  resultField.hidden = true;
+  const resultLabel = document.createElement("label");
+  resultLabel.textContent = t("inspector.debugResult");
+  const resultOutput = document.createElement("pre");
+  resultOutput.className = "tool-debug-result";
+  resultField.append(resultLabel, resultOutput);
+  body.append(resultField);
+
+  const footer = document.createElement("div");
+  footer.className = "capability-picker-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "button secondary";
+  cancel.textContent = t("common.cancel");
+  const run = document.createElement("button");
+  run.type = "button";
+  run.className = "button primary";
+  run.textContent = t("inspector.debugRunTool");
+  footer.append(cancel, run);
+
+  const teardown = () => {
+    document.removeEventListener("keydown", onKey);
+    backdrop.remove();
+  };
+  const onKey = (event) => { if (event.key === "Escape") teardown(); };
+
+  run.addEventListener("click", async () => {
+    resultField.hidden = false;
+    resultOutput.classList.remove("error");
+    let args;
     try {
-      const args = JSON.parse(panel.querySelector(".tool-debug-json").value || "{}");
+      args = JSON.parse(argsInput.value || "{}");
+    } catch (error) {
+      resultOutput.classList.add("error");
+      resultOutput.textContent = t("inspector.debugInvalidJson", { error: error?.message ?? String(error) });
+      return;
+    }
+    run.disabled = true;
+    run.textContent = t("inspector.debugRunning");
+    resultOutput.textContent = t("inspector.debugRunning");
+    try {
       const result = await api.debugTool(tool.id, args, {
         agentID: state.agentId,
         sessionID: state.sessionId,
         ontology: state.ontologyFile,
         mapping: state.mappingFile,
+        serverID: options.serverID,
+        binding: options.serverID ? state.ontologyBinding : null,
       });
-      output.textContent = JSON.stringify(result, null, 2);
-    } catch (error) { output.textContent = error?.message ?? String(error); }
+      resultOutput.textContent = formatDebugResult(result);
+    } catch (error) {
+      resultOutput.classList.add("error");
+      resultOutput.textContent = error?.message ?? String(error);
+    } finally {
+      run.disabled = false;
+      run.textContent = t("inspector.debugRunTool");
+    }
   });
+
+  close.addEventListener("click", teardown);
+  cancel.addEventListener("click", teardown);
+  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) teardown(); });
+  document.addEventListener("keydown", onKey);
+  panel.append(header, body, footer);
   backdrop.append(panel);
-  backdrop.addEventListener("click", (event) => { if (event.target === backdrop) backdrop.remove(); });
   document.body.append(backdrop);
+  argsInput.focus();
+}
+
+// formatDebugResult pretty-prints the tool response; MCP tools return their
+// payload as a JSON string inside `content`, which is parsed for readability.
+function formatDebugResult(result) {
+  if (result && typeof result.content === "string") {
+    try {
+      return JSON.stringify({ ...result, content: JSON.parse(result.content) }, null, 2);
+    } catch {
+      // Content is plain text — fall through to the generic rendering.
+    }
+  }
+  return JSON.stringify(result, null, 2);
+}
+
+// renderToolParamDocs lists the tool's expected arguments so the user doesn't
+// have to guess the JSON shape.
+function renderToolParamDocs(parameters) {
+  const list = document.createElement("dl");
+  list.className = "tool-debug-params";
+  for (const parameter of parameters) {
+    const name = document.createElement("dt");
+    name.className = "tool-debug-param-name";
+    name.innerHTML = `<code></code><span class="tool-debug-param-type"></span><span class="tool-debug-param-required"></span>`;
+    name.querySelector("code").textContent = parameter.name;
+    name.querySelector(".tool-debug-param-type").textContent = parameter.type;
+    const required = name.querySelector(".tool-debug-param-required");
+    required.textContent = t(parameter.required ? "inspector.debugParamRequired" : "inspector.debugParamOptional");
+    required.classList.toggle("optional", !parameter.required);
+    const detail = document.createElement("dd");
+    detail.textContent = parameter.detail ?? "";
+    list.append(name, detail);
+  }
+  return list;
+}
+
+// toolArgsTemplate prefills the debug input with required arguments so the
+// user fills values instead of recalling parameter names.
+function toolArgsTemplate(parameters) {
+  const required = parameters.filter((parameter) => parameter.required);
+  if (!required.length) return "{}";
+  const template = {};
+  for (const parameter of required) template[parameter.name] = placeholderForType(parameter.type);
+  return JSON.stringify(template, null, 2);
+}
+
+function placeholderForType(type) {
+  if (type.startsWith("array")) return [];
+  if (type === "integer" || type === "number") return 0;
+  if (type === "boolean") return true;
+  if (type === "object" || type === "map") return {};
+  return "";
 }
 
 // openCapabilityPicker shows a modal where each option is a clickable card.
@@ -4260,6 +4513,27 @@ function openCapabilityPicker({ titleKey, options, selectedIDs, describe, emptyK
   document.addEventListener("keydown", onKey);
   document.body.append(backdrop);
   confirm.focus();
+}
+
+function renderAgentTodoToggle(node) {
+  const enabled = Boolean(node.config.enable_todo_list);
+  const { section } = renderConfigGroup("inspector.todoList", enabled ? "inspector.todoListActiveTitle" : "inspector.todoListEmptyShort");
+  // Header-only card like the HITL toggle: no body, no collapse chevron.
+  section.querySelector(".config-group-body").remove();
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = `toggle-switch${enabled ? " on" : ""}`;
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(enabled));
+  toggle.setAttribute("aria-label", enabled ? t("inspector.disableTodoList") : t("inspector.enableTodoList"));
+  toggle.innerHTML = "<span></span>";
+  toggle.addEventListener("click", () => {
+    node.config.enable_todo_list = !enabled;
+    markDirty();
+    renderInspector();
+  });
+  section.querySelector(".config-group-header").append(toggle);
+  return section;
 }
 
 function renderHITLToggle(node) {
@@ -4722,6 +4996,18 @@ function applyRunEvent(event) {
   if (event.type === "text_reset") {
     resetWorkflowChatDelta(event);
     updateNodeStreamingRecord(event, resetNodeTextStream);
+    return;
+  }
+  if (event.type === "todo_update") {
+    // Todo snapshots are transient run state: they update the node run record
+    // and the chat todo panel, but never enter the timeline or the text stream.
+    rememberWorkflowChatRunId(event.run_id);
+    if (event.node_id && event.node_id !== "workflow") {
+      const record = applyNodeTodoSnapshot(nodeRunMap[event.node_id], event.todos);
+      if (record) nodeRunMap[event.node_id] = record;
+    }
+    renderWorkflowDebugChat();
+    render();
     return;
   }
   rememberWorkflowChatRunId(event.run_id);

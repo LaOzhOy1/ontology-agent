@@ -52,12 +52,13 @@ export function nodeOutputSuggestions(node) {
     suggestions.push({ selector: [node.id, "__is_success"], type: "number" });
     suggestions.push({ selector: [node.id, "__reason"], type: "string" });
   } else if (node.type === "agent") {
-    // Default agent output is portai-aligned: text + finish_reason + think are
-    // always exposed. Enabling structured_output additively appends the
-    // schema-declared fields rather than replacing these defaults.
+    // Default agent output is portai-aligned: text + finish_reason + think +
+    // todos are always exposed. Enabling structured_output additively appends
+    // the schema-declared fields rather than replacing these defaults.
     suggestions.push({ selector: [node.id, "text"], type: "string" });
     suggestions.push({ selector: [node.id, "finish_reason"], type: "string" });
     suggestions.push({ selector: [node.id, "think"], type: "string" });
+    suggestions.push({ selector: [node.id, "todos"], type: "array" });
     const structuredOutput = node.config?.structured_output;
     if (structuredOutput?.enabled) {
       appendSchemaSuggestions(suggestions, [node.id, "structured_output"], structuredOutput.schema);

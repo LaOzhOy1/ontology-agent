@@ -562,8 +562,10 @@ func (s *Service) resumeGraph(
 		Input: s.inputText(snapshot.Input), HumanInput: humanInput, Config: toAgentConfig(resolvedConfig),
 		ToolRuntime: run.toolRuntime, ResponseFormat: responseFormat,
 		Messages: fromSnapshotMessages(snapshot.Messages), PendingTool: fromSnapshotToolCall(snapshot.PendingTool),
-		OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
-		OnTextReset: s.textResetEmitter(ctx, run, node, events),
+		Todos:        fromSnapshotTodos(snapshot.Todos),
+		OnTextDelta:  s.textDeltaEmitter(ctx, run, node, events),
+		OnTextReset:  s.textResetEmitter(ctx, run, node, events),
+		OnTodoUpdate: s.todoUpdateEmitter(ctx, run, node, events),
 	})
 	if err != nil {
 		s.emitNodeFailure(ctx, run, node, humanInput, err, time.Since(startedAt).Milliseconds(), events)
@@ -574,7 +576,7 @@ func (s *Service) resumeGraph(
 			snapshot.CompletedNodes, snapshot.SkippedNodes, snapshot.Outputs, snapshot.RouteHandles, events, startedAt)
 		return
 	}
-	output, err := agentNodeOutput(response, config.StructuredOutput)
+	output, err := agentNodeOutput(response, config.StructuredOutput, config.EnableTodoList)
 	if err != nil {
 		s.emitNodeFailure(ctx, run, node, humanInput, err, time.Since(startedAt).Milliseconds(), events)
 		return
@@ -841,9 +843,10 @@ func (s *Service) runNode(
 		response, err := s.agentRunner.RunAgent(ctx, agentrundto.RunAgentRequest{
 			RunID: run.runID, NodeID: node.ID, SessionID: requestSessionIDFromContext(ctx),
 			Input: agentInput, Config: toAgentConfig(resolvedConfig), ResponseFormat: responseFormat,
-			ToolRuntime: run.toolRuntime,
-			OnTextDelta: s.textDeltaEmitter(ctx, run, node, events),
-			OnTextReset: s.textResetEmitter(ctx, run, node, events),
+			ToolRuntime:  run.toolRuntime,
+			OnTextDelta:  s.textDeltaEmitter(ctx, run, node, events),
+			OnTextReset:  s.textResetEmitter(ctx, run, node, events),
+			OnTodoUpdate: s.todoUpdateEmitter(ctx, run, node, events),
 		})
 		if err != nil {
 			return nodeOutcome{}, err
@@ -851,7 +854,7 @@ func (s *Service) runNode(
 		if response.Suspended {
 			return nodeOutcome{invocations: response.Invocations, suspension: response.Suspension}, nil
 		}
-		output, err := agentNodeOutput(response, config.StructuredOutput)
+		output, err := agentNodeOutput(response, config.StructuredOutput, config.EnableTodoList)
 		if err != nil {
 			return nodeOutcome{}, err
 		}
@@ -869,7 +872,7 @@ func (s *Service) runNode(
 	}
 }
 
-func agentNodeOutput(response *agentrundto.RunAgentResponse, structured agentdsldto.StructuredOutput) (map[string]any, error) {
+func agentNodeOutput(response *agentrundto.RunAgentResponse, structured agentdsldto.StructuredOutput, enableTodoList bool) (map[string]any, error) {
 	// Structured output is additive: PortAI-compatible default fields remain
 	// available to downstream nodes on both initial and resumed executions.
 	output := map[string]any{"text": response.Text}
@@ -878,6 +881,16 @@ func agentNodeOutput(response *agentrundto.RunAgentResponse, structured agentdsl
 	}
 	if response.Think != "" {
 		output["think"] = response.Think
+	}
+	if enableTodoList {
+		// Always expose the key when the todo list is enabled so downstream
+		// selectors (e.g. end node outputs) resolve even if the model never
+		// called todo_write.
+		todos := make([]any, 0, len(response.Todos))
+		for _, todo := range response.Todos {
+			todos = append(todos, map[string]any{"title": todo.Title, "status": todo.Status})
+		}
+		output["todos"] = todos
 	}
 	if !structured.Enabled {
 		return output, nil
@@ -1552,7 +1565,7 @@ func (s *Service) suspendRun(
 		RunID: run.runID, AgentID: run.agentID, DefinitionSource: run.definitionSource, SessionID: run.sessionID,
 		State: agentrunmodel.RunStateWaitingHuman, SuspendedNode: node.ID, Input: run.input,
 		HumanPrompt: suspension.HumanPrompt, HumanOptions: toSnapshotHumanOptions(suspension.HumanOptions), Messages: toSnapshotMessages(suspension.Messages),
-		PendingTool: toSnapshotToolCall(suspension.PendingTool), CompletedNodes: completedNodes,
+		PendingTool: toSnapshotToolCall(suspension.PendingTool), Todos: toSnapshotTodos(suspension.Todos), CompletedNodes: completedNodes,
 		SkippedNodes: skippedNodes, Outputs: cloneAnyMap(outputs), RouteHandles: cloneStringMap(routeHandles),
 		CreatedAt: time.Now().UTC(),
 	}
@@ -1643,6 +1656,7 @@ func toAgentConfig(config agentdsldto.AgentConfig) agentrundto.AgentConfig {
 		MemoryEnabled: config.MemoryConfig.Enabled, MemoryConfigured: config.MemoryConfig.Configured, MemoryWindowSize: config.MemoryConfig.WindowSize,
 		RetryEnabled: config.RetryConfig.Enabled, MaxRetries: config.RetryConfig.MaxRetries,
 		RetryIntervalMS: config.RetryConfig.RetryIntervalMS, MaxToolRounds: config.MaxToolRounds,
+		EnableTodoList: config.EnableTodoList,
 	}
 }
 
@@ -1816,6 +1830,30 @@ func (s *Service) textResetEmitter(
 	}
 }
 
+// todoUpdateEmitter converts todo_write snapshots into transient workflow
+// events. Like text deltas, they are intentionally not written to the
+// observability store: the completed node event's output carries the durable
+// final checklist.
+func (s *Service) todoUpdateEmitter(
+	ctx context.Context,
+	run graphRun,
+	node agentdsldto.Node,
+	events chan<- observabilitymodel.Event,
+) agentrundto.TodoUpdateHandler {
+	return func(todos []agentrundto.TodoItem) {
+		event := observabilitymodel.Event{
+			Type: "todo_update", RunID: run.runID, AgentID: run.agentID,
+			NodeID: node.ID, NodeType: string(node.Type),
+			Status: observabilitymodel.EventStatusStreaming, Timestamp: time.Now().UTC(),
+			Todos: append([]agentrundto.TodoItem(nil), todos...),
+		}
+		select {
+		case events <- event:
+		case <-ctx.Done():
+		}
+	}
+}
+
 type nodeExecutionResult struct {
 	node        agentdsldto.Node
 	output      any
@@ -1903,6 +1941,28 @@ func toSnapshotToolCall(toolCall agentrundto.ToolCall) agentrunmodel.SnapshotToo
 
 func fromSnapshotToolCall(toolCall agentrunmodel.SnapshotToolCall) agentrundto.ToolCall {
 	return agentrundto.ToolCall{ID: toolCall.ID, Name: toolCall.Name, Arguments: toolCall.Arguments}
+}
+
+func toSnapshotTodos(todos []agentrundto.TodoItem) []agentrunmodel.SnapshotTodoItem {
+	if len(todos) == 0 {
+		return nil
+	}
+	result := make([]agentrunmodel.SnapshotTodoItem, 0, len(todos))
+	for _, todo := range todos {
+		result = append(result, agentrunmodel.SnapshotTodoItem{Title: todo.Title, Status: todo.Status})
+	}
+	return result
+}
+
+func fromSnapshotTodos(todos []agentrunmodel.SnapshotTodoItem) []agentrundto.TodoItem {
+	if len(todos) == 0 {
+		return nil
+	}
+	result := make([]agentrundto.TodoItem, 0, len(todos))
+	for _, todo := range todos {
+		result = append(result, agentrundto.TodoItem{Title: todo.Title, Status: todo.Status})
+	}
+	return result
 }
 
 type executionGraph struct {

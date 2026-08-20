@@ -10,6 +10,7 @@ export function normalizeRunEvent(event) {
     output_json: event.output_json ?? event.output ?? null,
     process: event.process ?? event.process_data ?? null,
     delta: event.delta ?? event.text_delta ?? "",
+    todos: Array.isArray(event.todos) ? event.todos : null,
     error: event.error ?? event.error_message ?? "",
     timestamp: event.timestamp ?? new Date().toISOString(),
     source: "backend-sse",
@@ -23,6 +24,21 @@ export function applyNodeTextDelta(record, event) {
 
 export function resetNodeTextStream(record, event) {
   return updateNodeStreamingOutput(record, event, "", true);
+}
+
+// applyNodeTodoSnapshot records the latest todo list an agent node reported via
+// a todo_update SSE event. Snapshots replace, never merge: every event carries
+// the full list. Items are stored as { title, status } with the raw status
+// preserved; the todo panel view model tolerates unknown statuses.
+export function applyNodeTodoSnapshot(record, todos) {
+  if (!record || !Array.isArray(todos)) return record ?? null;
+  return {
+    ...record,
+    todos: todos.map((todo) => ({
+      title: String(todo?.title ?? ""),
+      status: String(todo?.status ?? "").toLowerCase(),
+    })),
+  };
 }
 
 export function normalizeStatus(value) {

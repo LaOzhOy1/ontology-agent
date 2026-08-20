@@ -64,6 +64,7 @@ test("suggestions always expose agent text/finish_reason/think defaults", () => 
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.text" && item.type === "string"));
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.finish_reason" && item.type === "string"));
   assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.think" && item.type === "string"));
+  assert.ok(suggestions.some((item) => formatSelector(item.selector) === "agent_1.todos" && item.type === "array"));
   assert.ok(!suggestions.some((item) => formatSelector(item.selector) === "agent_1.structured_output"));
   assert.ok(!suggestions.some((item) => formatSelector(item.selector) === "agent_1"));
 });
@@ -143,11 +144,12 @@ test("nodeOutputSuggestions surfaces implicit outputs per node type", () => {
   assert.deepEqual(nodeOutputSuggestions({ id: "save", type: "assigner", config: {} }).map((o) => o.selector), [
     ["save", "assigned_count"],
   ]);
-  // Agent with no mappings exposes portai-aligned text/finish_reason/think.
+  // Agent with no mappings exposes portai-aligned text/finish_reason/think/todos.
   assert.deepEqual(nodeOutputSuggestions({ id: "a", type: "agent", config: {} }).map((o) => o.selector), [
     ["a", "text"],
     ["a", "finish_reason"],
     ["a", "think"],
+    ["a", "todos"],
   ]);
   // End node produces nothing referenceable.
   assert.deepEqual(nodeOutputSuggestions({ id: "end", type: "end", config: {} }), []);

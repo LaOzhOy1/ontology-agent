@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   countCompletedWorkflowNodes,
+  findChatDisplaySource,
   findStreamingReplyNode,
   findWorkflowEndOutput,
   workflowReplyText,
@@ -74,4 +75,35 @@ test("workflow chat streams only for a linear Trigger Agent End graph", () => {
       { source: "agent", target: "end" },
     ],
   ), null);
+});
+
+test("chat display source follows the End output selector to its agent node", () => {
+  const nodes = [
+    { id: "start", type: "trigger", config: {} },
+    { id: "agent_x", type: "agent", config: { chat_display: { think: true, todolist: true } } },
+    { id: "agent_y", type: "agent", config: { chat_display: { think: false, todolist: false } } },
+    { id: "end", type: "end", config: { outputs: [{ name: "answer", selector: ["agent_x", "text"] }] } },
+  ];
+
+  assert.deepEqual(findChatDisplaySource(nodes), { nodeId: "agent_x", think: true, todolist: true });
+});
+
+test("chat display source is null without an End node or agent selector", () => {
+  assert.equal(findChatDisplaySource([{ id: "agent_x", type: "agent", config: {} }]), null);
+  assert.equal(findChatDisplaySource([
+    { id: "agent_x", type: "agent", config: {} },
+    { id: "end", type: "end", config: { outputs: [{ name: "ok", selector: ["start", "text"] }] } },
+  ]), null);
+  assert.equal(findChatDisplaySource([
+    { id: "end", type: "end", config: { outputs: [] } },
+  ]), null);
+});
+
+test("chat display source defaults missing chat_display to unchecked", () => {
+  const nodes = [
+    { id: "agent_x", type: "agent", config: {} },
+    { id: "end", type: "end", config: { outputs: [{ name: "answer", selector: ["agent_x", "text"] }] } },
+  ];
+
+  assert.deepEqual(findChatDisplaySource(nodes), { nodeId: "agent_x", think: false, todolist: false });
 });

@@ -215,6 +215,17 @@ type AgentConfig struct {
 	MemoryConfig     MemoryConfig       `json:"memory_config,omitempty"`
 	RetryConfig      RetryConfig        `json:"retry_config,omitempty"`
 	MaxToolRounds    int                `json:"max_tool_rounds,omitempty"`
+	// EnableTodoList exposes the built-in todo_write tool to the agent node.
+	EnableTodoList bool `json:"enable_todo_list,omitempty"`
+	// ChatDisplay carries chat rendering switches; the runtime only passes it
+	// through to the frontend and never consumes it.
+	ChatDisplay *ChatDisplayConfig `json:"chat_display,omitempty"`
+}
+
+// ChatDisplayConfig toggles chat rendering features for an agent node.
+type ChatDisplayConfig struct {
+	Think    bool `json:"think"`
+	TodoList bool `json:"todolist"`
 }
 
 // MemoryConfig controls optional short-term session memory for one Agent node.

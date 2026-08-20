@@ -37,9 +37,11 @@ type MCPTools interface {
 	CallTool(ctx context.Context, serverID string, name string, arguments map[string]any) (string, error)
 }
 
-// toolRoute records where a tool call is dispatched: a local Skill or an MCP server.
+// toolRoute records where a tool call is dispatched: a local Skill, an MCP
+// server, or a built-in runtime tool such as todo_write.
 type toolRoute struct {
 	mcp      bool
+	builtin  bool
 	serverID string
 	// argNames holds the parameter names declared by the MCP tool's input
 	// schema, used to target ontology binding injection at tools that
@@ -124,6 +126,7 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 		request.ToolRuntime.OntologyBinding,
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
+		request.OnTodoUpdate, nil,
 	)
 	if err != nil {
 		return nil, err
@@ -167,6 +170,7 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 		request.ToolRuntime.OntologyBinding,
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
+		request.OnTodoUpdate, request.Todos,
 	)
 	if err != nil {
 		return nil, err
@@ -222,6 +226,11 @@ func (s *Service) boundTools(ctx context.Context, config dto.AgentConfig) ([]dto
 		}
 	}
 
+	if config.EnableTodoList {
+		tools = append(tools, todoWriteToolDefinition())
+		routes[todoWriteToolName] = toolRoute{builtin: true}
+	}
+
 	if len(tools) == 0 {
 		return nil, nil, nil
 	}
@@ -242,8 +251,11 @@ func (s *Service) runToolLoop(
 	responseFormat *dto.ResponseFormat,
 	onTextDelta dto.TextDeltaHandler,
 	onTextReset dto.TextResetHandler,
+	onTodoUpdate dto.TodoUpdateHandler,
+	initialTodos []dto.TodoItem,
 ) (*dto.RunAgentResponse, error) {
 	invocations := []dto.Invocation{}
+	todos := append([]dto.TodoItem(nil), initialTodos...)
 	roundLimit := config.MaxToolRounds
 	if roundLimit <= 0 {
 		roundLimit = maxToolRounds
@@ -282,6 +294,9 @@ func (s *Service) runToolLoop(
 		})
 		if len(response.ToolCalls) == 0 {
 			response.Invocations = append([]dto.Invocation(nil), invocations...)
+			if len(todos) > 0 {
+				response.Todos = append([]dto.TodoItem(nil), todos...)
+			}
 			return response, nil
 		}
 		if onTextReset != nil {
@@ -305,6 +320,9 @@ func (s *Service) runToolLoop(
 			if route.mcp {
 				invocation.Kind = "mcp"
 			}
+			if route.builtin {
+				invocation.Kind = "builtin"
+			}
 
 			// Record the assistant's tool-call turn before executing it.
 			messages = append(messages, dto.Message{
@@ -316,11 +334,55 @@ func (s *Service) runToolLoop(
 				ToolArguments:    toolCall.Arguments,
 			})
 
+			if route.builtin {
+				parsed, parseErr := parseTodoWriteArguments(toolCall.Arguments)
+				if parseErr != nil {
+					errContent := fmt.Sprintf(`{"error":true,"message":"tool %s rejected: %s"}`, toolCall.Name, parseErr.Error())
+					invocation.Status = "failed"
+					invocation.Output = errContent
+					invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+					invocations = append(invocations, invocation)
+					messages = append(messages, dto.Message{
+						Role:       "tool",
+						Content:    errContent,
+						ToolCallID: toolCall.ID,
+						ToolName:   toolCall.Name,
+					})
+					continue
+				}
+				todos = parsed
+				if onTodoUpdate != nil {
+					onTodoUpdate(append([]dto.TodoItem(nil), todos...))
+				}
+				content := fmt.Sprintf(`{"ok":true,"count":%d}`, len(todos))
+				invocation.Output = content
+				invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+				invocations = append(invocations, invocation)
+				messages = append(messages, dto.Message{
+					Role:       "tool",
+					Content:    content,
+					ToolCallID: toolCall.ID,
+					ToolName:   toolCall.Name,
+				})
+				continue
+			}
+
 			if route.mcp {
-				arguments := injectOntologyBindingArgs(ontologyBinding, route.argNames, toolCall.Arguments)
+				arguments := InjectOntologyBindingArgs(ontologyBinding, route.argNames, toolCall.Arguments)
 				content, err := s.mcpTools.CallTool(ctx, route.serverID, toolCall.Name, arguments)
 				if err != nil {
-					return nil, err
+					errContent := fmt.Sprintf(`{"error":true,"message":"tool %s failed: %s"}`, toolCall.Name, err.Error())
+					invocation.Status = "failed"
+					invocation.Output = errContent
+					invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+					invocations = append(invocations, invocation)
+					messages = append(messages, dto.Message{
+						Role:       "tool",
+						Content:    errContent,
+						ToolCallID: toolCall.ID,
+						ToolName:   toolCall.Name,
+					})
+					continue
 				}
 				invocation.Output = content
 				invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
@@ -344,7 +406,20 @@ func (s *Service) runToolLoop(
 				Runtime:         toolRuntime,
 			})
 			if err != nil {
-				return nil, err
+				// Tool failure is not fatal: report the error back to the model
+				// so it can decide to retry, skip, or produce a best-effort answer.
+				errContent := fmt.Sprintf(`{"error":true,"message":"tool %s failed: %s"}`, toolCall.Name, err.Error())
+				invocation.Status = "failed"
+				invocation.Output = errContent
+				invocation.DurationMS = time.Since(toolStartedAt).Milliseconds()
+				invocations = append(invocations, invocation)
+				messages = append(messages, dto.Message{
+					Role:       "tool",
+					Content:    errContent,
+					ToolCallID: toolCall.ID,
+					ToolName:   toolCall.Name,
+				})
+				continue
 			}
 			if result.NeedsHuman {
 				invocation.Status = "waiting_human"
@@ -361,6 +436,7 @@ func (s *Service) runToolLoop(
 						PendingTool:  toolCall,
 						HumanPrompt:  result.HumanPrompt,
 						HumanOptions: toAgentHumanOptions(result.HumanOptions),
+						Todos:        append([]dto.TodoItem(nil), todos...),
 					},
 				}, nil
 			}
@@ -379,18 +455,18 @@ func (s *Service) runToolLoop(
 }
 
 func (s *Service) configWithSkillInstructions(ctx context.Context, config dto.AgentConfig) (dto.AgentConfig, error) {
-	provider, ok := s.skillDispatcher.(SkillInstructionProvider)
-	if !ok || len(config.SkillIDs) == 0 {
-		return config, nil
+	if provider, ok := s.skillDispatcher.(SkillInstructionProvider); ok && len(config.SkillIDs) > 0 {
+		instructions, err := provider.InstructionsAllowed(ctx, config.SkillIDs)
+		if err != nil {
+			return dto.AgentConfig{}, err
+		}
+		if strings.TrimSpace(instructions) != "" {
+			config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n[Bound Skill Instructions]\n" + instructions
+		}
 	}
-	instructions, err := provider.InstructionsAllowed(ctx, config.SkillIDs)
-	if err != nil {
-		return dto.AgentConfig{}, err
+	if config.EnableTodoList {
+		config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n" + todoListInstruction
 	}
-	if strings.TrimSpace(instructions) == "" {
-		return config, nil
-	}
-	config.SystemPrompt = strings.TrimSpace(config.SystemPrompt) + "\n\n[Bound Skill Instructions]\n" + instructions
 	return config, nil
 }
 
@@ -408,11 +484,11 @@ func schemaPropertyNames(schema map[string]any) map[string]bool {
 	return names
 }
 
-// injectOntologyBindingArgs fills the Agent's ontology binding into an MCP
-// tool call as default arguments. Values already supplied by the model always
+// InjectOntologyBindingArgs fills the Agent's ontology binding into an MCP
+// tool call as default arguments. Values already supplied by the caller always
 // win, and only parameters the target tool's schema declares are injected, so
 // unrelated MCP tools never receive ontology arguments.
-func injectOntologyBindingArgs(binding *dto.OntologyBinding, declared map[string]bool, args map[string]any) map[string]any {
+func InjectOntologyBindingArgs(binding *dto.OntologyBinding, declared map[string]bool, args map[string]any) map[string]any {
 	result := make(map[string]any, len(args)+3)
 	for name, value := range args {
 		result[name] = value
@@ -452,8 +528,16 @@ func toSkillRuntime(runtime dto.ToolRuntimeContext) skilldto.RuntimeContext {
 }
 
 func responseFormatForRound(responseFormat *dto.ResponseFormat, tools []dto.ToolDefinition) *dto.ResponseFormat {
-	if responseFormat == nil || len(tools) > 0 {
+	if responseFormat == nil {
 		return nil
+	}
+	for _, tool := range tools {
+		// The built-in todo_write tool is loop infrastructure, not a model
+		// tool binding conflict: structured output stays enabled for agents
+		// that combine it with the todo list.
+		if tool.Name != todoWriteToolName {
+			return nil
+		}
 	}
 	return responseFormat
 }

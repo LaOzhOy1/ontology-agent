@@ -17,6 +17,11 @@ export function normalizeAgentConfig(config) {
     mcp_server_ids: Array.isArray(config.mcp_server_ids) ? config.mcp_server_ids : [],
     mcp_tool_whitelist: Array.isArray(config.mcp_tool_whitelist) ? config.mcp_tool_whitelist.map(String).filter(Boolean) : [],
     hitl: Boolean(config.hitl),
+    enable_todo_list: Boolean(config.enable_todo_list),
+    chat_display: {
+      think: Boolean(config.chat_display?.think),
+      todolist: Boolean(config.chat_display?.todolist),
+    },
     memory_config: { configured: config.memory_config?.configured === true, enabled: Boolean(config.memory_config?.enabled), window_size: Number.isInteger(config.memory_config?.window_size) ? config.memory_config.window_size : 6 },
     retry_config: { enabled: Boolean(config.retry_config?.enabled), max_retries: Number.isInteger(config.retry_config?.max_retries) ? config.retry_config.max_retries : 0, retry_interval_ms: Number.isInteger(config.retry_config?.retry_interval_ms) ? config.retry_config.retry_interval_ms : 300 },
     max_tool_rounds: Number.isInteger(config.max_tool_rounds) ? config.max_tool_rounds : 0,
@@ -234,6 +239,13 @@ export function toDslNode(node) {
     if ((node.config.mcp_server_ids ?? []).length) config.mcp_server_ids = node.config.mcp_server_ids;
     if ((node.config.mcp_tool_whitelist ?? []).length) config.mcp_tool_whitelist = node.config.mcp_tool_whitelist;
     if (node.config.hitl) config.hitl = true;
+    if (node.config.enable_todo_list) config.enable_todo_list = true;
+    if (node.config.chat_display?.think || node.config.chat_display?.todolist) {
+      config.chat_display = {
+        think: Boolean(node.config.chat_display.think),
+        todolist: Boolean(node.config.chat_display.todolist),
+      };
+    }
     result.agent_config = config;
   } else if (node.type === "tool") {
     result.tool_config = structuredClone(node.config);

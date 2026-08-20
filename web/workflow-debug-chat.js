@@ -18,8 +18,31 @@ export function findWorkflowEndOutput(timeline = [], nodes = []) {
   return { found: true, value: completed.output_json };
 }
 
-export function workflowReplyText(value) {
-  if (value === undefined || value === null || value === "") return "";
+// findChatDisplaySource resolves which agent node feeds the End node output
+// and how the chat window should present that agent's extras. It walks the End
+// node's outputs selectors and returns the first agent node's chat_display
+// flags, so the final assistant message can attach the think block and the
+// todo panel only when the user opted in on that agent node.
+export function findChatDisplaySource(nodes = []) {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const end = nodes.find((node) => node.type === "end");
+  if (!end) return null;
+  const outputs = end.config?.outputs ?? end.end_config?.outputs ?? [];
+  for (const output of Array.isArray(outputs) ? outputs : []) {
+    const selector = Array.isArray(output?.selector) ? output.selector : [];
+    const source = byId.get(selector[0]);
+    if (source?.type !== "agent") continue;
+    const chatDisplay = source.config?.chat_display ?? source.agent_config?.chat_display ?? {};
+    return {
+      nodeId: source.id,
+      think: Boolean(chatDisplay.think),
+      todolist: Boolean(chatDisplay.todolist),
+    };
+  }
+  return null;
+}
+
+export function workflowReplyText(value) {  if (value === undefined || value === null || value === "") return "";
   if (typeof value === "string") return value;
   if (typeof value !== "object") return String(value);
   for (const key of ["output", "answer", "text", "result"]) {

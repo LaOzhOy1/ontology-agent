@@ -243,3 +243,39 @@ test("If/Else normalization does not manufacture an undefined literal", () => {
   assert.equal(Object.prototype.hasOwnProperty.call(config.cases[0].conditions[0], "value"), false);
   assert.ok(nodeConfigurationIssues({ id: "route", type: "if_else", config }).some((issue) => issue.code === "config.ifElse.condition"));
 });
+
+test("agent todo list config survives the normalize/serialize round trip", () => {
+  setModelProviders([]);
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: {
+      provider: "deepseek",
+      model_id: "deepseek-v4-flash",
+      enable_todo_list: true,
+      chat_display: { think: true, todolist: false },
+    },
+  });
+  assert.equal(restored.enable_todo_list, true);
+  assert.deepEqual(restored.chat_display, { think: true, todolist: false });
+
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
+  assert.equal(serialized.agent_config.enable_todo_list, true);
+  assert.deepEqual(serialized.agent_config.chat_display, { think: true, todolist: false });
+
+  const roundTripped = normalizeNodeConfig({ type: "agent", agent_config: serialized.agent_config });
+  assert.equal(roundTripped.enable_todo_list, true);
+  assert.deepEqual(roundTripped.chat_display, { think: true, todolist: false });
+});
+
+test("todo list defaults are normalized but not serialized", () => {
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: { provider: "deepseek", model_id: "deepseek-v4-flash" },
+  });
+  assert.equal(restored.enable_todo_list, false);
+  assert.deepEqual(restored.chat_display, { think: false, todolist: false });
+
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
+  assert.equal(serialized.agent_config.enable_todo_list, undefined);
+  assert.equal(serialized.agent_config.chat_display, undefined);
+});

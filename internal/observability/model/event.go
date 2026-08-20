@@ -1,7 +1,11 @@
 // Package model defines observability data structures.
 package model
 
-import "time"
+import (
+	"time"
+
+	agentrundto "ontofly/internal/agentrun/dto"
+)
 
 // EventStatus describes a node execution lifecycle state.
 type EventStatus string
@@ -34,4 +38,6 @@ type Event struct {
 	Error      string      `json:"error,omitempty"`
 	DurationMS int64       `json:"duration_ms"`
 	Delta      string      `json:"delta,omitempty"`
+	// Todos carries the full checklist snapshot on transient todo_update events.
+	Todos []agentrundto.TodoItem `json:"todos,omitempty"`
 }

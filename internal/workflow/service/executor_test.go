@@ -808,6 +808,8 @@ type recordingAgentRunner struct {
 	lastResumeRequest agentrundto.ResumeAgentRequest
 	deltas            []string
 	resetBeforeDeltas bool
+	todos             []agentrundto.TodoItem
+	suspension        *agentrundto.Suspension
 }
 
 type staticSnapshotStore struct {
@@ -849,7 +851,13 @@ func (r *recordingAgentRunner) RunAgent(
 			request.OnTextDelta(delta)
 		}
 	}
-	return &agentrundto.RunAgentResponse{Text: r.responseText, Think: r.think, FinishReason: r.finishReason}, nil
+	if len(r.todos) > 0 && request.OnTodoUpdate != nil {
+		request.OnTodoUpdate(r.todos)
+	}
+	if r.suspension != nil {
+		return &agentrundto.RunAgentResponse{Suspended: true, Suspension: r.suspension}, nil
+	}
+	return &agentrundto.RunAgentResponse{Text: r.responseText, Think: r.think, FinishReason: r.finishReason, Todos: r.todos}, nil
 }
 
 func (r *recordingAgentRunner) ResumeAgent(
@@ -866,7 +874,10 @@ func (r *recordingAgentRunner) ResumeAgent(
 			request.OnTextDelta(delta)
 		}
 	}
-	return &agentrundto.RunAgentResponse{Text: r.responseText}, nil
+	if len(r.todos) > 0 && request.OnTodoUpdate != nil {
+		request.OnTodoUpdate(r.todos)
+	}
+	return &agentrundto.RunAgentResponse{Text: r.responseText, Todos: r.todos}, nil
 }
 
 func findEventType(events []observabilitymodel.Event, eventType string) *observabilitymodel.Event {

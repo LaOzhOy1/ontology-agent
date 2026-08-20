@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyNodeTextDelta, normalizeRunEvent, resetNodeTextStream } from "./run-events.js";
+import { applyNodeTextDelta, applyNodeTodoSnapshot, normalizeRunEvent, resetNodeTextStream } from "./run-events.js";
 
 test("text delta events preserve their fragment and streaming state", () => {
   const event = normalizeRunEvent({
@@ -72,4 +72,61 @@ test("node streaming reset clears the live text output", () => {
   }));
 
   assert.deepEqual(record.output, { text: "", think: "reasoning" });
+});
+
+test("todo update events stay transient and keep their todo snapshot", () => {
+  const event = normalizeRunEvent({
+    type: "todo_update",
+    status: "streaming",
+    run_id: "run-a",
+    node_id: "agent_x",
+    todos: [
+      { title: "查询本体", status: "done" },
+      { title: "生成 SPARQL", status: "in_progress" },
+    ],
+  });
+
+  assert.equal(event.type, "todo_update");
+  assert.equal(event.status, "running");
+  assert.equal(event.todos.length, 2);
+  assert.equal(event.todos[0].title, "查询本体");
+});
+
+test("non todo events carry no todo snapshot", () => {
+  const event = normalizeRunEvent({ type: "node_started", run_id: "run-a", node_id: "agent_x" });
+  assert.equal(event.todos, null);
+});
+
+test("todo snapshots replace the record's todo list", () => {
+  const record = {
+    runId: "run-a",
+    nodeId: "agent_x",
+    status: "running",
+    output: { text: "draft" },
+    events: [],
+  };
+  const next = applyNodeTodoSnapshot(record, [
+    { title: "查询本体", status: "done" },
+    { title: "整理结果", status: "pending" },
+  ]);
+
+  assert.deepEqual(next.todos, [
+    { title: "查询本体", status: "done" },
+    { title: "整理结果", status: "pending" },
+  ]);
+  assert.deepEqual(next.output, { text: "draft" });
+  assert.equal(record.todos, undefined);
+
+  const replaced = applyNodeTodoSnapshot(next, [{ title: "整理结果", status: "in_progress" }]);
+  assert.deepEqual(replaced.todos, [{ title: "整理结果", status: "in_progress" }]);
+});
+
+test("todo snapshot reducer tolerates missing record and malformed items", () => {
+  assert.equal(applyNodeTodoSnapshot(null, [{ title: "a", status: "done" }]), null);
+  const record = { runId: "run-a", nodeId: "agent_x" };
+  assert.equal(applyNodeTodoSnapshot(record, null), record);
+  assert.deepEqual(applyNodeTodoSnapshot(record, [{ status: "DONE" }, null]).todos, [
+    { title: "", status: "done" },
+    { title: "", status: "" },
+  ]);
 });
