@@ -236,7 +236,7 @@ func TestStrictSemanticSkillsReturnBundleContextAndValidateWithoutExecuting(t *t
 	service := NewStrictOntologySkills(OntologyToolConfig{})
 	runtime := dto.RuntimeContext{
 		SemanticBundleID: "enterprise-query", SemanticBundleVersion: "1.2.0",
-		Capabilities:     compiledTestCatalog(),
+		Capabilities: compiledTestCatalog(),
 	}
 	contextResult, err := service.Dispatch(context.Background(), dto.DispatchRequest{
 		AllowedSkillIDs: []string{"semantic_context"}, Name: "get_semantic_context",

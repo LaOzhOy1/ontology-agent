@@ -226,6 +226,10 @@ func buildRuleGuidance(catalog *ontologymodel.CapabilityCatalog, matches []ontol
 	if catalog == nil {
 		return ""
 	}
+	// Universal requirement, independent of any rule: the SPARQL subject must
+	// carry the selected capability's class triple, otherwise validation
+	// rejects the query for missing the subject class constraint.
+	const subjectClassHint = "生成 SPARQL 时查询主体必须显式声明所选 capability 的主体类（例如 ?s a <主体类URI>），否则校验会因缺少主体类约束而拒绝。"
 	capByID := map[string]*ontologymodel.QueryCapability{}
 	for i := range catalog.Capabilities {
 		capByID[catalog.Capabilities[i].ID] = &catalog.Capabilities[i]
@@ -259,9 +263,9 @@ func buildRuleGuidance(catalog *ontologymodel.CapabilityCatalog, matches []ontol
 		}
 	}
 	if len(hints) == 0 {
-		return ""
+		return subjectClassHint
 	}
-	return "业务规则约束：" + strings.Join(hints, "；") + "。"
+	return subjectClassHint + "业务规则约束：" + strings.Join(hints, "；") + "。"
 }
 
 // ValidateOntologyQueryHandler applies the same deterministic guard as query
