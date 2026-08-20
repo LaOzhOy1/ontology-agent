@@ -17,12 +17,13 @@ type queryContextResult struct {
 	Terms        []ontologymodel.SemanticTerm           `json:"terms"`
 	QueryPaths   []ontologymodel.QueryPath              `json:"query_paths"`
 	Constraints  queryContextConstraints                `json:"constraints"`
-	PromptHint   string                                 `json:"prompt_hint"`
+	RuleGuidance string                                 `json:"rule_guidance"`
 }
 
 type queryContextConstraints struct {
-	RequiredFilters     []string `json:"required_filters"`
-	ForbiddenPredicates []string `json:"forbidden_predicates"`
+	RequiredFilters     []string                                  `json:"required_filters"`
+	FilterConstraints   map[string]ontologymodel.FilterConstraint `json:"filter_constraints,omitempty"`
+	ForbiddenPredicates []string                                  `json:"forbidden_predicates"`
 }
 
 // QueryContextTool implements get_query_context: it retrieves the semantic
@@ -75,6 +76,7 @@ func (t *QueryContextTool) Call(ctx context.Context, arguments map[string]any) (
 	termURIs := map[string]bool{}
 	pathByID := map[string]ontologymodel.QueryPath{}
 	requiredFilters := map[string]bool{}
+	filterConstraints := map[string]ontologymodel.FilterConstraint{}
 	for _, match := range matches {
 		termURIs[match.SubjectClassURI] = true
 		for _, projection := range match.Projections {
@@ -88,6 +90,9 @@ func (t *QueryContextTool) Call(ctx context.Context, arguments map[string]any) (
 		if capability := findCapability(catalog, match.CapabilityID); capability != nil {
 			for _, filter := range capability.RequiredFilters {
 				requiredFilters[filter] = true
+			}
+			for uri, fc := range capability.FilterConstraints {
+				filterConstraints[uri] = fc
 			}
 		}
 	}
@@ -110,27 +115,100 @@ func (t *QueryContextTool) Call(ctx context.Context, arguments map[string]any) (
 	sort.Strings(filters)
 	forbidden := forbiddenPredicates(catalog)
 
-	constraints := queryContextConstraints{RequiredFilters: filters, ForbiddenPredicates: forbidden}
+	constraints := queryContextConstraints{RequiredFilters: filters, FilterConstraints: filterConstraints, ForbiddenPredicates: forbidden}
 	return queryContextResult{
 		Capabilities: matches,
 		Terms:        terms,
 		QueryPaths:   paths,
 		Constraints:  constraints,
-		PromptHint:   buildPromptHint(catalog, matches, constraints),
+		RuleGuidance: buildRuleGuidance(catalog, matches, constraints),
 	}, nil
 }
 
-// buildPromptHint renders a structured Chinese hint that can be injected into
-// an LLM system prompt alongside the JSON payload.
-func buildPromptHint(catalog *ontologymodel.CapabilityCatalog, matches []ontologyquery.CapabilitySearchResult, constraints queryContextConstraints) string {
+// buildRuleGuidance renders structured guidance from rule-injected constraints
+// that can be consumed by an LLM alongside the JSON payload.
+func buildRuleGuidance(catalog *ontologymodel.CapabilityCatalog, matches []ontologyquery.CapabilitySearchResult, constraints queryContextConstraints) string {
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "本体 %s（版本 %s）与当前问题相关的查询能力共 %d 个。", catalog.OntologyID, catalog.Version, len(matches))
-	builder.WriteString("生成 SPARQL 时只能使用返回的 capability 投影谓词与已验证 query_paths，禁止猜测 IRI；查询必须是带目标过滤的只读 SELECT，使用 DISTINCT 并限制结果数量。")
+	builder.WriteString("生成 SPARQL 时只能使用返回的 capability 投影谓词与已验证 query_paths，禁止猜测 IRI；查询必须是带目标过滤的只读 SELECT，使用 DISTINCT 并限制结果数量。查询主体必须显式声明所选 capability 的主体类（例如 ?s a <主体类URI>），否则校验会因缺少主体类约束而拒绝。")
 	if len(constraints.RequiredFilters) > 0 {
 		fmt.Fprintf(&builder, "业务规则要求必须包含过滤器：%s。", strings.Join(constraints.RequiredFilters, ", "))
 	}
+	for uri, fc := range constraints.FilterConstraints {
+		localName := uri
+		if idx := strings.LastIndexAny(uri, "/#"); idx >= 0 {
+			localName = uri[idx+1:]
+		}
+		switch fc.Operator {
+		case "equals":
+			fmt.Fprintf(&builder, "过滤 %s 时必须使用精确匹配 FILTER(?%s = \"值\")，严禁 CONTAINS/REGEX。", localName, localName)
+		case "contains":
+			fmt.Fprintf(&builder, "过滤 %s 时使用 FILTER(CONTAINS(?%s, \"值\"))。", localName, localName)
+		default:
+			if fc.Description != "" {
+				fmt.Fprintf(&builder, "过滤 %s：%s。", localName, fc.Description)
+			}
+		}
+	}
 	if len(constraints.ForbiddenPredicates) > 0 {
 		fmt.Fprintf(&builder, "业务规则禁止使用以下谓词/类：%s。", strings.Join(constraints.ForbiddenPredicates, ", "))
+	}
+	matchedPaths := map[string]ontologymodel.QueryPath{}
+	matchedURIs := map[string]bool{}
+	for _, match := range matches {
+		matchedURIs[match.SubjectClassURI] = true
+		for _, projection := range match.Projections {
+			matchedURIs[projection.PredicateURI] = true
+		}
+		for _, path := range match.QueryPaths {
+			matchedPaths[path.ID] = path
+			matchedURIs[path.PredicateURI] = true
+			matchedURIs[path.ToClassURI] = true
+		}
+	}
+	for _, entry := range catalog.AppliedRules {
+		if entry.Type != "allow_path" {
+			continue
+		}
+		for _, pathID := range entry.Affected {
+			path, ok := matchedPaths[pathID]
+			if !ok {
+				continue
+			}
+			predicate := path.PredicateURI
+			if idx := strings.LastIndexAny(predicate, "/#"); idx >= 0 {
+				predicate = predicate[idx+1:]
+			}
+			toClass := path.ToClassURI
+			if idx := strings.LastIndexAny(toClass, "/#"); idx >= 0 {
+				toClass = toClass[idx+1:]
+			}
+			fmt.Fprintf(&builder, "路径 %s（%s → %s）与本体声明不完全匹配，但已通过实际查询验证，允许使用。", path.ID, predicate, toClass)
+			if entry.Detail != "" {
+				fmt.Fprintf(&builder, "实测信息：%s。", entry.Detail)
+			}
+		}
+	}
+	// Rejected paths are already removed from the catalog, so they are
+	// matched by predicate URI against the URIs relevant to the question.
+	for _, entry := range catalog.AppliedRules {
+		if entry.Type != "reject_path" {
+			continue
+		}
+		for _, uri := range entry.Affected {
+			if !matchedURIs[uri] {
+				continue
+			}
+			predicate := uri
+			if idx := strings.LastIndexAny(predicate, "/#"); idx >= 0 {
+				predicate = predicate[idx+1:]
+			}
+			fmt.Fprintf(&builder, "路径 %s 经评审不允许使用", predicate)
+			if entry.Detail != "" {
+				fmt.Fprintf(&builder, "（%s）", entry.Detail)
+			}
+			builder.WriteString("。请勿在 SPARQL 中使用该路径，如需该数据请改用已验证的替代路径或联系本体管理员。")
+		}
 	}
 	return builder.String()
 }

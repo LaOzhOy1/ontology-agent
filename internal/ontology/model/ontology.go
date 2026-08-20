@@ -89,6 +89,9 @@ type AppliedRuleEntry struct {
 	RuleName string   `json:"rule_name"`
 	Type     string   `json:"type"`
 	Affected []string `json:"affected,omitempty"`
+	// Detail carries optional human-readable evidence attached by the rule
+	// (e.g. the allow_path config "evidence"), rendered into LLM guidance.
+	Detail string `json:"detail,omitempty"`
 }
 
 // SemanticTerm is a normalized class or property with the structural facts
@@ -161,10 +164,22 @@ type QueryCapability struct {
 	// RequiredFilters holds projection URIs that business rules force to be
 	// present as filters at query time (inject_filter rule).
 	RequiredFilters []string `json:"required_filters,omitempty"`
+	// FilterConstraints describes how each required filter must be applied.
+	// Keyed by projection URI; populated by inject_filter rules that include
+	// an operator config. If a projection URI appears in RequiredFilters but
+	// not in FilterConstraints, the operator is unconstrained.
+	FilterConstraints map[string]FilterConstraint `json:"filter_constraints,omitempty"`
 	// Deprecated marks a capability retired by governance; reserved for
 	// future rule types, not set by the current engine.
 	Deprecated      bool   `json:"deprecated,omitempty"`
 	DeprecateReason string `json:"deprecate_reason,omitempty"`
+}
+
+// FilterConstraint describes how a required filter must be applied in SPARQL.
+// Populated from the inject_filter rule's config.
+type FilterConstraint struct {
+	Operator    string `json:"operator"`              // "equals", "contains", "greater_than", etc.
+	Description string `json:"description,omitempty"` // human-readable rule description
 }
 
 type CapabilityParameter struct {

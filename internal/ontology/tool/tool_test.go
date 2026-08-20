@@ -100,8 +100,8 @@ func TestQueryContextReturnsConstraintsFromHideRule(t *testing.T) {
 	if len(payload.Constraints.ForbiddenPredicates) != 1 || payload.Constraints.ForbiddenPredicates[0] != "http://ontofly.dev/ontology/salary" {
 		t.Fatalf("forbidden_predicates = %#v", payload.Constraints.ForbiddenPredicates)
 	}
-	if payload.PromptHint == "" {
-		t.Fatal("prompt_hint is empty")
+	if payload.RuleGuidance == "" {
+		t.Fatal("rule_guidance is empty")
 	}
 }
 

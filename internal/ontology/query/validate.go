@@ -108,8 +108,8 @@ func ValidateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 	if selected == nil {
 		return fmt.Errorf("capability_id %q is not present in the bound capability catalog", capabilityID)
 	}
-	if !selected.Verification.MappingValid || !selected.Verification.DomainRangeValid {
-		return fmt.Errorf("capability_id %q is not structurally verified: %s", capabilityID, strings.Join(selected.Verification.Issues, "; "))
+	if !selected.Verification.MappingValid {
+		return fmt.Errorf("capability_id %q has invalid mapping: %s", capabilityID, strings.Join(selected.Verification.Issues, "; "))
 	}
 
 	used := QueryIRISet(query)
@@ -126,8 +126,8 @@ func ValidateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 	}
 	sort.Strings(usedIRIs)
 
-	// Check B (spec 7.4): blacklist re-check. Any IRI recorded by a hide-type
-	// business rule in catalog.AppliedRules is rejected outright, so a query
+	// Check B (spec 7.4): blacklist re-check. Any IRI recorded by a hide/reject-
+	// type business rule in catalog.AppliedRules is rejected outright, so a query
 	// fails closed even when the rule engine failed to remove the entry from
 	// the catalog projections/paths.
 	hiddenURIs := HiddenRuleIRIs(catalog)
@@ -163,7 +163,7 @@ func ValidateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 		allowedClasses[path.ToClassURI] = true
 		targetPredicates := map[string]bool{}
 		for _, target := range capabilitiesByMapAndClass[path.ParentTriplesMap+"\x00"+path.ToClassURI] {
-			if !target.Verification.MappingValid || !target.Verification.DomainRangeValid {
+			if !target.Verification.MappingValid {
 				continue
 			}
 			for _, projection := range target.Projections {
@@ -235,9 +235,10 @@ func ValidateCompiledCapabilityQuery(query, capabilityID string, catalog *ontolo
 	return nil
 }
 
-// HiddenRuleIRIs returns the set of URIs blacklisted by hide-type business
-// rules recorded in catalog.AppliedRules. It backs the defense-in-depth
-// blacklist check shared by capability validation and bare execution.
+// HiddenRuleIRIs returns the set of URIs blacklisted by hide/reject-type
+// business rules recorded in catalog.AppliedRules. It backs the
+// defense-in-depth blacklist check shared by capability validation and bare
+// execution.
 func HiddenRuleIRIs(catalog *ontologymodel.CapabilityCatalog) map[string]bool {
 	hidden := map[string]bool{}
 	if catalog == nil {
@@ -245,7 +246,8 @@ func HiddenRuleIRIs(catalog *ontologymodel.CapabilityCatalog) map[string]bool {
 	}
 	for _, entry := range catalog.AppliedRules {
 		switch entry.Type {
-		case string(rulemodel.RuleTypeHideProjection), string(rulemodel.RuleTypeHidePath), string(rulemodel.RuleTypeHideCapability):
+		case string(rulemodel.RuleTypeHideProjection), string(rulemodel.RuleTypeHidePath), string(rulemodel.RuleTypeHideCapability),
+			string(rulemodel.RuleTypeRejectPath):
 			for _, uri := range entry.Affected {
 				hidden[uri] = true
 			}

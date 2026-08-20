@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -31,7 +32,8 @@ func ApplyRules(catalog *ontologymodel.CapabilityCatalog, rules []model.Rule) *o
 
 	affected := make(map[int][]string, len(active))
 
-	// Phase 1: extension rules (add_projection, add_path, override_constraint).
+	// Phase 1: extension rules (add_projection, add_path, override_constraint,
+	// allow_path).
 	for index, rule := range active {
 		switch rule.Type {
 		case model.RuleTypeAddProjection:
@@ -40,11 +42,13 @@ func ApplyRules(catalog *ontologymodel.CapabilityCatalog, rules []model.Rule) *o
 			affected[index] = applyAddPath(enhanced, rule)
 		case model.RuleTypeOverrideConstraint:
 			affected[index] = applyOverrideConstraint(enhanced, rule)
+		case model.RuleTypeAllowPath:
+			affected[index] = applyAllowPath(enhanced, rule)
 		}
 	}
 
-	// Phase 2: narrowing rules (hide_*, forbid_filter, inject_filter). These
-	// are the final word and cannot be undone by phase 1.
+	// Phase 2: narrowing rules (hide_*, reject_path, forbid_filter,
+	// inject_filter). These are the final word and cannot be undone by phase 1.
 	for index, rule := range active {
 		switch rule.Type {
 		case model.RuleTypeHideCapability:
@@ -53,6 +57,8 @@ func ApplyRules(catalog *ontologymodel.CapabilityCatalog, rules []model.Rule) *o
 			affected[index] = applyHideProjection(enhanced, rule)
 		case model.RuleTypeHidePath:
 			affected[index] = applyHidePath(enhanced, rule)
+		case model.RuleTypeRejectPath:
+			affected[index] = applyRejectPath(enhanced, rule)
 		case model.RuleTypeForbidFilter:
 			affected[index] = applyForbidFilter(enhanced, rule)
 		case model.RuleTypeInjectFilter:
@@ -61,12 +67,19 @@ func ApplyRules(catalog *ontologymodel.CapabilityCatalog, rules []model.Rule) *o
 	}
 
 	for index, rule := range active {
-		enhanced.AppliedRules = append(enhanced.AppliedRules, ontologymodel.AppliedRuleEntry{
+		entry := ontologymodel.AppliedRuleEntry{
 			RuleID:   rule.ID,
 			RuleName: rule.Name,
 			Type:     string(rule.Type),
 			Affected: affected[index],
-		})
+		}
+		if rule.Type == model.RuleTypeAllowPath {
+			entry.Detail = allowPathEvidence(rule.Config)
+		}
+		if rule.Type == model.RuleTypeRejectPath {
+			entry.Detail = rejectPathDetail(rule.Config)
+		}
+		enhanced.AppliedRules = append(enhanced.AppliedRules, entry)
 	}
 	return enhanced
 }
@@ -174,6 +187,57 @@ func applyHidePath(catalog *ontologymodel.CapabilityCatalog, rule model.Rule) []
 	return affected
 }
 
+// applyRejectPath removes query paths whose predicate URI is in TargetIRIs or
+// whose ID is in TargetIDs, and drops the removed IDs from every capability's
+// QueryPathIDs. Its execution effect is identical to applyHidePath (including
+// compile-time verified paths: a review rejection means "do not use"), the
+// difference is semantic: hide_path hides an otherwise usable path for
+// business reasons, while reject_path records that a review denied the path
+// itself (e.g. a redundant path produced by the mapping, whose proper fix is
+// cleaning the mapping/ontology). It returns the rejected predicate URIs,
+// which feed the same fail-closed blacklist as hide-type rules. The blacklist
+// is predicate-granular, so a predicate is only reported when no remaining
+// path still uses it; otherwise blacklisting it would take down the legit
+// paths sharing the predicate with the rejected one.
+func applyRejectPath(catalog *ontologymodel.CapabilityCatalog, rule model.Rule) []string {
+	removedIDs := map[string]bool{}
+	rejectedPredicates := []string{}
+	kept := catalog.QueryPaths[:0]
+	for _, path := range catalog.QueryPaths {
+		if containsString(rule.TargetIRIs, path.PredicateURI) || containsString(rule.TargetIDs, path.ID) {
+			removedIDs[path.ID] = true
+			rejectedPredicates = appendUnique(rejectedPredicates, path.PredicateURI)
+			continue
+		}
+		kept = append(kept, path)
+	}
+	catalog.QueryPaths = kept
+	if len(removedIDs) == 0 {
+		return nil
+	}
+	remainingPredicates := map[string]bool{}
+	for _, path := range catalog.QueryPaths {
+		remainingPredicates[path.PredicateURI] = true
+	}
+	affected := []string{}
+	for _, predicate := range rejectedPredicates {
+		if !remainingPredicates[predicate] {
+			affected = append(affected, predicate)
+		}
+	}
+	for index := range catalog.Capabilities {
+		capability := &catalog.Capabilities[index]
+		keptIDs := capability.QueryPathIDs[:0]
+		for _, id := range capability.QueryPathIDs {
+			if !removedIDs[id] {
+				keptIDs = append(keptIDs, id)
+			}
+		}
+		capability.QueryPathIDs = keptIDs
+	}
+	return affected
+}
+
 // applyForbidFilter sets Filterable=false and FilterDisabledReason on
 // projections whose predicate URI is in TargetIRIs. Config key "reason"
 // carries the human-readable cause. It returns the affected predicate URIs.
@@ -199,13 +263,15 @@ func applyForbidFilter(catalog *ontologymodel.CapabilityCatalog, rule model.Rule
 
 // applyInjectFilter appends the config "projection_uri" to the
 // RequiredFilters of capabilities whose class URI is in TargetIRIs or whose
-// ID is in TargetIDs. Config keys "operator" and "value" describe the
-// intended filter and are consumed at query render time.
+// ID is in TargetIDs. Config keys "operator" and "description" describe the
+// intended filter semantics and are rendered into prompt hints at query time.
 func applyInjectFilter(catalog *ontologymodel.CapabilityCatalog, rule model.Rule) []string {
 	projectionURI := configString(rule.Config, "projection_uri")
 	if projectionURI == "" {
 		return nil
 	}
+	operator := configString(rule.Config, "operator")
+	description := configString(rule.Config, "description")
 	affected := []string{}
 	for index := range catalog.Capabilities {
 		capability := &catalog.Capabilities[index]
@@ -214,6 +280,15 @@ func applyInjectFilter(catalog *ontologymodel.CapabilityCatalog, rule model.Rule
 		}
 		if !containsString(capability.RequiredFilters, projectionURI) {
 			capability.RequiredFilters = append(capability.RequiredFilters, projectionURI)
+		}
+		if operator != "" {
+			if capability.FilterConstraints == nil {
+				capability.FilterConstraints = map[string]ontologymodel.FilterConstraint{}
+			}
+			capability.FilterConstraints[projectionURI] = ontologymodel.FilterConstraint{
+				Operator:    operator,
+				Description: description,
+			}
 		}
 		affected = appendUnique(affected, projectionURI)
 	}
@@ -327,6 +402,79 @@ func applyOverrideConstraint(catalog *ontologymodel.CapabilityCatalog, rule mode
 		}
 	}
 	return nil
+}
+
+// applyAllowPath marks query paths matched by TargetIDs (path ID) or
+// TargetIRIs (predicate URI) as verified: the path failed compile-time
+// ontology/mapping verification but was validated by actually executing it.
+// The DataStatus of capabilities linking an allowed path is stamped
+// "runtime_verified". It returns the allowed path IDs. As an extension rule
+// it runs in phase 1, so a hide_path rule (phase 2) always wins over
+// allow_path for the same path.
+func applyAllowPath(catalog *ontologymodel.CapabilityCatalog, rule model.Rule) []string {
+	allowedIDs := map[string]bool{}
+	affected := []string{}
+	for index := range catalog.QueryPaths {
+		path := &catalog.QueryPaths[index]
+		if !containsString(rule.TargetIDs, path.ID) && !containsString(rule.TargetIRIs, path.PredicateURI) {
+			continue
+		}
+		path.Verified = true
+		allowedIDs[path.ID] = true
+		affected = appendUnique(affected, path.ID)
+	}
+	if len(allowedIDs) == 0 {
+		return affected
+	}
+	for index := range catalog.Capabilities {
+		capability := &catalog.Capabilities[index]
+		for _, id := range capability.QueryPathIDs {
+			if allowedIDs[id] {
+				capability.Verification.DataStatus = "runtime_verified"
+				break
+			}
+		}
+	}
+	return affected
+}
+
+// allowPathEvidence renders the optional config "evidence" object (free-form
+// fields like verified_at, method, sample_query, row_count) into a compact
+// "key=value" summary for the audit entry and LLM guidance. The content is
+// not validated; an absent or empty evidence yields an empty string.
+func allowPathEvidence(config map[string]any) string {
+	evidence, ok := config["evidence"].(map[string]any)
+	if !ok || len(evidence) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(evidence))
+	for key := range evidence {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%v", key, evidence[key]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// rejectPathDetail renders the review record of a reject_path rule for the
+// audit entry and LLM guidance: config "reason" (flagged as 未填写原因 when
+// absent), plus the optional "reviewed_at" and "suggested_fix" fields.
+func rejectPathDetail(config map[string]any) string {
+	reason := configString(config, "reason")
+	if reason == "" {
+		reason = "未填写原因"
+	}
+	detail := "拒绝原因：" + reason
+	if reviewedAt := configString(config, "reviewed_at"); reviewedAt != "" {
+		detail += "；评审时间：" + reviewedAt
+	}
+	if fix := configString(config, "suggested_fix"); fix != "" {
+		detail += "；修复建议：" + fix
+	}
+	return detail
 }
 
 // ruleScopedID builds a deterministic ID from the rule identity and the given

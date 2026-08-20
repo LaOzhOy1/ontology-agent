@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -578,5 +579,202 @@ func TestEnhanceCatalogAppliesRules(t *testing.T) {
 	// original untouched
 	if len(catalog.Capabilities[0].Projections) != 2 {
 		t.Fatal("EnhanceCatalog mutated the original catalog")
+	}
+}
+
+// unverifiedCatalog returns the test catalog with the existing path flipped
+// to Verified=false, as the compiler would emit for a path whose ontology or
+// mapping declaration does not match.
+func unverifiedCatalog() *ontologymodel.CapabilityCatalog {
+	catalog := testCatalog()
+	catalog.QueryPaths[0].Verified = false
+	return catalog
+}
+
+func TestAllowPath(t *testing.T) {
+	rule := activeRule(model.RuleTypeAllowPath, 10, nil, map[string]any{
+		"evidence": map[string]any{
+			"method":      "sparql_execute",
+			"row_count":   128,
+			"verified_at": "2026-08-01T10:00:00Z",
+		},
+	})
+	rule.TargetIDs = []string{existingPathID}
+	enhanced := ApplyRules(unverifiedCatalog(), []model.Rule{rule})
+	if !enhanced.QueryPaths[0].Verified {
+		t.Fatal("expected path verified overridden to true")
+	}
+	if got := findCapability(enhanced, employeeCapID).Verification.DataStatus; got != "runtime_verified" {
+		t.Fatalf("expected employee data_status runtime_verified, got %q", got)
+	}
+	if got := findCapability(enhanced, enterpriseCapID).Verification.DataStatus; got != "" {
+		t.Fatalf("expected enterprise data_status unchanged, got %q", got)
+	}
+	entry := enhanced.AppliedRules[0]
+	if got := entry.Affected; !reflect.DeepEqual(got, []string{existingPathID}) {
+		t.Fatalf("expected affected [%s], got %v", existingPathID, got)
+	}
+	for _, want := range []string{"method=sparql_execute", "row_count=128", "verified_at=2026-08-01T10:00:00Z"} {
+		if !strings.Contains(entry.Detail, want) {
+			t.Fatalf("expected detail to contain %q, got %q", want, entry.Detail)
+		}
+	}
+}
+
+func TestAllowPathByPredicateURI(t *testing.T) {
+	enhanced := ApplyRules(unverifiedCatalog(), []model.Rule{
+		activeRule(model.RuleTypeAllowPath, 10, []string{predWorksFor}, nil),
+	})
+	if !enhanced.QueryPaths[0].Verified {
+		t.Fatal("expected path verified overridden to true")
+	}
+	if got := findCapability(enhanced, employeeCapID).Verification.DataStatus; got != "runtime_verified" {
+		t.Fatalf("expected employee data_status runtime_verified, got %q", got)
+	}
+	if got := enhanced.AppliedRules[0].Detail; got != "" {
+		t.Fatalf("expected empty detail without evidence, got %q", got)
+	}
+}
+
+func TestAllowPathNoTarget(t *testing.T) {
+	catalog := unverifiedCatalog()
+	enhanced := ApplyRules(catalog, []model.Rule{
+		activeRule(model.RuleTypeAllowPath, 10, []string{testNS + "missing"}, nil),
+	})
+	if enhanced.QueryPaths[0].Verified {
+		t.Fatal("expected path unchanged for unknown target")
+	}
+	for _, capability := range enhanced.Capabilities {
+		if capability.Verification.DataStatus != "" {
+			t.Fatalf("expected data_status unchanged in %s, got %q", capability.ID, capability.Verification.DataStatus)
+		}
+	}
+	if got := enhanced.AppliedRules[0].Affected; len(got) != 0 {
+		t.Fatalf("expected empty affected, got %v", got)
+	}
+}
+
+func TestNarrowingBeatsExtensionAllowPath(t *testing.T) {
+	allow := activeRule(model.RuleTypeAllowPath, 100, []string{predWorksFor}, nil)
+	hide := activeRule(model.RuleTypeHidePath, 1, []string{predWorksFor}, nil)
+
+	// hide wins even though its priority number is lower than allow's.
+	for _, rules := range [][]model.Rule{{allow, hide}, {hide, allow}} {
+		enhanced := ApplyRules(unverifiedCatalog(), rules)
+		if len(enhanced.QueryPaths) != 0 {
+			t.Fatalf("expected worksFor path hidden, got %+v", enhanced.QueryPaths)
+		}
+		if got := findCapability(enhanced, employeeCapID).QueryPathIDs; len(got) != 0 {
+			t.Fatalf("expected no path IDs on employee, got %v", got)
+		}
+	}
+}
+
+func TestRejectPath(t *testing.T) {
+	// The existing path is compile-time verified; a review rejection must
+	// still remove it.
+	rule := activeRule(model.RuleTypeRejectPath, 10, []string{predWorksFor}, map[string]any{
+		"reason":        "映射冗余产生的重复路径",
+		"reviewed_at":   "2026-08-20T10:00:00Z",
+		"suggested_fix": "清理 R2RML 中重复的 parentTriplesMap",
+	})
+	enhanced := ApplyRules(testCatalog(), []model.Rule{rule})
+	if len(enhanced.QueryPaths) != 0 {
+		t.Fatalf("expected worksFor path rejected, got %+v", enhanced.QueryPaths)
+	}
+	if got := findCapability(enhanced, employeeCapID).QueryPathIDs; len(got) != 0 {
+		t.Fatalf("expected path ID removed from capability, got %v", got)
+	}
+	entry := enhanced.AppliedRules[0]
+	// Affected holds predicate URIs, feeding the same fail-closed blacklist
+	// as hide-type rules.
+	if got := entry.Affected; !reflect.DeepEqual(got, []string{predWorksFor}) {
+		t.Fatalf("expected affected [%s], got %v", predWorksFor, got)
+	}
+	for _, want := range []string{"拒绝原因：映射冗余产生的重复路径", "评审时间：2026-08-20T10:00:00Z", "修复建议：清理 R2RML 中重复的 parentTriplesMap"} {
+		if !strings.Contains(entry.Detail, want) {
+			t.Fatalf("expected detail to contain %q, got %q", want, entry.Detail)
+		}
+	}
+}
+
+func TestRejectPathMissingReason(t *testing.T) {
+	rule := activeRule(model.RuleTypeRejectPath, 10, nil, nil)
+	rule.TargetIDs = []string{existingPathID}
+	enhanced := ApplyRules(testCatalog(), []model.Rule{rule})
+	if len(enhanced.QueryPaths) != 0 {
+		t.Fatalf("expected path rejected by target ID, got %+v", enhanced.QueryPaths)
+	}
+	if got := enhanced.AppliedRules[0].Detail; !strings.Contains(got, "未填写原因") {
+		t.Fatalf("expected detail to flag missing reason, got %q", got)
+	}
+}
+
+func TestRejectPathNoTarget(t *testing.T) {
+	catalog := testCatalog()
+	enhanced := ApplyRules(catalog, []model.Rule{
+		activeRule(model.RuleTypeRejectPath, 10, []string{testNS + "missing"}, map[string]any{"reason": "x"}),
+	})
+	if len(enhanced.QueryPaths) != 1 {
+		t.Fatalf("expected 1 query path, got %d", len(enhanced.QueryPaths))
+	}
+	if got := enhanced.AppliedRules[0].Affected; len(got) != 0 {
+		t.Fatalf("expected empty affected, got %v", got)
+	}
+}
+
+func TestRejectBeatsAllowPath(t *testing.T) {
+	allow := activeRule(model.RuleTypeAllowPath, 100, []string{predWorksFor}, nil)
+	reject := activeRule(model.RuleTypeRejectPath, 1, []string{predWorksFor}, map[string]any{"reason": "评审拒绝"})
+
+	// reject wins even though its priority number is lower than allow's.
+	for _, rules := range [][]model.Rule{{allow, reject}, {reject, allow}} {
+		enhanced := ApplyRules(unverifiedCatalog(), rules)
+		if len(enhanced.QueryPaths) != 0 {
+			t.Fatalf("expected worksFor path rejected, got %+v", enhanced.QueryPaths)
+		}
+		if got := findCapability(enhanced, employeeCapID).QueryPathIDs; len(got) != 0 {
+			t.Fatalf("expected no path IDs on employee, got %v", got)
+		}
+	}
+}
+
+func TestRejectPathSharedPredicate(t *testing.T) {
+	// A rejected duplicate path shares its predicate with a verified legit
+	// path: the path is removed but the predicate must stay out of the
+	// fail-closed blacklist, or the legit path would be rejected too.
+	catalog := testCatalog()
+	catalog.QueryPaths = append(catalog.QueryPaths, ontologymodel.QueryPath{
+		ID:           "path:duplicate",
+		PredicateURI: predWorksFor,
+		FromClassURI: classEnterprise,
+		ToClassURI:   classEmployee,
+		Verified:     false,
+	})
+	rule := activeRule(model.RuleTypeRejectPath, 10, nil, map[string]any{"reason": "映射冗余产生的重复路径"})
+	rule.TargetIDs = []string{"path:duplicate"}
+	enhanced := ApplyRules(catalog, []model.Rule{rule})
+	if len(enhanced.QueryPaths) != 1 || enhanced.QueryPaths[0].ID != existingPathID {
+		t.Fatalf("expected only the verified path kept, got %+v", enhanced.QueryPaths)
+	}
+	entry := enhanced.AppliedRules[0]
+	if got := entry.Affected; len(got) != 0 {
+		t.Fatalf("expected shared predicate kept out of affected, got %v", got)
+	}
+	if !strings.Contains(entry.Detail, "拒绝原因：映射冗余产生的重复路径") {
+		t.Fatalf("expected detail to carry the reason, got %q", entry.Detail)
+	}
+}
+
+func TestRejectPathExclusivePredicate(t *testing.T) {
+	// The predicate is used only by the rejected path, so it enters the
+	// blacklist (original behavior).
+	rule := activeRule(model.RuleTypeRejectPath, 10, []string{predWorksFor}, map[string]any{"reason": "评审拒绝"})
+	enhanced := ApplyRules(testCatalog(), []model.Rule{rule})
+	if len(enhanced.QueryPaths) != 0 {
+		t.Fatalf("expected worksFor path rejected, got %+v", enhanced.QueryPaths)
+	}
+	if got := enhanced.AppliedRules[0].Affected; !reflect.DeepEqual(got, []string{predWorksFor}) {
+		t.Fatalf("expected affected [%s], got %v", predWorksFor, got)
 	}
 }

@@ -187,6 +187,32 @@ func TestCreateRule(t *testing.T) {
 	}
 }
 
+func TestCreateAllowPathRule(t *testing.T) {
+	handler, _ := newTestHandler()
+	body := `{"name":"放行 hasPart 路径","type":"allow_path","target_ids":["path:employee_works_for"],"config":{"evidence":{"method":"sparql_execute","row_count":128}}}`
+	response := doRequest(t, handler, http.MethodPost, "/rules", body)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	rule, ok := decodeBody(t, response)["rule"].(map[string]any)
+	if !ok || rule["type"] != "allow_path" || rule["status"] != "active" {
+		t.Fatalf("rule = %s", response.Body.String())
+	}
+}
+
+func TestCreateRejectPathRule(t *testing.T) {
+	handler, _ := newTestHandler()
+	body := `{"name":"评审拒绝 has_branch 路径","type":"reject_path","target_ids":["path:branch"],"config":{"reason":"映射冗余产生的重复路径","suggested_fix":"清理 R2RML 映射"}}`
+	response := doRequest(t, handler, http.MethodPost, "/rules", body)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	rule, ok := decodeBody(t, response)["rule"].(map[string]any)
+	if !ok || rule["type"] != "reject_path" || rule["status"] != "active" {
+		t.Fatalf("rule = %s", response.Body.String())
+	}
+}
+
 type stubCatalogInvalidator struct {
 	calls int
 }

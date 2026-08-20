@@ -13,6 +13,7 @@ const (
 	RuleTypeHideCapability RuleType = "hide_capability"
 	RuleTypeHideProjection RuleType = "hide_projection"
 	RuleTypeHidePath       RuleType = "hide_path"
+	RuleTypeRejectPath     RuleType = "reject_path"
 	RuleTypeForbidFilter   RuleType = "forbid_filter"
 	RuleTypeInjectFilter   RuleType = "inject_filter"
 )
@@ -23,6 +24,7 @@ const (
 	RuleTypeAddProjection      RuleType = "add_projection"
 	RuleTypeAddPath            RuleType = "add_path"
 	RuleTypeOverrideConstraint RuleType = "override_constraint"
+	RuleTypeAllowPath          RuleType = "allow_path"
 )
 
 // RuleStatus indicates whether a rule currently takes effect.
