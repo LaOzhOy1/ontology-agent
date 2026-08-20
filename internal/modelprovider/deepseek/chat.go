@@ -91,7 +91,7 @@ func (a *Adapter) Invoke(ctx context.Context, request dto.InvokeRequest) (*dto.R
 		payload.ReasoningEffort = "high"
 	}
 
-	response, err := a.doChat(ctx, payload, request.OnTextDelta)
+	response, err := a.doChat(ctx, payload, request.OnTextDelta, request.OnThinkDelta)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +124,7 @@ func (a *Adapter) doChat(
 	ctx context.Context,
 	payload openAIChatRequest,
 	onTextDelta dto.TextDeltaHandler,
+	onThinkDelta dto.ThinkDeltaHandler,
 ) (*openAIChatResponse, error) {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -160,11 +161,14 @@ func (a *Adapter) doChat(
 		if onTextDelta != nil && len(result.Choices) > 0 && result.Choices[0].Message.Content != "" {
 			onTextDelta(result.Choices[0].Message.Content)
 		}
+		if onThinkDelta != nil && len(result.Choices) > 0 && result.Choices[0].Message.ReasoningContent != "" {
+			onThinkDelta(result.Choices[0].Message.ReasoningContent)
+		}
 		return &result, nil
 	}
 	watchdog := newIdleWatchdogReader(response.Body, streamIdleTimeout)
 	defer watchdog.Stop()
-	return decodeOpenAIChatStream(watchdog, onTextDelta)
+	return decodeOpenAIChatStream(watchdog, onTextDelta, onThinkDelta)
 }
 
 // errStreamIdleTimeout is returned by idleWatchdogReader reads after the
@@ -277,7 +281,7 @@ func decodeDeepSeekHTTPError(response *http.Response) error {
 	return fmt.Errorf("deepseek request failed with status %d", response.StatusCode)
 }
 
-func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) (*openAIChatResponse, error) {
+func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler, onThinkDelta dto.ThinkDeltaHandler) (*openAIChatResponse, error) {
 	var content strings.Builder
 	var reasoning strings.Builder
 	finishReason := ""
@@ -323,6 +327,9 @@ func decodeOpenAIChatStream(reader io.Reader, onTextDelta dto.TextDeltaHandler) 
 			}
 			if choice.Delta.ReasoningContent != "" {
 				reasoning.WriteString(choice.Delta.ReasoningContent)
+				if onThinkDelta != nil {
+					onThinkDelta(choice.Delta.ReasoningContent)
+				}
 			}
 			if choice.Delta.Content != "" {
 				content.WriteString(choice.Delta.Content)

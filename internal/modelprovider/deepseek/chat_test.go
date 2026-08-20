@@ -57,6 +57,40 @@ func TestDeepSeekAdapterStreamsTextDeltas(t *testing.T) {
 	}
 }
 
+func TestDeepSeekAdapterStreamsThinkDeltas(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		for _, data := range []string{
+			`{"choices":[{"delta":{"role":"assistant","reasoning_content":"let me "}}]}`,
+			`{"choices":[{"delta":{"reasoning_content":"think"}}]}`,
+			`{"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]}`,
+		} {
+			_, _ = w.Write([]byte("data: " + data + "\n\n"))
+			flusher.Flush()
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+
+	adapter := newTestAdapter(t, server)
+	thinkDeltas := []string{}
+	response, err := adapter.Invoke(context.Background(), dto.InvokeRequest{
+		Config:       dto.AgentConfig{Provider: "deepseek", ModelID: "deepseek-chat"},
+		Messages:     []dto.Message{{Role: "user", Content: "hi"}},
+		OnThinkDelta: func(delta string) { thinkDeltas = append(thinkDeltas, delta) },
+	})
+	if err != nil {
+		t.Fatalf("Invoke returned error: %v", err)
+	}
+	if response.Text != "answer" || response.Think != "let me think" {
+		t.Fatalf("response = %#v, want text=answer think='let me think'", response)
+	}
+	if !reflect.DeepEqual(thinkDeltas, []string{"let me ", "think"}) {
+		t.Fatalf("think deltas = %#v", thinkDeltas)
+	}
+}
+
 func TestDeepSeekAdapterCapturesReasoningAndFinishReason(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -500,7 +534,7 @@ func TestDecodeOpenAIChatStreamReportsIdleTimeout(t *testing.T) {
 	watchdog := newIdleWatchdogReader(reader, 80*time.Millisecond)
 	defer watchdog.Stop()
 
-	_, err := decodeOpenAIChatStream(watchdog, nil)
+	_, err := decodeOpenAIChatStream(watchdog, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "stream considered dead") {
 		t.Fatalf("decode error = %v, want idle-timeout message", err)
 	}

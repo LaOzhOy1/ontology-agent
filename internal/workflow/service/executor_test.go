@@ -195,6 +195,38 @@ func TestRunStreamsTextResetWithoutPersistingIt(t *testing.T) {
 	}
 }
 
+func TestRunStreamsTransientThinkDeltasWithoutPersistingThem(t *testing.T) {
+	dslReader := staticDSLReader{definition: validWorkflowDefinition()}
+	agentRunner := &recordingAgentRunner{responseText: "hello", thinkDeltas: []string{"let me ", "think"}}
+	sink := &recordingEventSink{}
+	service := NewWithConfig(dslReader, agentRunner, nil, 4, sink)
+
+	events, err := service.Run(context.Background(), "demo-agent", workflowdto.RunRequest{Input: "hi"})
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+	collected := collectEvents(events)
+	streamed := []observabilitymodel.Event{}
+	for _, event := range collected {
+		if event.Type == "think_delta" {
+			streamed = append(streamed, event)
+		}
+	}
+	if len(streamed) != 2 || streamed[0].Delta != "let me " || streamed[1].Delta != "think" {
+		t.Fatalf("think_delta events = %#v", streamed)
+	}
+	for _, event := range streamed {
+		if event.NodeID != "agent" || event.Status != observabilitymodel.EventStatusStreaming {
+			t.Fatalf("think_delta event = %#v", event)
+		}
+	}
+	for _, event := range sink.events {
+		if event.Type == "think_delta" {
+			t.Fatal("transient think_delta was written to the observability sink")
+		}
+	}
+}
+
 func TestCancelledRunDoesNotBlockWithoutAnEventConsumer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan observabilitymodel.Event)
@@ -807,6 +839,7 @@ type recordingAgentRunner struct {
 	responseFormats   []*agentrundto.ResponseFormat
 	lastResumeRequest agentrundto.ResumeAgentRequest
 	deltas            []string
+	thinkDeltas       []string
 	resetBeforeDeltas bool
 	todos             []agentrundto.TodoItem
 	suspension        *agentrundto.Suspension
@@ -851,6 +884,11 @@ func (r *recordingAgentRunner) RunAgent(
 			request.OnTextDelta(delta)
 		}
 	}
+	for _, delta := range r.thinkDeltas {
+		if request.OnThinkDelta != nil {
+			request.OnThinkDelta(delta)
+		}
+	}
 	if len(r.todos) > 0 && request.OnTodoUpdate != nil {
 		request.OnTodoUpdate(r.todos)
 	}
@@ -872,6 +910,11 @@ func (r *recordingAgentRunner) ResumeAgent(
 	for _, delta := range r.deltas {
 		if request.OnTextDelta != nil {
 			request.OnTextDelta(delta)
+		}
+	}
+	for _, delta := range r.thinkDeltas {
+		if request.OnThinkDelta != nil {
+			request.OnThinkDelta(delta)
 		}
 	}
 	if len(r.todos) > 0 && request.OnTodoUpdate != nil {

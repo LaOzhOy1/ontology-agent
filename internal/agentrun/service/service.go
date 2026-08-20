@@ -127,6 +127,7 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 		request.ToolRuntime.OntologyBinding,
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
+		request.OnThinkDelta,
 		request.OnTodoUpdate, nil,
 	)
 	if err != nil {
@@ -171,6 +172,7 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 		request.ToolRuntime.OntologyBinding,
 		request.ResponseFormat,
 		request.OnTextDelta, request.OnTextReset,
+		request.OnThinkDelta,
 		request.OnTodoUpdate, request.Todos,
 	)
 	if err != nil {
@@ -252,6 +254,7 @@ func (s *Service) runToolLoop(
 	responseFormat *dto.ResponseFormat,
 	onTextDelta dto.TextDeltaHandler,
 	onTextReset dto.TextResetHandler,
+	onThinkDelta dto.ThinkDeltaHandler,
 	onTodoUpdate dto.TodoUpdateHandler,
 	initialTodos []dto.TodoItem,
 ) (*dto.RunAgentResponse, error) {
@@ -272,6 +275,7 @@ func (s *Service) runToolLoop(
 			Tools:          tools,
 			ResponseFormat: responseFormatForRound(responseFormat, tools),
 			OnTextDelta:    onTextDelta,
+			OnThinkDelta:   onThinkDelta,
 		})
 		if err != nil {
 			return nil, err

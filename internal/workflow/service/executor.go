@@ -565,6 +565,7 @@ func (s *Service) resumeGraph(
 		Todos:        fromSnapshotTodos(snapshot.Todos),
 		OnTextDelta:  s.textDeltaEmitter(ctx, run, node, events),
 		OnTextReset:  s.textResetEmitter(ctx, run, node, events),
+		OnThinkDelta: s.thinkDeltaEmitter(ctx, run, node, events),
 		OnTodoUpdate: s.todoUpdateEmitter(ctx, run, node, events),
 	})
 	if err != nil {
@@ -846,6 +847,7 @@ func (s *Service) runNode(
 			ToolRuntime:  run.toolRuntime,
 			OnTextDelta:  s.textDeltaEmitter(ctx, run, node, events),
 			OnTextReset:  s.textResetEmitter(ctx, run, node, events),
+			OnThinkDelta: s.thinkDeltaEmitter(ctx, run, node, events),
 			OnTodoUpdate: s.todoUpdateEmitter(ctx, run, node, events),
 		})
 		if err != nil {
@@ -1822,6 +1824,32 @@ func (s *Service) textResetEmitter(
 			Type: "text_reset", RunID: run.runID, AgentID: run.agentID,
 			NodeID: node.ID, NodeType: string(node.Type),
 			Status: observabilitymodel.EventStatusStreaming, Timestamp: time.Now().UTC(),
+		}
+		select {
+		case events <- event:
+		case <-ctx.Done():
+		}
+	}
+}
+
+// thinkDeltaEmitter converts provider reasoning fragments into transient
+// workflow events. Like text deltas, they are intentionally not written to
+// the observability store: the completed node event keeps the durable think
+// output.
+func (s *Service) thinkDeltaEmitter(
+	ctx context.Context,
+	run graphRun,
+	node agentdsldto.Node,
+	events chan<- observabilitymodel.Event,
+) agentrundto.ThinkDeltaHandler {
+	return func(delta string) {
+		if delta == "" {
+			return
+		}
+		event := observabilitymodel.Event{
+			Type: "think_delta", RunID: run.runID, AgentID: run.agentID,
+			NodeID: node.ID, NodeType: string(node.Type),
+			Status: observabilitymodel.EventStatusStreaming, Timestamp: time.Now().UTC(), Delta: delta,
 		}
 		select {
 		case events <- event:

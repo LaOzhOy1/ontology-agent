@@ -102,6 +102,11 @@ type ToolCall struct {
 // in-process callback and is never serialized into a provider request.
 type TextDeltaHandler func(delta string)
 
+// ThinkDeltaHandler receives provider reasoning fragments as they arrive. Like
+// TextDeltaHandler it is an in-process callback and is never serialized into a
+// provider request.
+type ThinkDeltaHandler func(delta string)
+
 // TextResetHandler discards fragments from a model round that selected tools
 // before the next model round starts.
 type TextResetHandler func()
@@ -163,6 +168,7 @@ type RunAgentRequest struct {
 	ResponseFormat *ResponseFormat
 	OnTextDelta    TextDeltaHandler
 	OnTextReset    TextResetHandler
+	OnThinkDelta   ThinkDeltaHandler
 	OnTodoUpdate   TodoUpdateHandler
 }
 
@@ -199,6 +205,7 @@ type ResumeAgentRequest struct {
 	ResponseFormat *ResponseFormat
 	OnTextDelta    TextDeltaHandler
 	OnTextReset    TextResetHandler
+	OnThinkDelta   ThinkDeltaHandler
 	OnTodoUpdate   TodoUpdateHandler
 }
 
@@ -212,4 +219,5 @@ type InvokeRequest struct {
 	Tools          []ToolDefinition
 	ResponseFormat *ResponseFormat
 	OnTextDelta    TextDeltaHandler
+	OnThinkDelta   ThinkDeltaHandler
 }
