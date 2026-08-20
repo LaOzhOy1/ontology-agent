@@ -49,6 +49,9 @@ func (r *FileRepository) ListMessages(ctx context.Context, sessionID string) ([]
 
 	messages := []model.Message{}
 	scanner := bufio.NewScanner(file)
+	// Session payloads can exceed the 64KB default token limit (e.g. upstream
+	// agent outputs), so allow lines up to 8MB.
+	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
 		var message model.Message
 		if err := json.Unmarshal(scanner.Bytes(), &message); err != nil {
@@ -117,6 +120,9 @@ func (r *FileRepository) nextIDLocked() (int64, error) {
 
 	var lastID int64
 	scanner := bufio.NewScanner(file)
+	// Same 8MB line budget as ListMessages: one oversized line must not break
+	// appends for the whole store.
+	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
 		var message model.Message
 		if err := json.Unmarshal(scanner.Bytes(), &message); err != nil {

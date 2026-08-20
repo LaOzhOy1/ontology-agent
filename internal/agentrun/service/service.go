@@ -134,7 +134,7 @@ func (s *Service) RunAgent(ctx context.Context, request dto.RunAgentRequest) (*d
 	if response.Suspended {
 		return response, nil
 	}
-	if err := s.persistTurn(ctx, request.SessionID, request.Input, response.Text); err != nil {
+	if err := s.persistTurn(ctx, request.SessionID, request.Input, response.Text, request.Config.MemoryEnabled); err != nil {
 		return nil, err
 	}
 	return response, nil
@@ -178,7 +178,7 @@ func (s *Service) ResumeAgent(ctx context.Context, request dto.ResumeAgentReques
 	if response.Suspended {
 		return response, nil
 	}
-	if err := s.persistTurn(ctx, request.SessionID, request.Input, response.Text); err != nil {
+	if err := s.persistTurn(ctx, request.SessionID, request.Input, response.Text, request.Config.MemoryEnabled); err != nil {
 		return nil, err
 	}
 	return response, nil
@@ -551,8 +551,11 @@ func (s *Service) adapterFor(provider string) (Adapter, error) {
 	return adapter, nil
 }
 
+// buildMessages loads session history only when the agent node explicitly
+// opts into memory (MemoryEnabled). Memory used to default to on; it is now
+// opt-in, and MemoryConfigured no longer affects the behavior.
 func (s *Service) buildMessages(ctx context.Context, request dto.RunAgentRequest) ([]dto.Message, error) {
-	if (request.Config.MemoryConfigured && !request.Config.MemoryEnabled) || request.SessionID == "" || s.sessionMemory == nil {
+	if !request.Config.MemoryEnabled || request.SessionID == "" || s.sessionMemory == nil {
 		return []dto.Message{
 			{
 				Role:    sessionmodel.RoleUser,
@@ -586,8 +589,11 @@ func (s *Service) buildMessages(ctx context.Context, request dto.RunAgentRequest
 	return messages, nil
 }
 
-func (s *Service) persistTurn(ctx context.Context, sessionID string, input string, text string) error {
-	if sessionID == "" || s.sessionMemory == nil {
+// persistTurn appends the user input and assistant answer to session memory
+// only when the agent node explicitly opts into memory (MemoryEnabled). This
+// keeps large upstream payloads out of the session store by default.
+func (s *Service) persistTurn(ctx context.Context, sessionID string, input string, text string, memoryEnabled bool) error {
+	if !memoryEnabled || sessionID == "" || s.sessionMemory == nil {
 		return nil
 	}
 	if _, err := s.sessionMemory.AppendMessage(ctx, sessiondto.AppendMessageRequest{

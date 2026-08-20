@@ -2542,6 +2542,7 @@ function renderInspector() {
   els.configContent.append(renderAgentInputMappings(selected));
   els.configContent.append(renderAgentStructuredOutput(selected));
   els.configContent.append(renderAgentTodoToggle(selected));
+  els.configContent.append(renderAgentMemoryToggle(selected));
   els.configContent.append(renderModelConfigSection(selected));
   els.configContent.append(renderSkillBindings(selected));
   els.configContent.append(renderMCPBindings(selected));
@@ -4533,6 +4534,57 @@ function renderAgentTodoToggle(node) {
     renderInspector();
   });
   section.querySelector(".config-group-header").append(toggle);
+  return section;
+}
+
+function renderAgentMemoryToggle(node) {
+  node.config.memory_config ??= { configured: false, enabled: false, window_size: 6 };
+  const memory = node.config.memory_config;
+  const enabled = Boolean(memory.enabled);
+  const { section, body } = renderConfigGroup("inspector.memory", enabled ? "inspector.memoryActiveTitle" : "inspector.memoryEmptyShort");
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = `toggle-switch${enabled ? " on" : ""}`;
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(enabled));
+  toggle.setAttribute("aria-label", enabled ? t("inspector.disableMemory") : t("inspector.enableMemory"));
+  toggle.innerHTML = "<span></span>";
+  toggle.addEventListener("click", () => {
+    if (enabled) {
+      memory.enabled = false;
+    } else {
+      // Opt in: keep any previously chosen window_size, defaulting to 6.
+      memory.configured = true;
+      memory.enabled = true;
+      memory.window_size = Number.isInteger(memory.window_size) ? memory.window_size : 6;
+    }
+    markDirty();
+    renderInspector();
+  });
+  section.querySelector(".config-group-header").append(toggle);
+
+  if (!enabled) {
+    // Header-only card like the HITL/todo toggles: no body, no collapse chevron.
+    body.remove();
+    return section;
+  }
+
+  const field = document.createElement("div");
+  field.className = "field";
+  field.innerHTML = `<label>${t("inspector.memoryWindowSize")}</label>`;
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.max = "50";
+  input.value = memory.window_size;
+  input.addEventListener("change", () => {
+    const value = clamp(Number(input.value), 1, 50);
+    input.value = String(value);
+    memory.window_size = value;
+    markDirty();
+  });
+  field.append(input);
+  body.append(field);
   return section;
 }
 

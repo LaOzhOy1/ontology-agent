@@ -279,3 +279,42 @@ test("todo list defaults are normalized but not serialized", () => {
   assert.equal(serialized.agent_config.enable_todo_list, undefined);
   assert.equal(serialized.agent_config.chat_display, undefined);
 });
+
+test("agent memory_config survives the normalize/serialize round trip when configured", () => {
+  setModelProviders([]);
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: {
+      provider: "deepseek",
+      model_id: "deepseek-v4-flash",
+      memory_config: { configured: true, enabled: true, window_size: 10 },
+    },
+  });
+  assert.deepEqual(restored.memory_config, { configured: true, enabled: true, window_size: 10 });
+
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
+  assert.deepEqual(serialized.agent_config.memory_config, { configured: true, enabled: true, window_size: 10 });
+
+  const roundTripped = normalizeNodeConfig({ type: "agent", agent_config: serialized.agent_config });
+  assert.deepEqual(roundTripped.memory_config, { configured: true, enabled: true, window_size: 10 });
+});
+
+test("memory_config is normalized with defaults but serialized only when configured", () => {
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: { provider: "deepseek", model_id: "deepseek-v4-flash" },
+  });
+  assert.deepEqual(restored.memory_config, { configured: false, enabled: false, window_size: 6 });
+
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
+  assert.equal(serialized.agent_config.memory_config, undefined);
+
+  const disabled = toDslNode({
+    id: "agent",
+    type: "agent",
+    x: 0,
+    y: 0,
+    config: { ...restored, memory_config: { configured: true, enabled: false, window_size: 8 } },
+  });
+  assert.deepEqual(disabled.agent_config.memory_config, { configured: true, enabled: false, window_size: 8 });
+});

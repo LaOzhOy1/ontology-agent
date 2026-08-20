@@ -18,7 +18,11 @@ type AgentConfig struct {
 	MCPServerIDs     []string
 	MCPToolWhitelist []string
 	HITL             bool
-	MemoryEnabled    bool
+	// MemoryEnabled gates both history loading and turn persistence: session
+	// memory is opt-in and stays off unless the node explicitly enables it.
+	MemoryEnabled bool
+	// MemoryConfigured only records that the author opened the memory
+	// settings; it no longer affects runtime behavior.
 	MemoryConfigured bool
 	MemoryWindowSize int
 	RetryEnabled     bool

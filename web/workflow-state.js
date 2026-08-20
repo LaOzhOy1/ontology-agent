@@ -239,6 +239,13 @@ export function toDslNode(node) {
     if ((node.config.mcp_server_ids ?? []).length) config.mcp_server_ids = node.config.mcp_server_ids;
     if ((node.config.mcp_tool_whitelist ?? []).length) config.mcp_tool_whitelist = node.config.mcp_tool_whitelist;
     if (node.config.hitl) config.hitl = true;
+    if (node.config.memory_config?.configured) {
+      config.memory_config = {
+        configured: true,
+        enabled: Boolean(node.config.memory_config.enabled),
+        window_size: Number.isInteger(node.config.memory_config.window_size) ? node.config.memory_config.window_size : 6,
+      };
+    }
     if (node.config.enable_todo_list) config.enable_todo_list = true;
     if (node.config.chat_display?.think || node.config.chat_display?.todolist) {
       config.chat_display = {

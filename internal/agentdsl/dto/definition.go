@@ -214,6 +214,10 @@ type ChatDisplayConfig struct {
 	TodoList bool `json:"todolist"`
 }
 
+// MemoryConfig controls optional short-term session memory for one Agent
+// node. Memory is opt-in: history is only read and turns are only persisted
+// when Enabled is true. Configured records that the author opened the memory
+// settings and no longer affects runtime behavior.
 type MemoryConfig struct {
 	Configured bool `json:"configured,omitempty"`
 	Enabled    bool `json:"enabled,omitempty"`

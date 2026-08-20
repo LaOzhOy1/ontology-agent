@@ -39,8 +39,9 @@ func TestRunAgentReadsHistoryAndPersistsTurn(t *testing.T) {
 		SessionID: "session-a",
 		Input:     "second input",
 		Config: dto.AgentConfig{
-			Provider: "anthropic",
-			ModelID:  "claude-3-5-sonnet-latest",
+			Provider:      "anthropic",
+			ModelID:       "claude-3-5-sonnet-latest",
+			MemoryEnabled: true,
 		},
 	})
 	if err != nil {
@@ -61,6 +62,51 @@ func TestRunAgentReadsHistoryAndPersistsTurn(t *testing.T) {
 	}
 	if memory.appended[0].Role != sessionmodel.RoleUser || memory.appended[1].Role != sessionmodel.RoleAssistant {
 		t.Fatalf("appended roles = %#v, want user then assistant", memory.appended)
+	}
+}
+
+func TestRunAgentSkipsMemoryUnlessEnabled(t *testing.T) {
+	adapter := &recordingAdapter{responseText: "assistant answer"}
+	memory := &recordingSessionMemory{
+		messages: []sessiondto.Message{
+			{
+				ID:        1,
+				SessionID: "session-a",
+				Role:      sessionmodel.RoleUser,
+				Content:   "first input",
+				CreatedAt: time.Now().UTC(),
+			},
+		},
+	}
+	service := New(adapter, memory)
+
+	// MemoryConfigured alone must not turn memory on: the runtime only reads
+	// and writes session history when MemoryEnabled is explicitly true.
+	response, err := service.RunAgent(context.Background(), dto.RunAgentRequest{
+		RunID:     "run-a",
+		NodeID:    "agent",
+		SessionID: "session-a",
+		Input:     "second input",
+		Config: dto.AgentConfig{
+			Provider:         "anthropic",
+			ModelID:          "claude-3-5-sonnet-latest",
+			MemoryConfigured: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunAgent returned error: %v", err)
+	}
+	if response.Text != "assistant answer" {
+		t.Fatalf("response text = %q, want assistant answer", response.Text)
+	}
+	if memory.listCalls != 0 {
+		t.Fatalf("history reads = %d, want 0", memory.listCalls)
+	}
+	if len(adapter.lastRequest.Messages) != 1 || adapter.lastRequest.Messages[0].Content != "second input" {
+		t.Fatalf("messages = %#v, want only the current input", adapter.lastRequest.Messages)
+	}
+	if len(memory.appended) != 0 {
+		t.Fatalf("append count = %d, want 0", len(memory.appended))
 	}
 }
 
@@ -303,13 +349,15 @@ func (d *recordingSkillDispatcher) Dispatch(
 }
 
 type recordingSessionMemory struct {
-	messages []sessiondto.Message
-	appended []sessiondto.AppendMessageRequest
+	messages  []sessiondto.Message
+	appended  []sessiondto.AppendMessageRequest
+	listCalls int
 }
 
 func (m *recordingSessionMemory) ListMessages(ctx context.Context, sessionID string) ([]sessiondto.Message, error) {
 	_ = ctx
 	_ = sessionID
+	m.listCalls++
 	return m.messages, nil
 }
 
