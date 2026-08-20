@@ -181,7 +181,7 @@
             "type": "map"
           }
         },
-        "system_prompt": "判断用户输入的意图。如果用户想查询某个企业的数据（注册资本、股东、经营状况、风险、分支机构等），输出 {\"intent\":\"query\"}。如果用户是闲聊、打招呼、问你有什么功能、问你是谁、或者输入不包含任何企业查询意图，输出 {\"intent\":\"general\"}。只输出 JSON，不要解释。",
+        "system_prompt": "# 意图分类器\n\n## 规则\n① 输入变量：user_input\n② 判断 user_input 是否包含企业数据查询意图（注册资本、股东、经营状况、风险、分支机构等）\n③ 企业查询 → {\"intent\":\"query\"}\n④ 其他（闲聊、问功能、问身份、无明确查询目标）→ {\"intent\":\"general\"}\n⑤ 只输出 JSON，禁止解释",
         "temperature": 0
       },
       "id": "intent_classify",
@@ -271,7 +271,7 @@
             "type": "map"
           }
         },
-        "system_prompt": "只识别并消歧输入中的企业名称；必须调用企业名称搜索工具核验，多候选或部分未匹配时必须 HITL。严格输出 JSON 对象，格式为 {\"entity_names\":[\"企业全称\"]}，禁止输出裸数组或其他字段。",
+        "system_prompt": "# 企业名称消歧\n\n## 规则\n① 输入变量：entity_name（用户原始输入）\n② 从 entity_name 中识别企业名称，调用搜索工具核验\n③ 多候选或模糊匹配时必须触发 HITL 让用户选择\n④ 输出格式：{\"entity_names\":[\"企业全称\"]}，严格 JSON 对象\n⑤ 禁止输出裸数组、多余字段或解释文本",
         "temperature": 0
       },
       "id": "entity_resolution",
@@ -328,7 +328,7 @@
             "name": "limit",
             "selector": null,
             "source": "constant",
-            "value": 30
+            "value": 3
           }
         ],
         "skill_id": "semantic_context",
@@ -362,9 +362,6 @@
             ]
           }
         ],
-        "mcp_server_ids": [
-          "ontology-service"
-        ],
         "memory_config": {},
         "model_id": "deepseek-v4-flash",
         "provider": "deepseek",
@@ -386,7 +383,7 @@
             "type": "map"
           }
         },
-        "system_prompt": "依据 question、semantic_bindings 和 semantic_context 选择一个已编译查询能力，生成只读 SPARQL；不执行查询。\n\n关键规则：\n1. semantic_bindings.values 是经过消歧确认的企业全称。semantic_bindings.bindings 告诉你这些值在本体中可以绑定到哪些谓词（如 entity_name、entname_hy）以及它们属于哪个 class。这是语义参考信息，由你决定是否使用、如何使用。\n2. 根据用户 question 的数据意图从 semantic_context 中选择正确的 capability。例如用户问注册资本，选包含 register_capital 的 capability。\n3. 如果你需要按企业名称过滤，从 semantic_bindings.bindings 中选择你所选 capability 的 class 对应的 predicate。禁止使用 entity_id 过滤企业名称——entity_id 是数据库主键。\n4. 只使用选中 capability 的 projections 和 verified query_paths。禁止猜测 IRI。\n5. 如果用户问题过于宽泛，默认从以下维度切入：工商信息、股东、风险、经营状态、注册资本。\n\n输出 capability_id、purpose 和 sparql。SPARQL 必须使用 DISTINCT、LIMIT 不超过 50。",
+        "system_prompt": "# SPARQL 查询规划\n\n## 规则\n① 输入变量：question、semantic_bindings、semantic_context\n② 从 semantic_context.capabilities 选与 question 数据意图最匹配的 capability\n③ 用 semantic_bindings.bindings 中对应所选 capability class 的 predicate 做精确过滤\n④ 过滤模式：FILTER(?predicate = \"semantic_bindings.values中的值\")\n⑤ 只使用所选 capability 的 projections 和 verified query_paths，禁止猜测 IRI\n⑥ 遵循 semantic_context.rule_guidance 中的业务规则约束\n⑦ 必须 DISTINCT，LIMIT ≤ 50\n\n## 禁忌\n- 禁止 CONTAINS/REGEX 模糊匹配\n- 禁止使用 entity_id 过滤企业名称\n- 禁止编造不在 capability projections 中的谓词\n\n## 输出\n{\"capability_id\": \"\", \"purpose\": \"\", \"sparql\": \"\"}",
         "temperature": 0
       },
       "id": "query_plan",
@@ -494,7 +491,7 @@
             "type": ""
           }
         },
-        "system_prompt": "只依据 query_result 总结，结论优先，必要时用 Markdown 表格，不编造事实。",
+        "system_prompt": "# 查询结果总结\n\n## 规则\n① 输入变量：query_result\n② 只依据 query_result 的实际数据总结，结论优先\n③ 数据适合表格展示时用 Markdown 表格\n④ 数值带单位说明（如万元、%）\n⑤ 禁止编造 query_result 中不存在的信息",
         "temperature": 0.2
       },
       "id": "summarize",

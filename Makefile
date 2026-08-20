@@ -1,6 +1,8 @@
 .PHONY: run run-ontology run-all test build web check
 
 run:
+	export http_proxy=http://127.0.0.1:7892; \
+	export https_proxy=http://127.0.0.1:7892; \
 	go run ./cmd/api
 
 run-ontology:
@@ -8,6 +10,8 @@ run-ontology:
 
 run-all:
 	@trap 'kill 0' EXIT; \
+	export http_proxy=http://127.0.0.1:7892; \
+	export https_proxy=http://127.0.0.1:7892; \
 	go run ./cmd/ontology & \
 	sleep 2 && go run ./cmd/api & \
 	sleep 2 && cd web && python3 -m http.server 5173

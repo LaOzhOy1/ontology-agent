@@ -71,6 +71,11 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            - name: ONTOAGENT_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: ontofly-mysql
+                  key: dsn
             - name: ONTOAGENT_DEFINITION_STORE_PATH
               value: /data/ontofly/agent-definitions.json
             - name: ONTOAGENT_SESSION_STORE_PATH
