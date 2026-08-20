@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	ontologyservice "ontofly/internal/ontology/service"
 	"ontofly/internal/registration"
 	rulerepo "ontofly/internal/rule/repo"
+	ruleengine "ontofly/internal/rule/engine"
 	sessionhandler "ontofly/internal/session/handler"
 	sessionrepo "ontofly/internal/session/repo"
 	sessionservice "ontofly/internal/session/service"
@@ -43,6 +45,7 @@ import (
 	workflowhandler "ontofly/internal/workflow/handler"
 	workflowservice "ontofly/internal/workflow/service"
 	"ontofly/pkg/logger"
+	"ontofly/pkg/mysql"
 	"ontofly/pkg/postgres"
 )
 
@@ -76,6 +79,7 @@ type Config struct {
 	TraceStorePath              string                            `json:"trace_store_path"`
 	SnapshotStorePath           string                            `json:"snapshot_store_path"`
 	PostgresDSN                 string                            `json:"postgres_dsn"`
+	MySQLDSN                    string                            `json:"mysql_dsn"`
 	MaxParallelNodes            int                               `json:"max_parallel_nodes"`
 	MCPServers                  []agentrunservice.MCPServerConfig `json:"mcp_servers"`
 	SeedDSLExtraPaths           []string                          `json:"seed_dsl_paths"`
@@ -144,10 +148,28 @@ func main() {
 		os.Exit(1)
 	}
 
-	dslRepo := agentdslrepo.NewStoreRepository(config.DefinitionStorePath, config.SeedDSLPaths()...)
-	if err := dslRepo.Migrate(ctx); err != nil {
-		log.Error(ctx, "migrate agent definition store failed", "error", err)
-		os.Exit(1)
+	var dslRepo agentdslservice.DefinitionRepository
+	var mysqlDB *sql.DB
+	if config.MySQLDSN != "" {
+		var err error
+		mysqlDB, err = mysql.Open(ctx, config.MySQLDSN)
+		if err != nil {
+			log.Error(ctx, "open mysql failed", "error", err)
+			os.Exit(1)
+		}
+		mysqlDSLRepo := agentdslrepo.NewMySQLRepository(mysqlDB, config.SeedDSLPaths()...)
+		if err := mysqlDSLRepo.Migrate(ctx); err != nil {
+			log.Error(ctx, "migrate agent definition store (mysql) failed", "error", err)
+			os.Exit(1)
+		}
+		dslRepo = mysqlDSLRepo
+	} else {
+		fileRepo := agentdslrepo.NewStoreRepository(config.DefinitionStorePath, config.SeedDSLPaths()...)
+		if err := fileRepo.Migrate(ctx); err != nil {
+			log.Error(ctx, "migrate agent definition store failed", "error", err)
+			os.Exit(1)
+		}
+		dslRepo = fileRepo
 	}
 	dslService := agentdslservice.New(dslRepo, providerRegistry)
 	sessionRepo, err := buildSessionRepository(ctx, config, log)
@@ -190,7 +212,12 @@ func main() {
 		agentService.WithAdapter(provider.ID(), provider)
 	}
 	ontologyService, ontologyArtifacts := buildOntologyService(config)
-	ruleRepo := rulerepo.NewFileRepository(config.RuleStorePath)
+	var ruleRepo ruleengine.ActiveRuleLister
+	if mysqlDB != nil {
+		ruleRepo = rulerepo.NewMySQLRepository(mysqlDB)
+	} else {
+		ruleRepo = rulerepo.NewFileRepository(config.RuleStorePath)
+	}
 	snapshotRepo := agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
 	workflowService := workflowservice.NewWithConfig(
 		dslService,
@@ -212,11 +239,12 @@ func main() {
 	traceHandler := observabilityhandler.New(traceService, handlerAPIKey)
 	modelHandler := modelprovider.NewModelHandler(handlerAPIKey, providerRegistry)
 	uiCatalogHandler := uicatalog.NewHandler(handlerAPIKey, uiCatalog)
-	skillDebugHandler := skillhandler.New(skillService, handlerAPIKey)
+	skillDebugHandler := skillhandler.New(skillService, handlerAPIKey, mcpPool)
 	ontologyProxy, err := ontologyproxy.New(ontologyproxy.Config{
-		BaseURL: config.OntologyServiceBaseURL,
-		APIKey:  config.OntologyServiceAPIKey,
-		Timeout: time.Duration(config.OntologyServiceTimeoutMS) * time.Millisecond,
+		BaseURL:        config.OntologyServiceBaseURL,
+		APIKey:         config.OntologyServiceAPIKey,
+		Timeout:        time.Duration(config.OntologyServiceTimeoutMS) * time.Millisecond,
+		AllowAnonymous: !config.AlitaSenseEnabled,
 	})
 	if err != nil {
 		log.Error(ctx, "build ontology service proxy failed", "error", err)
@@ -395,6 +423,9 @@ func loadConfig(path string) (Config, error) {
 	}
 	if value := os.Getenv("ONTOAGENT_POSTGRES_DSN"); value != "" {
 		config.PostgresDSN = value
+	}
+	if value := os.Getenv("ONTOAGENT_MYSQL_DSN"); value != "" {
+		config.MySQLDSN = value
 	}
 	if value := os.Getenv("ONTOLOGY_REGISTRY_STORE_PATH"); value != "" {
 		config.OntologyRegistryStorePath = value
