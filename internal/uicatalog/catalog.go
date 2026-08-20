@@ -18,14 +18,23 @@ type Locale struct {
 	ShortLabel string `json:"short_label"`
 }
 
+// CatalogParameter documents one tool argument for the editor's debug dialog.
+type CatalogParameter struct {
+	Name        string        `json:"name"`
+	Type        string        `json:"type"`
+	Required    bool          `json:"required"`
+	Description LocalizedText `json:"description"`
+}
+
 // CatalogItem is a localized application type, node type, Skill, or tool.
 type CatalogItem struct {
-	ID               string        `json:"id"`
-	Name             LocalizedText `json:"name"`
-	DefaultName      LocalizedText `json:"default_name,omitempty"`
-	ShortDescription LocalizedText `json:"short_description,omitempty"`
-	Description      LocalizedText `json:"description"`
-	Tools            []CatalogItem `json:"tools,omitempty"`
+	ID               string             `json:"id"`
+	Name             LocalizedText      `json:"name"`
+	DefaultName      LocalizedText      `json:"default_name,omitempty"`
+	ShortDescription LocalizedText      `json:"short_description,omitempty"`
+	Description      LocalizedText      `json:"description"`
+	Parameters       []CatalogParameter `json:"parameters,omitempty"`
+	Tools            []CatalogItem      `json:"tools,omitempty"`
 }
 
 // MCPServer is a localized MCP server with the tools it exposes.

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	ontologymodel "ontofly/internal/ontology/model"
 	ontologyquery "ontofly/internal/ontology/query"
 	ontologyservice "ontofly/internal/ontology/service"
 	"ontofly/internal/skill/dto"
@@ -204,12 +205,63 @@ func (SemanticContextHandler) Execute(ctx context.Context, arguments map[string]
 			"compiled_capability_required", "only_capability_projections", "verified_query_paths_only",
 			"read_only_select", "target_filter_required", "distinct_results", "limit_at_most_50",
 		}
+		// Build dynamic rule_guidance from rule-injected filter constraints.
+		matches, _ := payload["capabilities"].([]ontologyquery.CapabilitySearchResult)
+		ruleGuidance := buildRuleGuidance(runtime.Capabilities, matches)
+		if ruleGuidance != "" {
+			payload["rule_guidance"] = ruleGuidance
+		}
 	} else {
 		payload["constraints"] = []string{
 			"only_mapped_terms", "read_only_select", "target_filter_required", "distinct_results", "limit_at_most_50",
 		}
 	}
 	return encodedResult(payload)
+}
+
+// buildRuleGuidance generates LLM-facing guidance from rule-injected filter
+// constraints. It reads FilterConstraints from capabilities matching the search
+// results and renders operator-specific instructions.
+func buildRuleGuidance(catalog *ontologymodel.CapabilityCatalog, matches []ontologyquery.CapabilitySearchResult) string {
+	if catalog == nil {
+		return ""
+	}
+	capByID := map[string]*ontologymodel.QueryCapability{}
+	for i := range catalog.Capabilities {
+		capByID[catalog.Capabilities[i].ID] = &catalog.Capabilities[i]
+	}
+	var hints []string
+	seen := map[string]bool{}
+	for _, match := range matches {
+		cap := capByID[match.CapabilityID]
+		if cap == nil {
+			continue
+		}
+		for uri, fc := range cap.FilterConstraints {
+			if seen[uri] {
+				continue
+			}
+			seen[uri] = true
+			localName := uri
+			if idx := strings.LastIndexAny(uri, "/#"); idx >= 0 {
+				localName = uri[idx+1:]
+			}
+			switch fc.Operator {
+			case "equals":
+				hints = append(hints, fmt.Sprintf("过滤 %s 时必须使用精确匹配 FILTER(?%s = \"值\")，严禁 CONTAINS/REGEX", localName, localName))
+			case "contains":
+				hints = append(hints, fmt.Sprintf("过滤 %s 时使用 FILTER(CONTAINS(?%s, \"值\"))", localName, localName))
+			default:
+				if fc.Description != "" {
+					hints = append(hints, fmt.Sprintf("过滤 %s：%s", localName, fc.Description))
+				}
+			}
+		}
+	}
+	if len(hints) == 0 {
+		return ""
+	}
+	return "业务规则约束：" + strings.Join(hints, "；") + "。"
 }
 
 // ValidateOntologyQueryHandler applies the same deterministic guard as query
@@ -318,7 +370,7 @@ func (SemanticBindHandler) Execute(_ context.Context, arguments map[string]any, 
 	seen := map[string]bool{}
 	bindings := []semanticBinding{}
 	for _, capability := range runtime.Capabilities.Capabilities {
-		if !capability.Verification.MappingValid || !capability.Verification.DomainRangeValid {
+		if !capability.Verification.MappingValid {
 			continue
 		}
 		for _, projection := range capability.Projections {
@@ -402,7 +454,6 @@ func (h ResolveEntityHandler) Execute(ctx context.Context, arguments map[string]
 	}
 	type candidate struct {
 		EntityName string `json:"entity_name"`
-		EntityID   string `json:"-"`
 		Exact      bool   `json:"exact,omitempty"`
 		Similar    bool   `json:"similar,omitempty"`
 	}
@@ -419,7 +470,7 @@ func (h ResolveEntityHandler) Execute(ctx context.Context, arguments map[string]
 		if exact {
 			exactCount++
 		}
-		candidates = append(candidates, candidate{EntityName: row.EntityName, EntityID: row.EntityID, Exact: exact})
+		candidates = append(candidates, candidate{EntityName: row.EntityName, Exact: exact})
 	}
 	similarQuery := ""
 	if len(candidates) == 0 {
@@ -436,7 +487,7 @@ func (h ResolveEntityHandler) Execute(ctx context.Context, arguments map[string]
 				if strings.TrimSpace(row.EntityName) == "" {
 					continue
 				}
-				candidates = append(candidates, candidate{EntityName: row.EntityName, EntityID: row.EntityID, Similar: true})
+				candidates = append(candidates, candidate{EntityName: row.EntityName, Similar: true})
 			}
 		}
 	}
@@ -466,7 +517,7 @@ func (h ResolveEntityHandler) Execute(ctx context.Context, arguments map[string]
 			value["similar_query"] = similarQuery
 		}
 		options = append(options, model.HumanOption{
-			ID:             candidate.EntityID,
+			ID:             candidate.EntityName,
 			Label:          candidate.EntityName,
 			Value:          value,
 			AllowTextInput: false,
@@ -498,7 +549,6 @@ type entityResolverEnvelope struct {
 		Total int `json:"total"`
 		Rows  []struct {
 			EntityName string `json:"entity_name"`
-			EntityID   string `json:"entity_id"`
 		} `json:"rows"`
 	} `json:"data"`
 }

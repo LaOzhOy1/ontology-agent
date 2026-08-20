@@ -66,6 +66,8 @@ export function createAPI(baseURL, apiKey, options = {}) {
         session_id: options.sessionID,
         ontology: options.ontology,
         mapping: options.mapping,
+        ...(options.serverID ? { server_id: options.serverID } : {}),
+        ...(options.binding ? { ontology_binding: options.binding } : {}),
       }),
     }),
     listRuns: (query = new URLSearchParams()) => {

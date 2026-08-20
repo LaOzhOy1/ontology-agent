@@ -42,7 +42,7 @@ func SearchCapabilityCatalog(query string, limit int, catalog *ontologymodel.Cap
 	matches := []CapabilitySearchResult{}
 	rejected := 0
 	for _, capability := range catalog.Capabilities {
-		if !capability.Verification.MappingValid || !capability.Verification.DomainRangeValid {
+		if !capability.Verification.MappingValid {
 			rejected++
 			continue
 		}

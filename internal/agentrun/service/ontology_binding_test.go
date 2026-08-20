@@ -9,7 +9,7 @@ import (
 
 func TestInjectOntologyBindingArgsWithoutBinding(t *testing.T) {
 	args := map[string]any{"question": "hi"}
-	result := injectOntologyBindingArgs(nil, map[string]bool{"ontology_id": true}, args)
+	result := InjectOntologyBindingArgs(nil, map[string]bool{"ontology_id": true}, args)
 	if len(result) != 1 || result["question"] != "hi" {
 		t.Fatalf("args = %#v, want unchanged", result)
 	}
@@ -23,7 +23,7 @@ func TestInjectOntologyBindingArgsFillsDeclaredDefaults(t *testing.T) {
 	}
 	declared := map[string]bool{"ontology_id": true, "version": true, "mapping_ids": true, "question": true}
 
-	result := injectOntologyBindingArgs(binding, declared, map[string]any{"question": "hi"})
+	result := InjectOntologyBindingArgs(binding, declared, map[string]any{"question": "hi"})
 
 	if result["ontology_id"] != "ontobiz-enterprise" || result["version"] != "1" {
 		t.Fatalf("args = %#v", result)
@@ -39,7 +39,7 @@ func TestInjectOntologyBindingArgsFillsDeclaredDefaults(t *testing.T) {
 
 func TestInjectOntologyBindingArgsDoesNotMutateInput(t *testing.T) {
 	args := map[string]any{"question": "hi"}
-	result := injectOntologyBindingArgs(
+	result := InjectOntologyBindingArgs(
 		&dto.OntologyBinding{OntologyID: "enterprise"},
 		map[string]bool{"ontology_id": true, "question": true},
 		args,
@@ -58,7 +58,7 @@ func TestInjectOntologyBindingArgsDoesNotOverrideModelValues(t *testing.T) {
 	declared := map[string]bool{"ontology_id": true, "version": true, "mapping_ids": true}
 	args := map[string]any{"ontology_id": "model-chosen", "mapping_ids": []any{"model-mapping"}}
 
-	result := injectOntologyBindingArgs(binding, declared, args)
+	result := InjectOntologyBindingArgs(binding, declared, args)
 
 	if result["ontology_id"] != "model-chosen" {
 		t.Fatalf("ontology_id overridden: %#v", result)
@@ -78,7 +78,7 @@ func TestInjectOntologyBindingArgsSkipsUndeclaredParameters(t *testing.T) {
 	// receive version/mapping_ids.
 	declared := map[string]bool{"sparql": true, "ontology_id": true}
 
-	result := injectOntologyBindingArgs(binding, declared, map[string]any{"sparql": "SELECT ..."})
+	result := InjectOntologyBindingArgs(binding, declared, map[string]any{"sparql": "SELECT ..."})
 
 	if result["ontology_id"] != "ontobiz-enterprise" {
 		t.Fatalf("ontology_id not injected: %#v", result)
@@ -94,7 +94,7 @@ func TestInjectOntologyBindingArgsSkipsUndeclaredParameters(t *testing.T) {
 func TestInjectOntologyBindingArgsSkipsEmptyBindingValues(t *testing.T) {
 	declared := map[string]bool{"ontology_id": true, "version": true, "mapping_ids": true}
 
-	result := injectOntologyBindingArgs(&dto.OntologyBinding{}, declared, nil)
+	result := InjectOntologyBindingArgs(&dto.OntologyBinding{}, declared, nil)
 
 	if len(result) != 0 {
 		t.Fatalf("args = %#v, want no injection from an empty binding", result)

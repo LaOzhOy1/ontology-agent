@@ -57,7 +57,17 @@ function localizeItem(item) {
     defaultName: localized(item.default_name) || localized(item.name),
     shortDescription: localized(item.short_description),
     detail: localized(item.description),
+    parameters: localizeParameters(item.parameters),
   };
+}
+
+function localizeParameters(parameters) {
+  return (Array.isArray(parameters) ? parameters : []).map((parameter) => ({
+    name: String(parameter?.name ?? ""),
+    type: String(parameter?.type ?? "string"),
+    required: Boolean(parameter?.required),
+    detail: localized(parameter?.description),
+  })).filter((parameter) => parameter.name);
 }
 
 function localized(value) {

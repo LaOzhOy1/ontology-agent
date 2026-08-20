@@ -19,16 +19,18 @@ const defaultTimeout = 30 * time.Second
 
 // Config defines the internal ontology service connection.
 type Config struct {
-	BaseURL string
-	APIKey  string
-	Timeout time.Duration
+	BaseURL        string
+	APIKey         string
+	Timeout        time.Duration
+	AllowAnonymous bool // skip user check when AlitaSense is disabled
 }
 
 // Handler authorizes ontology management requests before forwarding them to
 // the internal service. Authentication itself is performed by the outer
 // AlitaSense JWT middleware.
 type Handler struct {
-	proxy *httputil.ReverseProxy
+	proxy          *httputil.ReverseProxy
+	allowAnonymous bool
 }
 
 // New creates an authenticated ontology management proxy.
@@ -80,27 +82,31 @@ func New(config Config) (*Handler, error) {
 	reverseProxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "ontology service unavailable"})
 	}
-	return &Handler{proxy: reverseProxy}, nil
+	return &Handler{proxy: reverseProxy, allowAnonymous: config.AllowAnonymous}, nil
 }
 
 // ServeHTTP requires a verified AlitaSense user. Admins may use every
 // management endpoint; users are restricted to read-only requests.
+// When AllowAnonymous is set (local dev without AlitaSense), all requests
+// are forwarded without user check.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFromContext(r.Context())
-	if user == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		return
-	}
-	switch user.Role {
-	case "admin":
-	case "user":
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin role required"})
+	if !h.allowAnonymous {
+		user := auth.UserFromContext(r.Context())
+		if user == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
-	default:
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-		return
+		switch user.Role {
+		case "admin":
+		case "user":
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin role required"})
+				return
+			}
+		default:
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
 	}
 	h.proxy.ServeHTTP(w, r)
 }
