@@ -101,6 +101,28 @@ func TestInjectOntologyBindingArgsSkipsEmptyBindingValues(t *testing.T) {
 	}
 }
 
+func TestInjectOntologyBindingArgsReplacesBlankModelValues(t *testing.T) {
+	binding := &dto.OntologyBinding{
+		OntologyID: "ontobiz-enterprise",
+		Version:    "2",
+		MappingIDs: []string{"mapping-a"},
+	}
+	declared := map[string]bool{"ontology_id": true, "version": true, "mapping_ids": true}
+	// The model sometimes echoes schema-required parameters back as blank
+	// placeholders instead of omitting them; those must not block injection.
+	args := map[string]any{"ontology_id": "", "version": "  ", "mapping_ids": []any{}}
+
+	result := InjectOntologyBindingArgs(binding, declared, args)
+
+	if result["ontology_id"] != "ontobiz-enterprise" || result["version"] != "2" {
+		t.Fatalf("args = %#v", result)
+	}
+	mappingIDs, ok := result["mapping_ids"].([]string)
+	if !ok || len(mappingIDs) != 1 || mappingIDs[0] != "mapping-a" {
+		t.Fatalf("mapping_ids = %#v", result["mapping_ids"])
+	}
+}
+
 func TestSchemaPropertyNames(t *testing.T) {
 	names := schemaPropertyNames(map[string]any{
 		"type": "object",

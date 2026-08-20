@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -256,6 +257,7 @@ func (s *Service) runToolLoop(
 ) (*dto.RunAgentResponse, error) {
 	invocations := []dto.Invocation{}
 	todos := append([]dto.TodoItem(nil), initialTodos...)
+	calledTools := []string{}
 	roundLimit := config.MaxToolRounds
 	if roundLimit <= 0 {
 		roundLimit = maxToolRounds
@@ -308,6 +310,7 @@ func (s *Service) runToolLoop(
 			if !known {
 				return nil, fmt.Errorf("model requested unbound tool %q", toolCall.Name)
 			}
+			calledTools = append(calledTools, toolCall.Name+summarizeToolArgs(toolCall.Arguments))
 			toolStartedAt := time.Now().UTC()
 			invocation := dto.Invocation{
 				Kind:      "skill",
@@ -451,7 +454,24 @@ func (s *Service) runToolLoop(
 			})
 		}
 	}
-	return nil, fmt.Errorf("tool loop exceeded %d rounds", roundLimit)
+	return nil, fmt.Errorf("tool loop exceeded %d rounds (calls: %s)", roundLimit, strings.Join(calledTools, ", "))
+}
+
+// summarizeToolArgs renders a short "({...})" suffix with the tool call
+// arguments for loop-exhaustion diagnostics, capped to keep errors readable.
+func summarizeToolArgs(arguments map[string]any) string {
+	if len(arguments) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(arguments)
+	if err != nil {
+		return ""
+	}
+	const maxLen = 120
+	if len(raw) > maxLen {
+		raw = append(raw[:maxLen], []byte("...")...)
+	}
+	return "(" + string(raw) + ")"
 }
 
 func (s *Service) configWithSkillInstructions(ctx context.Context, config dto.AgentConfig) (dto.AgentConfig, error) {
@@ -485,9 +505,11 @@ func schemaPropertyNames(schema map[string]any) map[string]bool {
 }
 
 // InjectOntologyBindingArgs fills the Agent's ontology binding into an MCP
-// tool call as default arguments. Values already supplied by the caller always
-// win, and only parameters the target tool's schema declares are injected, so
-// unrelated MCP tools never receive ontology arguments.
+// tool call as default arguments. Non-empty values already supplied by the
+// caller always win — the model sometimes sends blank placeholders ("" or [])
+// for schema-required parameters, which are treated as missing — and only
+// parameters the target tool's schema declares are injected, so unrelated MCP
+// tools never receive ontology arguments.
 func InjectOntologyBindingArgs(binding *dto.OntologyBinding, declared map[string]bool, args map[string]any) map[string]any {
 	result := make(map[string]any, len(args)+3)
 	for name, value := range args {
@@ -496,13 +518,29 @@ func InjectOntologyBindingArgs(binding *dto.OntologyBinding, declared map[string
 	if binding == nil || len(declared) == 0 {
 		return result
 	}
-	if _, exists := result["ontology_id"]; !exists && declared["ontology_id"] && binding.OntologyID != "" {
+	blankString := func(name string) bool {
+		value, exists := result[name]
+		if !exists {
+			return true
+		}
+		text, ok := value.(string)
+		return ok && strings.TrimSpace(text) == ""
+	}
+	emptyList := func(name string) bool {
+		value, exists := result[name]
+		if !exists {
+			return true
+		}
+		list, ok := value.([]any)
+		return ok && len(list) == 0
+	}
+	if blankString("ontology_id") && declared["ontology_id"] && binding.OntologyID != "" {
 		result["ontology_id"] = binding.OntologyID
 	}
-	if _, exists := result["version"]; !exists && declared["version"] && binding.Version != "" {
+	if blankString("version") && declared["version"] && binding.Version != "" {
 		result["version"] = binding.Version
 	}
-	if _, exists := result["mapping_ids"]; !exists && declared["mapping_ids"] && len(binding.MappingIDs) > 0 {
+	if emptyList("mapping_ids") && declared["mapping_ids"] && len(binding.MappingIDs) > 0 {
 		result["mapping_ids"] = append([]string(nil), binding.MappingIDs...)
 	}
 	return result
