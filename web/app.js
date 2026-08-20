@@ -106,6 +106,11 @@ const API_BASE = localStorage.getItem("ontoagent.api.base") || DEFAULT_API_BASE;
 const API_KEY = localStorage.getItem("ontoagent.api.key") || "dev-api-key";
 const DEMO_MODE = demoModeEnabled(localStorage);
 const api = createAPI(API_BASE, API_KEY, { deployed: DEPLOYED_MODE });
+const ENTRY_PARAMS = new URLSearchParams(window.location.search);
+const ENTRY_AGENT_ID = ENTRY_PARAMS.get("agent_id") || ENTRY_PARAMS.get("agentId") || "";
+const ENTRY_SOURCE = ENTRY_PARAMS.get("source") || "";
+const ENTRY_MODE = ENTRY_PARAMS.get("mode") || "";
+const ALITA_AGENT_ENTRY = ENTRY_SOURCE === "alita-agent";
 
 let modelProviderStatus = {};
 
@@ -358,9 +363,23 @@ function init() {
   if (storedDraft?.hash && storedDraft.hash !== lastSyncedHash) draftAutoSave.markDirty();
   els.runSummary.textContent = t("inspector.notRun");
   render();
-  showSpace();
+  applyEntryModeControls();
+  if (ENTRY_AGENT_ID && (!ENTRY_MODE || ENTRY_MODE === "editor")) {
+    void openAgent(ENTRY_AGENT_ID);
+  } else {
+    showSpace();
+  }
   void loadModelProviders();
   void loadUICatalog();
+}
+
+function applyEntryModeControls() {
+  if (!ALITA_AGENT_ENTRY) return;
+  for (const element of [els.runDebugButton, els.nodeRunButton, els.startWorkflowRun, els.startNodeRun, els.publishButton]) {
+    if (!element) continue;
+    element.disabled = true;
+    element.hidden = true;
+  }
 }
 
 function bindLanguageSwitchers() {
@@ -1885,13 +1904,14 @@ function ensureNodeValid(node) {
 
 function syncActionAvailability() {
   const running = Boolean(activeRunMode);
-  els.runDebugButton.disabled = running;
-  els.nodeRunButton.disabled = running;
-  els.startWorkflowRun.disabled = running;
-  els.startNodeRun.disabled = running;
-  const publishDisabled = running || !hasSuccessfulWorkflowRun || !validationResult.valid;
+  els.runDebugButton.disabled = running || ALITA_AGENT_ENTRY;
+  els.nodeRunButton.disabled = running || ALITA_AGENT_ENTRY;
+  els.startWorkflowRun.disabled = running || ALITA_AGENT_ENTRY;
+  els.startNodeRun.disabled = running || ALITA_AGENT_ENTRY;
+  const publishDisabled = running || ALITA_AGENT_ENTRY || !hasSuccessfulWorkflowRun || !validationResult.valid;
   els.publishButton.disabled = publishDisabled;
   els.publishButton.classList.toggle("disabled", publishDisabled);
+  applyEntryModeControls();
 }
 
 function renderGroups() {
