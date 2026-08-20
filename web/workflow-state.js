@@ -18,10 +18,6 @@ export function normalizeAgentConfig(config) {
     mcp_tool_whitelist: Array.isArray(config.mcp_tool_whitelist) ? config.mcp_tool_whitelist.map(String).filter(Boolean) : [],
     hitl: Boolean(config.hitl),
     enable_todo_list: Boolean(config.enable_todo_list),
-    chat_display: {
-      think: Boolean(config.chat_display?.think),
-      todolist: Boolean(config.chat_display?.todolist),
-    },
     memory_config: { configured: config.memory_config?.configured === true, enabled: Boolean(config.memory_config?.enabled), window_size: Number.isInteger(config.memory_config?.window_size) ? config.memory_config.window_size : 6 },
     retry_config: { enabled: Boolean(config.retry_config?.enabled), max_retries: Number.isInteger(config.retry_config?.max_retries) ? config.retry_config.max_retries : 0, retry_interval_ms: Number.isInteger(config.retry_config?.retry_interval_ms) ? config.retry_config.retry_interval_ms : 300 },
     max_tool_rounds: Number.isInteger(config.max_tool_rounds) ? config.max_tool_rounds : 0,
@@ -92,6 +88,10 @@ export function normalizeEndConfig(config = {}) {
           selector: normalizeSelector(item.selector),
         }))
       : [],
+    chat_display: {
+      think: Boolean(config.chat_display?.think),
+      todolist: Boolean(config.chat_display?.todolist),
+    },
   };
 }
 
@@ -247,12 +247,6 @@ export function toDslNode(node) {
       };
     }
     if (node.config.enable_todo_list) config.enable_todo_list = true;
-    if (node.config.chat_display?.think || node.config.chat_display?.todolist) {
-      config.chat_display = {
-        think: Boolean(node.config.chat_display.think),
-        todolist: Boolean(node.config.chat_display.todolist),
-      };
-    }
     result.agent_config = config;
   } else if (node.type === "tool") {
     result.tool_config = structuredClone(node.config);
@@ -269,7 +263,17 @@ export function toDslNode(node) {
   } else if (node.type === "parameter_extractor") {
     result.parameter_extractor_config = structuredClone(node.config);
   } else if (node.type === "end") {
-    if ((node.config?.outputs ?? []).length) result.end_config = structuredClone(node.config);
+    const endConfig = structuredClone(node.config ?? {});
+    // chat_display is written only when at least one extra is opted in.
+    if (endConfig.chat_display?.think || endConfig.chat_display?.todolist) {
+      endConfig.chat_display = {
+        think: Boolean(endConfig.chat_display.think),
+        todolist: Boolean(endConfig.chat_display.todolist),
+      };
+    } else {
+      delete endConfig.chat_display;
+    }
+    if ((endConfig.outputs ?? []).length || endConfig.chat_display) result.end_config = endConfig;
   }
   return result;
 }

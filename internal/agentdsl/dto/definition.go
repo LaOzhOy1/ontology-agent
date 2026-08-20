@@ -203,15 +203,6 @@ type AgentConfig struct {
 	MaxToolRounds    int                `json:"max_tool_rounds,omitempty"`
 	// EnableTodoList exposes the built-in todo_write tool to the agent node.
 	EnableTodoList bool `json:"enable_todo_list,omitempty"`
-	// ChatDisplay carries chat rendering switches; the runtime only passes it
-	// through to the frontend and never consumes it.
-	ChatDisplay *ChatDisplayConfig `json:"chat_display,omitempty"`
-}
-
-// ChatDisplayConfig toggles chat rendering features for an agent node.
-type ChatDisplayConfig struct {
-	Think    bool `json:"think"`
-	TodoList bool `json:"todolist"`
 }
 
 // MemoryConfig controls optional short-term session memory for one Agent
@@ -298,6 +289,15 @@ type AggregatorConfig struct {
 // the workflow's final output. Empty Outputs preserves legacy pass-through.
 type EndConfig struct {
 	Outputs []EndOutput `json:"outputs,omitempty"`
+	// ChatDisplay carries chat rendering switches; the runtime only passes it
+	// through to the frontend and never consumes it.
+	ChatDisplay *ChatDisplayConfig `json:"chat_display,omitempty"`
+}
+
+// ChatDisplayConfig toggles chat rendering features for the chat window.
+type ChatDisplayConfig struct {
+	Think    bool `json:"think"`
+	TodoList bool `json:"todolist"`
 }
 
 // EndOutput binds one final output name to a variable selector.

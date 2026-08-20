@@ -9,7 +9,7 @@ export function normalizeRunEvent(event) {
     input_json: event.input_json ?? event.input ?? null,
     output_json: event.output_json ?? event.output ?? null,
     process: event.process ?? event.process_data ?? null,
-    delta: event.delta ?? event.text_delta ?? "",
+    delta: event.delta ?? event.text_delta ?? event.think_delta ?? "",
     todos: Array.isArray(event.todos) ? event.todos : null,
     error: event.error ?? event.error_message ?? "",
     timestamp: event.timestamp ?? new Date().toISOString(),
@@ -19,11 +19,19 @@ export function normalizeRunEvent(event) {
 }
 
 export function applyNodeTextDelta(record, event) {
-  return updateNodeStreamingOutput(record, event, event.delta ?? "", false);
+  return updateNodeStreamingOutput(record, event, "text", event.delta ?? "", false);
 }
 
 export function resetNodeTextStream(record, event) {
-  return updateNodeStreamingOutput(record, event, "", true);
+  return updateNodeStreamingOutput(record, event, "text", "", true);
+}
+
+// applyNodeThinkDelta accumulates think_delta fragments into output.think, the
+// same transient streaming channel text_delta uses for output.text. The full
+// think text still arrives with the completed node output; this only feeds the
+// live typewriter panel.
+export function applyNodeThinkDelta(record, event) {
+  return updateNodeStreamingOutput(record, event, "think", event.delta ?? "", false);
 }
 
 // applyNodeTodoSnapshot records the latest todo list an agent node reported via
@@ -50,7 +58,7 @@ export function normalizeStatus(value) {
   return "running";
 }
 
-function updateNodeStreamingOutput(record, event, delta, reset) {
+function updateNodeStreamingOutput(record, event, field, delta, reset) {
   if (!event.node_id || event.node_id === "workflow") return record ?? null;
   const next = record
     ? { ...record }
@@ -74,9 +82,9 @@ function updateNodeStreamingOutput(record, event, delta, reset) {
     : {};
   const previousText = reset
     ? ""
-    : typeof existingOutput.text === "string"
-      ? existingOutput.text
-      : typeof next.output === "string"
+    : typeof existingOutput[field] === "string"
+      ? existingOutput[field]
+      : field === "text" && typeof next.output === "string"
         ? next.output
         : "";
   next.runId = event.run_id ?? next.runId;
@@ -84,6 +92,6 @@ function updateNodeStreamingOutput(record, event, delta, reset) {
   next.status = "running";
   next.finishedAt = null;
   next.source = event.source ?? next.source;
-  next.output = { ...existingOutput, text: `${previousText}${delta}` };
+  next.output = { ...existingOutput, [field]: `${previousText}${delta}` };
   return next;
 }

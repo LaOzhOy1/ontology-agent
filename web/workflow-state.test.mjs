@@ -252,19 +252,31 @@ test("agent todo list config survives the normalize/serialize round trip", () =>
       provider: "deepseek",
       model_id: "deepseek-v4-flash",
       enable_todo_list: true,
-      chat_display: { think: true, todolist: false },
     },
   });
   assert.equal(restored.enable_todo_list, true);
-  assert.deepEqual(restored.chat_display, { think: true, todolist: false });
 
   const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
   assert.equal(serialized.agent_config.enable_todo_list, true);
-  assert.deepEqual(serialized.agent_config.chat_display, { think: true, todolist: false });
 
   const roundTripped = normalizeNodeConfig({ type: "agent", agent_config: serialized.agent_config });
   assert.equal(roundTripped.enable_todo_list, true);
-  assert.deepEqual(roundTripped.chat_display, { think: true, todolist: false });
+});
+
+test("agent nodes no longer carry chat_display", () => {
+  setModelProviders([]);
+  const restored = normalizeNodeConfig({
+    type: "agent",
+    agent_config: {
+      provider: "deepseek",
+      model_id: "deepseek-v4-flash",
+      chat_display: { think: true, todolist: true },
+    },
+  });
+  assert.equal(restored.chat_display, undefined);
+
+  const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
+  assert.equal(serialized.agent_config.chat_display, undefined);
 });
 
 test("todo list defaults are normalized but not serialized", () => {
@@ -273,11 +285,42 @@ test("todo list defaults are normalized but not serialized", () => {
     agent_config: { provider: "deepseek", model_id: "deepseek-v4-flash" },
   });
   assert.equal(restored.enable_todo_list, false);
-  assert.deepEqual(restored.chat_display, { think: false, todolist: false });
 
   const serialized = toDslNode({ id: "agent", type: "agent", x: 0, y: 0, config: restored });
   assert.equal(serialized.agent_config.enable_todo_list, undefined);
-  assert.equal(serialized.agent_config.chat_display, undefined);
+});
+
+test("end chat_display survives the round trip and serializes only when checked", () => {
+  const restored = normalizeNodeConfig({
+    type: "end",
+    end_config: {
+      outputs: [{ name: "answer", selector: ["agent", "text"] }],
+      chat_display: { think: true, todolist: false },
+    },
+  });
+  assert.deepEqual(restored.chat_display, { think: true, todolist: false });
+
+  const serialized = toDslNode({ id: "end", type: "end", x: 0, y: 0, config: restored });
+  assert.deepEqual(serialized.end_config.chat_display, { think: true, todolist: false });
+  assert.deepEqual(serialized.end_config.outputs, [{ name: "answer", selector: ["agent", "text"] }]);
+
+  const roundTripped = normalizeNodeConfig({ type: "end", end_config: serialized.end_config });
+  assert.deepEqual(roundTripped.chat_display, { think: true, todolist: false });
+
+  // Unchecked flags are normalized but dropped from the DSL.
+  const unchecked = normalizeNodeConfig({ type: "end", end_config: {} });
+  assert.deepEqual(unchecked.chat_display, { think: false, todolist: false });
+  assert.equal(toDslNode({ id: "end", type: "end", x: 0, y: 0, config: unchecked }).end_config, undefined);
+
+  // chat_display alone (no outputs) still writes end_config.
+  const displayOnly = toDslNode({
+    id: "end",
+    type: "end",
+    x: 0,
+    y: 0,
+    config: { outputs: [], chat_display: { think: false, todolist: true } },
+  });
+  assert.deepEqual(displayOnly.end_config, { outputs: [], chat_display: { think: false, todolist: true } });
 });
 
 test("agent memory_config survives the normalize/serialize round trip when configured", () => {

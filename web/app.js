@@ -10,13 +10,14 @@ import {
   setModelProviders,
   SYSTEM_PROMPT_FIELD,
 } from "./model-providers.js";
-import { applyNodeTextDelta, applyNodeTodoSnapshot, normalizeRunEvent, normalizeStatus, resetNodeTextStream } from "./run-events.js";
+import { applyNodeTextDelta, applyNodeThinkDelta, applyNodeTodoSnapshot, normalizeRunEvent, normalizeStatus, resetNodeTextStream } from "./run-events.js";
 import { renderIfElseEditor } from "./if-else-editor.js";
 import {
   countCompletedWorkflowNodes,
   findChatDisplaySource,
   findStreamingReplyNode,
   findWorkflowEndOutput,
+  isPinnedToBottom,
   workflowReplyText,
 } from "./workflow-debug-chat.js";
 import { demoModeEnabled, successfulBackendRun } from "./run-policy.js";
@@ -1053,6 +1054,7 @@ function appendWorkflowChatMessage(role, content, status = "completed") {
     id: `workflow-chat-${workflowChatMessageSequence}`,
     role,
     content,
+    think: "",
     contentKey: "",
     contentValues: {},
     status,
@@ -1112,6 +1114,11 @@ function renderWorkflowDebugChat() {
     }
     bubble.append(content);
     if (message.role === "assistant" && message.status === "running") {
+      // The think bar takes its own full-width row below the status/content
+      // row instead of squeezing into the bubble's flex line.
+      if (typeof message.think === "string" && message.think !== "") {
+        bubble.append(renderChatThinkDetails(message.think, true));
+      }
       for (const panel of workflowChatTodoPanels(message)) bubble.append(panel);
     } else if (message.role === "assistant" && message.status === "completed") {
       appendChatDisplayExtras(bubble, message);
@@ -1147,6 +1154,44 @@ function renderWorkflowDebugChat() {
   els.workflowChatMessages.scrollTop = els.workflowChatMessages.scrollHeight;
 }
 
+// renderChatThinkDetails builds the collapsible think bar. It is collapsed by
+// default (no `open` attribute); while streaming the summary carries a small
+// "thinking" status on the right and the body a blinking caret after the
+// accumulated text.
+function renderChatThinkDetails(thinkText, streaming = false) {
+  const details = document.createElement("details");
+  details.className = "workflow-chat-think";
+  const summary = document.createElement("summary");
+  const chevron = document.createElement("span");
+  chevron.className = "think-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.textContent = "▸";
+  const label = document.createElement("span");
+  label.className = "workflow-chat-think-label";
+  label.textContent = t("workflowRun.thinkLabel");
+  summary.append(chevron, label);
+  if (streaming) {
+    const status = document.createElement("span");
+    status.className = "workflow-chat-think-status";
+    const dot = document.createElement("span");
+    dot.className = "workflow-chat-think-status-dot";
+    dot.setAttribute("aria-hidden", "true");
+    status.append(dot, document.createTextNode(t("workflowRun.thinkStreaming")));
+    summary.append(status);
+  }
+  const body = document.createElement("div");
+  body.className = "workflow-chat-think-body";
+  body.textContent = thinkText;
+  if (streaming) {
+    const caret = document.createElement("span");
+    caret.className = "typing-caret";
+    caret.setAttribute("aria-hidden", "true");
+    body.append(caret);
+  }
+  details.append(summary, body);
+  return details;
+}
+
 function todoPanelLabels() {
   return {
     title: t("todo.title"),
@@ -1168,9 +1213,11 @@ function workflowChatTodoPanels(message) {
   return panels;
 }
 
-// appendChatDisplayExtras renders the final assistant message extras the
-// source agent node opted into via chat_display: a collapsible think block
-// and the final todo panel, both read from that node's run record.
+// appendChatDisplayExtras renders the final assistant message extras the End
+// node opted into via end_config.chat_display: a collapsible think block
+// (the accumulated think_delta buffer, falling back to the completed output's
+// think field) and the final todo panel, both read from the source agent's
+// run state.
 function appendChatDisplayExtras(bubble, message) {
   const chatDisplay = findChatDisplaySource(state.nodes);
   if (!chatDisplay) return;
@@ -1179,16 +1226,13 @@ function appendChatDisplayExtras(bubble, message) {
   const output = record.output && typeof record.output === "object" && !Array.isArray(record.output)
     ? record.output
     : {};
-  if (chatDisplay.think && typeof output.think === "string" && output.think.trim() !== "") {
-    const details = document.createElement("details");
-    details.className = "workflow-chat-think";
-    const summary = document.createElement("summary");
-    summary.textContent = t("workflowRun.thinkLabel");
-    const body = document.createElement("div");
-    body.className = "workflow-chat-think-body";
-    body.textContent = output.think;
-    details.append(summary, body);
-    bubble.append(details);
+  const think = typeof message.think === "string" && message.think.trim() !== ""
+    ? message.think
+    : typeof output.think === "string"
+      ? output.think
+      : "";
+  if (chatDisplay.think && think.trim() !== "") {
+    bubble.append(renderChatThinkDetails(think));
   }
   const todos = Array.isArray(record.todos) && record.todos.length
     ? record.todos
@@ -1400,6 +1444,35 @@ function resetWorkflowChatDelta(event) {
     contentValues: {},
     status: "running",
   });
+}
+
+// appendWorkflowChatThinkDelta folds a think_delta fragment into the pending
+// reply's think buffer and patches the live think panel in place. The panel
+// stays collapsed while streaming; users expand it to watch the typewriter.
+function appendWorkflowChatThinkDelta(event) {
+  if (!workflowChatPendingReplyId || !event.delta) return;
+  const message = workflowChatMessages.find((candidate) => candidate.id === workflowChatPendingReplyId);
+  if (!message || message.status !== "running") return;
+  if (!message.runId && event.run_id) message.runId = event.run_id;
+  message.think = `${message.think ?? ""}${event.delta}`;
+  const article = els.workflowChatMessages.querySelector(
+    `[data-message-id="${CSS.escape(workflowChatPendingReplyId)}"]`,
+  );
+  const thinkBody = article?.querySelector(".workflow-chat-think-body");
+  if (!thinkBody) {
+    // First fragment: the panel does not exist yet, re-render to create it.
+    renderWorkflowDebugChat();
+    return;
+  }
+  // Follow the stream inside the think box only when the user is already
+  // pinned to its bottom; manual scrolling up must not yank the view back.
+  const follow = isPinnedToBottom(thinkBody.scrollTop, thinkBody.clientHeight, thinkBody.scrollHeight);
+  thinkBody.textContent = message.think;
+  const caret = document.createElement("span");
+  caret.className = "typing-caret";
+  caret.setAttribute("aria-hidden", "true");
+  thinkBody.append(caret);
+  if (follow) thinkBody.scrollTop = thinkBody.scrollHeight;
 }
 
 async function handleCreateAction(action) {
@@ -1742,7 +1815,6 @@ function defaultNodeConfig(type, nodeId) {
       mcp_server_ids: [],
       hitl: false,
       enable_todo_list: false,
-      chat_display: { think: false, todolist: false },
     };
   }
   if (type === "tool") {
@@ -1791,7 +1863,7 @@ function defaultNodeConfig(type, nodeId) {
     };
   }
   if (type === "end") {
-    return { outputs: [] };
+    return { outputs: [], chat_display: { think: false, todolist: false } };
   }
   return {};
 }
@@ -2895,8 +2967,6 @@ function renderAgentStructuredOutput(node) {
   toggleRow.append(toggle, toggleText);
   body.append(toggleRow);
 
-  body.append(renderAgentChatDisplayOptions(node));
-
   if (structured.enabled) {
     if (Object.keys(structured.schema.properties).length === 0) {
       body.append(hint(t("structuredOutput.noProperties")));
@@ -2905,39 +2975,6 @@ function renderAgentStructuredOutput(node) {
   }
 
   return section;
-}
-
-// renderAgentChatDisplayOptions renders the "chat output content" checkboxes
-// (think / todo list) written to agent_config.chat_display. They are display
-// preferences for the debug chat window and stay usable independently of
-// structured_output.enabled.
-function renderAgentChatDisplayOptions(node) {
-  node.config.chat_display ??= { think: false, todolist: false };
-  const chatDisplay = node.config.chat_display;
-
-  const wrapper = document.createElement("div");
-  wrapper.className = "chat-display-options";
-  const label = document.createElement("div");
-  label.className = "chat-display-label";
-  label.textContent = t("structuredOutput.chatDisplay");
-  wrapper.append(label);
-
-  for (const key of ["think", "todolist"]) {
-    const row = document.createElement("label");
-    row.className = "structured-output-toggle";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = Boolean(chatDisplay[key]);
-    checkbox.addEventListener("change", () => {
-      chatDisplay[key] = checkbox.checked;
-      markDirty();
-    });
-    const text = document.createElement("span");
-    text.textContent = t(`structuredOutput.chatDisplay.${key}`);
-    row.append(checkbox, text);
-    wrapper.append(row);
-  }
-  return wrapper;
 }
 
 function renderStructuredOutputProperties(properties, depth) {
@@ -3579,6 +3616,34 @@ function renderEndConfig(node) {
     renderInspector();
   });
   body.append(list, add, hint(t("end.passthroughHint")));
+
+  // Chat output content: display preferences for the debug chat window. The
+  // End node owns the chat surface, so think/todolist opt-ins live here and
+  // serialize into end_config.chat_display only when checked.
+  node.config.chat_display ??= { think: false, todolist: false };
+  const chatDisplay = node.config.chat_display;
+  const chatOptions = document.createElement("div");
+  chatOptions.className = "chat-display-options";
+  const chatLabel = document.createElement("div");
+  chatLabel.className = "chat-display-label";
+  chatLabel.textContent = t("end.chatDisplay");
+  chatOptions.append(chatLabel);
+  for (const key of ["think", "todolist"]) {
+    const row = document.createElement("label");
+    row.className = "structured-output-toggle";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = Boolean(chatDisplay[key]);
+    checkbox.addEventListener("change", () => {
+      chatDisplay[key] = checkbox.checked;
+      markDirty();
+    });
+    const text = document.createElement("span");
+    text.textContent = t(`end.chatDisplay.${key}`);
+    row.append(checkbox, text);
+    chatOptions.append(row);
+  }
+  body.append(chatOptions);
   return section;
 }
 
@@ -5048,6 +5113,11 @@ function applyRunEvent(event) {
   if (event.type === "text_reset") {
     resetWorkflowChatDelta(event);
     updateNodeStreamingRecord(event, resetNodeTextStream);
+    return;
+  }
+  if (event.type === "think_delta") {
+    appendWorkflowChatThinkDelta(event);
+    updateNodeStreamingRecord(event, applyNodeThinkDelta);
     return;
   }
   if (event.type === "todo_update") {

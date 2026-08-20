@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyNodeTextDelta, applyNodeTodoSnapshot, normalizeRunEvent, resetNodeTextStream } from "./run-events.js";
+import { applyNodeTextDelta, applyNodeThinkDelta, applyNodeTodoSnapshot, normalizeRunEvent, resetNodeTextStream } from "./run-events.js";
 
 test("text delta events preserve their fragment and streaming state", () => {
   const event = normalizeRunEvent({
@@ -129,4 +129,55 @@ test("todo snapshot reducer tolerates missing record and malformed items", () =>
     { title: "", status: "done" },
     { title: "", status: "" },
   ]);
+});
+
+test("think delta events keep their fragment and accumulate into output.think", () => {
+  const event = normalizeRunEvent({
+    type: "think_delta",
+    status: "streaming",
+    run_id: "run-a",
+    node_id: "agent",
+    node_type: "agent",
+    delta: "先查本体",
+  });
+
+  assert.equal(event.type, "think_delta");
+  assert.equal(event.status, "running");
+  assert.equal(event.delta, "先查本体");
+
+  const first = applyNodeThinkDelta(null, event);
+  assert.deepEqual(first.output, { think: "先查本体" });
+  assert.equal(first.status, "running");
+
+  const second = applyNodeThinkDelta(first, normalizeRunEvent({
+    type: "think_delta",
+    run_id: "run-a",
+    node_id: "agent",
+    delta: "，再生成 SPARQL",
+  }));
+  assert.deepEqual(second.output, { think: "先查本体，再生成 SPARQL" });
+});
+
+test("think deltas accumulate alongside the streaming text output", () => {
+  const record = applyNodeTextDelta(null, normalizeRunEvent({
+    type: "text_delta",
+    run_id: "run-a",
+    node_id: "agent",
+    delta: "正文",
+  }));
+  const withThink = applyNodeThinkDelta(record, normalizeRunEvent({
+    type: "think_delta",
+    run_id: "run-a",
+    node_id: "agent",
+    delta: "思考",
+  }));
+
+  assert.deepEqual(withThink.output, { text: "正文", think: "思考" });
+  // A text reset clears only the text stream, not the think buffer.
+  const reset = resetNodeTextStream(withThink, normalizeRunEvent({
+    type: "text_reset",
+    run_id: "run-a",
+    node_id: "agent",
+  }));
+  assert.deepEqual(reset.output, { text: "", think: "思考" });
 });
