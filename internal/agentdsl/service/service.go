@@ -13,6 +13,7 @@ import (
 
 	"ontofly/internal/agentdsl/dto"
 	"ontofly/internal/agentdsl/model"
+	"ontofly/internal/tenancy"
 )
 
 // DefinitionRepository loads raw Agent DSL definitions.
@@ -31,16 +32,57 @@ type DraftRepository interface {
 	ListAgents(ctx context.Context) ([]model.AgentSummary, error)
 }
 
+// ScopedRepository enforces tenant ownership in the persistence layer. MySQL
+// implements this interface; local repositories keep the single-user contract.
+type ScopedRepository interface {
+	GetDefinitionForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string) (*model.AgentDefinition, error)
+	GetDraftForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string) (*model.AgentDefinition, error)
+	DraftExistsForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string) (bool, error)
+	UpdateDraftForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string, definition model.AgentDefinition) error
+	PublishForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string) (*model.DefinitionRecord, error)
+	ListVersionsForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string) ([]model.DefinitionRecord, error)
+	RollbackForScope(ctx context.Context, scope tenancy.AccessScope, agentRef, recordID string) error
+	ArchiveForScope(ctx context.Context, scope tenancy.AccessScope, agentRef string) error
+	ListAgentsForScope(ctx context.Context, scope tenancy.AccessScope) ([]model.AgentSummary, error)
+}
+
+// PinnedDefinitionRepository loads the exact immutable definition selected
+// when a conversation Run was accepted.
+type PinnedDefinitionRepository interface {
+	GetDefinitionRecordForScope(
+		ctx context.Context,
+		scope tenancy.AccessScope,
+		agentUID string,
+		recordID uint64,
+	) (*model.AgentDefinition, error)
+}
+
+// SystemRepository exposes system-owned Agent operations separately from
+// tenant Agent operations so platform routes cannot resolve a user resource.
+type SystemRepository interface {
+	GetSystemDraft(ctx context.Context, agentRef string) (*model.AgentDefinition, error)
+	UpdateSystemDraft(ctx context.Context, scope tenancy.AccessScope, agentRef string, definition model.AgentDefinition) error
+	PublishSystem(ctx context.Context, scope tenancy.AccessScope, agentRef string) (*model.DefinitionRecord, error)
+}
+
 // ModelConfigValidator validates provider/model selections against the loaded
 // provider manifests without coupling the DSL package to provider implementations.
 type ModelConfigValidator interface {
 	ValidateSelection(providerID string, modelID string, temperature float64, parameters map[string]float64) error
 }
 
+// OntologyBindingValidator checks that an ontology_id references a published
+// ontology in the registry. Implementations live outside this package to avoid
+// circular imports with the ontology service.
+type OntologyBindingValidator interface {
+	ValidateOntologyBinding(ctx context.Context, ontologyID, version string) error
+}
+
 // Service provides validated Agent DSL documents to workflow execution.
 type Service struct {
-	repo           DefinitionRepository
-	modelValidator ModelConfigValidator
+	repo              DefinitionRepository
+	modelValidator    ModelConfigValidator
+	ontologyValidator OntologyBindingValidator
 }
 
 // New creates an Agent DSL service.
@@ -52,9 +94,40 @@ func New(repo DefinitionRepository, validators ...ModelConfigValidator) *Service
 	return service
 }
 
+// WithOntologyValidator attaches an ontology binding validator.
+func (s *Service) WithOntologyValidator(v OntologyBindingValidator) *Service {
+	s.ontologyValidator = v
+	return s
+}
+
 // GetDefinition loads and validates an Agent DSL document.
 func (s *Service) GetDefinition(ctx context.Context, agentID string) (*dto.AgentDefinition, error) {
-	definition, err := s.repo.GetDefinition(ctx, agentID)
+	definition, err := s.getDefinition(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validate(definition); err != nil {
+		return nil, err
+	}
+	return s.toDTO(definition), nil
+}
+
+// GetDefinitionRecord loads and validates one exact published or archived
+// definition record. Draft records are never runnable through this path.
+func (s *Service) GetDefinitionRecord(
+	ctx context.Context,
+	agentUID string,
+	recordID uint64,
+) (*dto.AgentDefinition, error) {
+	repo, ok := s.repo.(PinnedDefinitionRepository)
+	if !ok {
+		return nil, fmt.Errorf("pinned definition loading is not supported")
+	}
+	scope, err := tenancy.RequireUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	definition, err := repo.GetDefinitionRecordForScope(ctx, scope, agentUID, recordID)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +143,7 @@ func (s *Service) GetDraft(ctx context.Context, agentID string) (*dto.AgentDefin
 	if err != nil {
 		return nil, err
 	}
-	definition, err := repo.GetDraft(ctx, agentID)
+	definition, err := s.getDraft(ctx, repo, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +158,7 @@ func (s *Service) GetRunnableDraft(ctx context.Context, agentID string) (*dto.Ag
 	if err != nil {
 		return nil, err
 	}
-	definition, err := repo.GetDraft(ctx, agentID)
+	definition, err := s.getDraft(ctx, repo, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +176,7 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	}
 	definition := s.toModel(request.Definition)
 	definition.ID = agentID
-	exists, err := repo.DraftExists(ctx, agentID)
+	exists, err := s.draftExists(ctx, repo, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,13 +189,37 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
 		return nil, err
 	}
+	if err := s.validateOntologyExists(ctx, definition.OntologyBinding); err != nil {
+		return nil, err
+	}
 	if err := normalizeAndValidateTTLFiles(&definition); err != nil {
 		return nil, err
 	}
-	if err := repo.UpdateDraft(ctx, agentID, definition); err != nil {
+	if err := s.updateDraft(ctx, repo, agentID, definition); err != nil {
 		return nil, err
 	}
-	return s.toDTO(&definition), nil
+	return s.GetDraft(ctx, agentID)
+}
+
+// CreateAgent creates a new user-owned draft. Existing resources in the
+// caller's scope are rejected instead of being overwritten.
+func (s *Service) CreateAgent(ctx context.Context, request dto.CreateAgentRequest) (*dto.AgentDefinition, error) {
+	agentKey := strings.TrimSpace(request.AgentKey)
+	if agentKey == "" {
+		return nil, fmt.Errorf("agent_key is required")
+	}
+	repo, err := s.draftRepo()
+	if err != nil {
+		return nil, err
+	}
+	exists, err := s.draftExists(ctx, repo, agentKey)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, tenancy.ErrConflict
+	}
+	return s.UpdateDraft(ctx, agentKey, dto.UpdateDraftRequest{Definition: request.Definition})
 }
 
 func normalizeOntologyReference(reference *model.OntologyReference) error {
@@ -233,14 +330,21 @@ func (s *Service) Publish(ctx context.Context, agentID string) (*dto.Version, er
 	if err != nil {
 		return nil, err
 	}
-	draft, err := repo.GetDraft(ctx, agentID)
+	draft, err := s.getDraft(ctx, repo, agentID)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.validate(draft); err != nil {
 		return nil, fmt.Errorf("draft is not publishable: %w", err)
 	}
-	record, err := repo.Publish(ctx, agentID)
+	// Require ontology_binding for non-builder agents at publish time.
+	if draft.OntologyBinding == nil && draft.OntologyFile == nil && !strings.HasPrefix(agentID, "agent-builder") {
+		return nil, fmt.Errorf("draft is not publishable: ontology_binding is required")
+	}
+	if err := s.validateOntologyExists(ctx, draft.OntologyBinding); err != nil {
+		return nil, fmt.Errorf("draft is not publishable: %w", err)
+	}
+	record, err := s.publish(ctx, repo, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +358,7 @@ func (s *Service) ListVersions(ctx context.Context, agentID string) ([]dto.Versi
 	if err != nil {
 		return nil, err
 	}
-	records, err := repo.ListVersions(ctx, agentID)
+	records, err := s.listVersions(ctx, repo, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -274,10 +378,109 @@ func (s *Service) Rollback(ctx context.Context, agentID string, request dto.Roll
 	if request.RecordID == "" {
 		return nil, fmt.Errorf("record_id is required")
 	}
-	if err := repo.Rollback(ctx, agentID, request.RecordID); err != nil {
+	if err := s.rollback(ctx, repo, agentID, request.RecordID); err != nil {
 		return nil, err
 	}
 	return s.GetDraft(ctx, agentID)
+}
+
+// ArchiveAgent hides an Agent from runtime and future edits without deleting
+// its definitions.
+func (s *Service) ArchiveAgent(ctx context.Context, agentRef string) error {
+	repo, err := s.draftRepo()
+	if err != nil {
+		return err
+	}
+	scoped, ok := repo.(ScopedRepository)
+	if !ok {
+		return fmt.Errorf("Agent archive requires the tenant repository")
+	}
+	scope, err := tenancy.RequireUser(ctx)
+	if err != nil {
+		return err
+	}
+	return scoped.ArchiveForScope(ctx, scope, agentRef)
+}
+
+// GetSystemAgent returns one system-owned draft to a platform administrator.
+func (s *Service) GetSystemAgent(ctx context.Context, agentRef string) (*dto.AgentDefinition, error) {
+	if _, err := tenancy.RequirePlatformAdmin(ctx); err != nil {
+		return nil, err
+	}
+	repo, err := s.systemRepo()
+	if err != nil {
+		return nil, err
+	}
+	definition, err := repo.GetSystemDraft(ctx, agentRef)
+	if err != nil {
+		return nil, err
+	}
+	return s.toDTO(definition), nil
+}
+
+// UpdateSystemAgentDraft updates only a system-owned Agent.
+func (s *Service) UpdateSystemAgentDraft(
+	ctx context.Context,
+	agentRef string,
+	request dto.UpdateDraftRequest,
+) (*dto.AgentDefinition, error) {
+	scope, err := tenancy.RequirePlatformAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := s.systemRepo()
+	if err != nil {
+		return nil, err
+	}
+	definition := s.toModel(request.Definition)
+	if err := normalizeOntologyReference(definition.OntologyRef); err != nil {
+		return nil, err
+	}
+	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
+		return nil, err
+	}
+	if err := s.validateOntologyExists(ctx, definition.OntologyBinding); err != nil {
+		return nil, err
+	}
+	if err := normalizeAndValidateTTLFiles(&definition); err != nil {
+		return nil, err
+	}
+	if err := repo.UpdateSystemDraft(ctx, scope, agentRef, definition); err != nil {
+		return nil, err
+	}
+	return s.GetSystemAgent(ctx, agentRef)
+}
+
+// PublishSystemAgent publishes only a system-owned Agent.
+func (s *Service) PublishSystemAgent(ctx context.Context, agentRef string) (*dto.Version, error) {
+	scope, err := tenancy.RequirePlatformAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := s.systemRepo()
+	if err != nil {
+		return nil, err
+	}
+	draft, err := repo.GetSystemDraft(ctx, agentRef)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.validate(draft); err != nil {
+		return nil, fmt.Errorf("draft is not publishable: %w", err)
+	}
+	if draft.OntologyBinding == nil && draft.OntologyFile == nil &&
+		!strings.HasPrefix(draft.ID, "agent-builder") {
+		return nil, fmt.Errorf("draft is not publishable: ontology_binding is required")
+	}
+	if err := s.validateOntologyExists(ctx, draft.OntologyBinding); err != nil {
+		return nil, fmt.Errorf("draft is not publishable: %w", err)
+	}
+	record, err := repo.PublishSystem(ctx, scope, agentRef)
+	if err != nil {
+		return nil, err
+	}
+	version := toVersion(*record)
+	return &version, nil
 }
 
 // ListAgents returns per-agent summaries for the space listing.
@@ -286,13 +489,14 @@ func (s *Service) ListAgents(ctx context.Context) ([]dto.AgentSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	summaries, err := repo.ListAgents(ctx)
+	summaries, err := s.listAgents(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	result := make([]dto.AgentSummary, 0, len(summaries))
 	for _, summary := range summaries {
 		result = append(result, dto.AgentSummary{
+			AgentUID:       summary.AgentUID,
 			AgentID:        summary.AgentID,
 			State:          summary.State,
 			NodeCount:      summary.NodeCount,
@@ -305,12 +509,116 @@ func (s *Service) ListAgents(ctx context.Context) ([]dto.AgentSummary, error) {
 	return result, nil
 }
 
+func (s *Service) getDefinition(ctx context.Context, agentRef string) (*model.AgentDefinition, error) {
+	if repo, ok := s.repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return repo.GetDefinitionForScope(ctx, scope, agentRef)
+	}
+	return s.repo.GetDefinition(ctx, agentRef)
+}
+
+func (s *Service) getDraft(ctx context.Context, repo DraftRepository, agentRef string) (*model.AgentDefinition, error) {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return scoped.GetDraftForScope(ctx, scope, agentRef)
+	}
+	return repo.GetDraft(ctx, agentRef)
+}
+
+func (s *Service) draftExists(ctx context.Context, repo DraftRepository, agentRef string) (bool, error) {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return false, err
+		}
+		return scoped.DraftExistsForScope(ctx, scope, agentRef)
+	}
+	return repo.DraftExists(ctx, agentRef)
+}
+
+func (s *Service) updateDraft(ctx context.Context, repo DraftRepository, agentRef string, definition model.AgentDefinition) error {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return err
+		}
+		return scoped.UpdateDraftForScope(ctx, scope, agentRef, definition)
+	}
+	return repo.UpdateDraft(ctx, agentRef, definition)
+}
+
+func (s *Service) publish(ctx context.Context, repo DraftRepository, agentRef string) (*model.DefinitionRecord, error) {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return scoped.PublishForScope(ctx, scope, agentRef)
+	}
+	return repo.Publish(ctx, agentRef)
+}
+
+func (s *Service) listVersions(ctx context.Context, repo DraftRepository, agentRef string) ([]model.DefinitionRecord, error) {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return scoped.ListVersionsForScope(ctx, scope, agentRef)
+	}
+	return repo.ListVersions(ctx, agentRef)
+}
+
+func (s *Service) rollback(ctx context.Context, repo DraftRepository, agentRef, recordID string) error {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return err
+		}
+		return scoped.RollbackForScope(ctx, scope, agentRef, recordID)
+	}
+	return repo.Rollback(ctx, agentRef, recordID)
+}
+
+func (s *Service) listAgents(ctx context.Context, repo DraftRepository) ([]model.AgentSummary, error) {
+	if scoped, ok := repo.(ScopedRepository); ok {
+		scope, err := tenancy.RequireUser(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return scoped.ListAgentsForScope(ctx, scope)
+	}
+	return repo.ListAgents(ctx)
+}
+
 func (s *Service) draftRepo() (DraftRepository, error) {
 	repo, ok := s.repo.(DraftRepository)
 	if !ok {
 		return nil, fmt.Errorf("draft repository is not configured")
 	}
 	return repo, nil
+}
+
+func (s *Service) systemRepo() (SystemRepository, error) {
+	repo, ok := s.repo.(SystemRepository)
+	if !ok {
+		return nil, fmt.Errorf("system Agent repository is not configured")
+	}
+	return repo, nil
+}
+
+// validateOntologyExists checks the ontology_binding references a published ontology.
+func (s *Service) validateOntologyExists(ctx context.Context, binding *model.OntologyBinding) error {
+	if binding == nil || s.ontologyValidator == nil {
+		return nil
+	}
+	return s.ontologyValidator.ValidateOntologyBinding(ctx, binding.OntologyID, binding.Version)
 }
 
 func (s *Service) validate(definition *model.AgentDefinition) error {
@@ -1275,6 +1583,7 @@ func (s *Service) toModel(definition dto.AgentDefinition) model.AgentDefinition 
 func toVersion(record model.DefinitionRecord) dto.Version {
 	return dto.Version{
 		RecordID:    record.RecordID,
+		AgentUID:    record.AgentUID,
 		AgentID:     record.AgentID,
 		State:       record.State,
 		PublishedAt: record.PublishedAt,

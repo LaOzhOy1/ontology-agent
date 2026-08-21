@@ -94,6 +94,65 @@ func TestBuilderToolsSaveAndClone(t *testing.T) {
 	}
 }
 
+func TestSaveAgentDraftPreservesExistingOntology(t *testing.T) {
+	service := &fakeService{drafts: map[string]agentdto.AgentDefinition{
+		"existing": {
+			ID: "existing",
+			OntologyBinding: &agentdto.OntologyBinding{
+				OntologyID: "enterprise",
+				Version:    "2",
+				MappingIDs: []string{"enterprise-map"},
+			},
+			Nodes: []agentdto.Node{{ID: "trigger", Type: agentdto.NodeTypeTrigger}, {ID: "end", Type: agentdto.NodeTypeEnd}},
+			Edges: []agentdto.Edge{{From: "trigger", To: "end"}},
+		},
+	}}
+	save := builderTool(t, service, "save_agent_draft")
+	_, err := save.Call(context.Background(), map[string]any{
+		"agent_id": "existing",
+		"definition": map[string]any{
+			"id":    "existing",
+			"nodes": []any{map[string]any{"id": "trigger", "type": "trigger"}, map[string]any{"id": "end", "type": "end"}},
+			"edges": []any{map[string]any{"from": "trigger", "to": "end"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := service.drafts["existing"].OntologyBinding
+	if binding == nil || binding.OntologyID != "enterprise" || binding.Version != "2" ||
+		len(binding.MappingIDs) != 1 || binding.MappingIDs[0] != "enterprise-map" {
+		t.Fatalf("ontology binding was not preserved: %#v", binding)
+	}
+}
+
+func TestSaveAgentDraftRejectsOntologyChanges(t *testing.T) {
+	service := &fakeService{drafts: map[string]agentdto.AgentDefinition{
+		"existing": {
+			ID:              "existing",
+			OntologyBinding: &agentdto.OntologyBinding{OntologyID: "enterprise", Version: "1"},
+			Nodes:           []agentdto.Node{{ID: "trigger", Type: agentdto.NodeTypeTrigger}, {ID: "end", Type: agentdto.NodeTypeEnd}},
+			Edges:           []agentdto.Edge{{From: "trigger", To: "end"}},
+		},
+	}}
+	save := builderTool(t, service, "save_agent_draft")
+	_, err := save.Call(context.Background(), map[string]any{
+		"agent_id": "existing",
+		"definition": map[string]any{
+			"id":               "existing",
+			"ontology_binding": map[string]any{"ontology_id": "replacement", "version": "1"},
+			"nodes":            []any{map[string]any{"id": "trigger", "type": "trigger"}, map[string]any{"id": "end", "type": "end"}},
+			"edges":            []any{map[string]any{"from": "trigger", "to": "end"}},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected ontology change rejection")
+	}
+	if service.updateCount != 0 {
+		t.Fatalf("ontology change reached UpdateDraft: %d updates", service.updateCount)
+	}
+}
+
 func TestBuilderToolsReadAndUpdateOneNode(t *testing.T) {
 	service := &fakeService{drafts: map[string]agentdto.AgentDefinition{
 		"demo": {
@@ -228,4 +287,17 @@ func TestCreateRuleRejectsUnknownOntology(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected unknown ontology error")
 	}
+}
+
+func builderTool(t *testing.T, service AgentService, name string) interface {
+	Call(context.Context, map[string]any) (any, error)
+} {
+	t.Helper()
+	for _, item := range Tools(service, &uicatalog.Catalog{}) {
+		if item.Definition().Name == name {
+			return item
+		}
+	}
+	t.Fatalf("%s tool not registered", name)
+	return nil
 }

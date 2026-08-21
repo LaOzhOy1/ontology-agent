@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"ontofly/internal/metrics"
 	"ontofly/pkg/logger"
 )
 
@@ -35,11 +36,13 @@ func MiddlewareWithCache(cache *JWKSCache, ssoEndpoint, applicationCode string, 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, err := bearerToken(r)
 			if err != nil {
+				metrics.IncAuthDenial()
 				reject(w, log, r, err)
 				return
 			}
 			claims, err := verifyToken(r.Context(), cache, token, ssoEndpoint, applicationCode)
 			if err != nil {
+				metrics.IncAuthDenial()
 				reject(w, log, r, err)
 				return
 			}

@@ -189,6 +189,9 @@ func (s *Service) GetArtifacts(ctx context.Context, namespace, ontologyID, versi
 	if err != nil {
 		return nil, err
 	}
+	if record == nil {
+		return nil, fmt.Errorf("ontology %q version %q not found in namespace %q", ontologyID, version, namespace)
+	}
 	if record.Status != model.StatusPublished {
 		return nil, fmt.Errorf("ontology %q version %q is not published", ontologyID, version)
 	}

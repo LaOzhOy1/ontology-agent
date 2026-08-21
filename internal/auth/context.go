@@ -12,7 +12,7 @@ type UserContext struct {
 	UserID         string // sub
 	Username       string // preferred_username
 	OrganizationID string
-	Role           string // "admin" | "user"
+	Role           string // "user" | "admin" | "platform_admin"
 	RawToken       string
 	ExpiresAt      time.Time // token expiry, for downstream TTL checks
 }

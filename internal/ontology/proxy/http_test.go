@@ -86,6 +86,19 @@ func TestProxyAllowsAdminWrites(t *testing.T) {
 	}
 }
 
+func TestProxyAllowsPlatformAdminWrites(t *testing.T) {
+	called := false
+	handler := newTestProxy(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusCreated)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, authenticatedRequest(http.MethodPost, "/api/ontologies/ingest", "platform_admin"))
+	if response.Code != http.StatusCreated || !called {
+		t.Fatalf("status = %d, called = %v", response.Code, called)
+	}
+}
+
 func newTestProxy(t *testing.T, upstream http.Handler) *Handler {
 	t.Helper()
 	return newTestProxyWithBasePath(t, upstream, "")

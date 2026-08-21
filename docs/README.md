@@ -6,6 +6,7 @@
 
 ## 当前规范
 
+- [本体、Agent Builder 接口与数据存储说明](ontology-builder-api-and-database.md)
 - [模型 Provider 接入与配置规范](model-provider-guide.md)
 - [Go 项目开发规范](development/go-project-guide.md)
 - [Web 前端模块规范](development/frontend-architecture.md)

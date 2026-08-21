@@ -15,6 +15,7 @@ const (
 // DefinitionRecord stores one draft, published, or archived Agent definition.
 type DefinitionRecord struct {
 	RecordID    string
+	AgentUID    string
 	AgentID     string
 	State       string
 	DSLContent  AgentDefinition
@@ -24,6 +25,7 @@ type DefinitionRecord struct {
 
 // AgentSummary aggregates one Agent's records for the space listing.
 type AgentSummary struct {
+	AgentUID       string
 	AgentID        string
 	State          string
 	NodeCount      int

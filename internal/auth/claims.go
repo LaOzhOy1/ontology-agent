@@ -72,8 +72,15 @@ func (c Claims) Validate(now time.Time, ssoEndpoint, applicationCode string) err
 	if time.Unix(c.ExpiresAt, 0).Sub(time.Unix(c.IssuedAt, 0)) > MaxTokenLifetime {
 		return errors.New("token lifetime exceeds 60 seconds")
 	}
-	if len(c.Roles) != 1 || (c.Roles[0] != "admin" && c.Roles[0] != "user") {
-		return errors.New("roles must contain exactly one of admin or user")
+	if c.Subject == "" {
+		return errors.New("missing sub claim")
+	}
+	if len(c.Roles) != 1 ||
+		(c.Roles[0] != "admin" && c.Roles[0] != "user" && c.Roles[0] != "platform_admin") {
+		return errors.New("roles must contain exactly one of admin, user, or platform_admin")
+	}
+	if c.Roles[0] != "platform_admin" && c.OrganizationID == "" {
+		return errors.New("organization_id is required for user and admin roles")
 	}
 	return nil
 }

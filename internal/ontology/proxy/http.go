@@ -97,7 +97,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch user.Role {
-		case "admin":
+		case "admin", "platform_admin":
 		case "user":
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin role required"})

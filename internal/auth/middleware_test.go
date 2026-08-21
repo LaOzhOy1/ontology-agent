@@ -129,6 +129,27 @@ func TestMiddlewareAcceptsValidToken(t *testing.T) {
 	}
 }
 
+func TestMiddlewareAcceptsPlatformAdminWithoutOrganization(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	stub := newJWKSStub(t, pub)
+	middleware := JWTMiddleware(stub.server.URL, "ontofly")
+	claims := validClaims(stub.server.URL, time.Now())
+	claims["roles"] = []string{"platform_admin"}
+	claims["organization_id"] = ""
+
+	token := signToken(t, priv, map[string]any{"alg": "EdDSA", "typ": "JWT", "kid": "kid-1"}, claims)
+	status, user := runRequest(t, middleware, token)
+	if status != http.StatusOK {
+		t.Fatalf("expected 200, got %d", status)
+	}
+	if user == nil || user.Role != "platform_admin" || user.OrganizationID != "" {
+		t.Fatalf("unexpected user context: %+v", user)
+	}
+}
+
 func TestMiddlewareRejectsInvalidTokens(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -202,9 +223,9 @@ func TestMiddlewareRejectsInvalidTokens(t *testing.T) {
 			claims: mutate(validClaims(stub.server.URL, now), "nbf", now.Add(time.Minute).Unix()),
 		},
 		{
-			name:    "lifetime over 60 seconds",
-			header:  map[string]any{"alg": "EdDSA", "kid": "kid-1"},
-			claims:  mutate(validClaims(stub.server.URL, now), "exp", now.Add(2*time.Minute).Unix()),
+			name:   "lifetime over 60 seconds",
+			header: map[string]any{"alg": "EdDSA", "kid": "kid-1"},
+			claims: mutate(validClaims(stub.server.URL, now), "exp", now.Add(2*time.Minute).Unix()),
 		},
 		{
 			name:   "no roles",
@@ -220,6 +241,16 @@ func TestMiddlewareRejectsInvalidTokens(t *testing.T) {
 			name:   "unknown role",
 			header: map[string]any{"alg": "EdDSA", "kid": "kid-1"},
 			claims: mutate(validClaims(stub.server.URL, now), "roles", []string{"superadmin"}),
+		},
+		{
+			name:   "missing subject",
+			header: map[string]any{"alg": "EdDSA", "kid": "kid-1"},
+			claims: mutate(validClaims(stub.server.URL, now), "sub", ""),
+		},
+		{
+			name:   "user without organization",
+			header: map[string]any{"alg": "EdDSA", "kid": "kid-1"},
+			claims: mutate(validClaims(stub.server.URL, now), "organization_id", ""),
 		},
 		{
 			name:   "unknown kid persists",

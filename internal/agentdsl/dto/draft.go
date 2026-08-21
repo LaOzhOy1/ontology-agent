@@ -8,9 +8,16 @@ type UpdateDraftRequest struct {
 	Definition AgentDefinition `json:"definition"`
 }
 
+// CreateAgentRequest creates one user-owned Agent draft.
+type CreateAgentRequest struct {
+	AgentKey   string          `json:"agent_key"`
+	Definition AgentDefinition `json:"definition"`
+}
+
 // Version describes one stored Agent definition version.
 type Version struct {
 	RecordID    string     `json:"record_id"`
+	AgentUID    string     `json:"agent_uid,omitempty"`
 	AgentID     string     `json:"agent_id"`
 	State       string     `json:"state"`
 	PublishedAt *time.Time `json:"published_at,omitempty"`
@@ -24,6 +31,7 @@ type RollbackRequest struct {
 
 // AgentSummary describes one Agent in the space listing.
 type AgentSummary struct {
+	AgentUID       string     `json:"agent_uid,omitempty"`
 	AgentID        string     `json:"agent_id"`
 	State          string     `json:"state"`
 	NodeCount      int        `json:"node_count"`

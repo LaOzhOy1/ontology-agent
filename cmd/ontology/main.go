@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	rulehandler "ontofly/internal/rule/handler"
 	rulerepo "ontofly/internal/rule/repo"
 	"ontofly/pkg/logger"
+	"ontofly/pkg/mysql"
 )
 
 // Config contains the ontology service startup settings. It mirrors
@@ -84,8 +86,23 @@ func main() {
 		os.Exit(1)
 	}
 
-	ontologyService, artifacts := buildOntologyService(config)
-	ruleRepo := rulerepo.NewFileRepository(config.Storage.RuleDir)
+	var mysqlDB *sql.DB
+	if dsn := strings.TrimSpace(os.Getenv("ONTOAGENT_MYSQL_DSN")); dsn != "" {
+		var err error
+		mysqlDB, err = mysql.Open(ctx, dsn)
+		if err != nil {
+			log.Error(ctx, "open mysql failed", "error", err)
+			os.Exit(1)
+		}
+	}
+
+	ontologyService, artifacts := buildOntologyService(config, mysqlDB)
+	var ruleRepository rulerepo.Repository
+	if mysqlDB != nil {
+		ruleRepository = rulerepo.NewMySQLRepository(mysqlDB)
+	} else {
+		ruleRepository = rulerepo.NewFileRepository(config.Storage.RuleDir)
+	}
 
 	ontop := ontologyquery.NewOntopClient(ontologyquery.OntopConfig{
 		BaseURL:   config.Ontop.BaseURL,
@@ -96,7 +113,7 @@ func main() {
 		Timeout:   time.Duration(config.Ontop.TimeoutSeconds * float64(time.Second)),
 	})
 	catalogCache := ontologytool.NewCatalogCache()
-	toolDeps := ontologytool.Deps{Loader: ontologyService, Rules: ruleRepo, Ontop: ontop, Cache: catalogCache}
+	toolDeps := ontologytool.Deps{Loader: ontologyService, Rules: ruleRepository, Ontop: ontop, Cache: catalogCache}
 	mcpHandler := mcpserver.New(
 		config.APIKey,
 		ontologytool.NewQueryContextTool(toolDeps),
@@ -107,9 +124,9 @@ func main() {
 	)
 
 	ontologyHandler := ontologyhandler.New(ontologyService, config.APIKey).
-		WithRuleLister(ruleRepo).
+		WithRuleLister(ruleRepository).
 		WithCatalogInvalidator(catalogCache)
-	ruleHandler := rulehandler.New(ruleRepo, ontologyService, config.APIKey).
+	ruleHandler := rulehandler.New(ruleRepository, ontologyService, config.APIKey).
 		WithCatalogInvalidator(catalogCache)
 	healthHandler := healthhandler.New(artifacts)
 
@@ -191,8 +208,13 @@ func loadConfig(path string) (Config, error) {
 // buildOntologyService wires the ontology domain service with file-backed
 // stores; external graph/vector/embedding endpoints are enabled through the
 // same environment variables as the API server.
-func buildOntologyService(config Config) (*ontologyservice.Service, ontologyservice.ArtifactStore) {
-	registry := ontologyrepo.NewFileRepository(config.Storage.RegistryPath)
+func buildOntologyService(config Config, mysqlDB *sql.DB) (*ontologyservice.Service, ontologyservice.ArtifactStore) {
+	var registry ontologyservice.Registry
+	if mysqlDB != nil {
+		registry = ontologyrepo.NewMySQLRepository(mysqlDB)
+	} else {
+		registry = ontologyrepo.NewFileRepository(config.Storage.RegistryPath)
+	}
 	artifacts := ontologyservice.NewFileArtifactStore(config.Storage.ArtifactDir)
 	var graphStore ontologyservice.GraphStore = ontologyservice.NewFileGraphStore(config.Storage.GraphDir)
 	if endpoint := strings.TrimSpace(os.Getenv("ONTOLOGY_GRAPH_STORE_ENDPOINT")); endpoint != "" {

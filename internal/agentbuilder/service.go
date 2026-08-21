@@ -239,6 +239,12 @@ func saveDraftTool(service AgentService) mcpserver.Tool {
 			if err != nil {
 				return nil, err
 			}
+			existing, getErr := service.GetDraft(ctx, agentID)
+			if getErr == nil && existing != nil && existing.ID != "" {
+				if err := preserveExistingOntology(existing, &definition); err != nil {
+					return nil, err
+				}
+			}
 			saved, err := service.UpdateDraft(ctx, agentID, agentdto.UpdateDraftRequest{Definition: definition})
 			if err != nil {
 				return nil, err
@@ -532,6 +538,47 @@ func decodeDefinition(value any) (agentdto.AgentDefinition, error) {
 		return definition, fmt.Errorf("decode definition: %w", err)
 	}
 	return definition, nil
+}
+
+func preserveExistingOntology(existing, candidate *agentdto.AgentDefinition) error {
+	if err := preserveOntologyField("semantic_bundle_ref", existing.SemanticBundleRef, &candidate.SemanticBundleRef); err != nil {
+		return err
+	}
+	if err := preserveOntologyField("ontology_ref", existing.OntologyRef, &candidate.OntologyRef); err != nil {
+		return err
+	}
+	if err := preserveOntologyField("ontology_binding", existing.OntologyBinding, &candidate.OntologyBinding); err != nil {
+		return err
+	}
+	if err := preserveOntologyField("ontology_file", existing.OntologyFile, &candidate.OntologyFile); err != nil {
+		return err
+	}
+	return preserveOntologyField("mapping_file", existing.MappingFile, &candidate.MappingFile)
+}
+
+func preserveOntologyField[T any](name string, existing *T, candidate **T) error {
+	if existing == nil {
+		if *candidate != nil {
+			return fmt.Errorf("%s cannot be added when modifying an existing Agent", name)
+		}
+		return nil
+	}
+	if *candidate != nil {
+		if !reflect.DeepEqual(existing, *candidate) {
+			return fmt.Errorf("%s cannot be changed when modifying an existing Agent", name)
+		}
+		return nil
+	}
+	data, err := json.Marshal(existing)
+	if err != nil {
+		return fmt.Errorf("copy existing %s: %w", name, err)
+	}
+	var cloned T
+	if err := json.Unmarshal(data, &cloned); err != nil {
+		return fmt.Errorf("copy existing %s: %w", name, err)
+	}
+	*candidate = &cloned
+	return nil
 }
 
 func newRuleID() string {
