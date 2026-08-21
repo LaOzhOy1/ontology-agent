@@ -38,7 +38,12 @@ metadata:
     app.kubernetes.io/name: ontofly
     app.kubernetes.io/component: api
 spec:
-  replicas: 1
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: ontofly
@@ -52,8 +57,17 @@ spec:
       securityContext:
         fsGroup: 100
       initContainers:
+        - name: migrate
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-nil-fix
+          command: ["/usr/local/bin/ontofly-migrate", "-database", "mysql", "-command", "up"]
+          env:
+            - name: ONTOAGENT_MYSQL_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: ontofly-mysql
+                  key: dsn
         - name: prepare-data-directory
-          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-alitasense-20260818-1
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-nil-fix
           command: ["/bin/sh", "-c", "mkdir -p /data/ontofly && chown 100:100 /data/ontofly"]
           securityContext:
             runAsUser: 0
@@ -62,7 +76,7 @@ spec:
               mountPath: /data
       containers:
         - name: api
-          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-alitasense-20260818-1
+          image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-nil-fix
           imagePullPolicy: Always
           envFrom:
             - secretRef:
@@ -76,22 +90,30 @@ spec:
                 secretKeyRef:
                   name: ontofly-mysql
                   key: dsn
-            - name: ONTOAGENT_DEFINITION_STORE_PATH
-              value: /data/ontofly/agent-definitions.json
-            - name: ONTOAGENT_SESSION_STORE_PATH
-              value: /data/ontofly/session-messages.jsonl
-            - name: ONTOAGENT_TRACE_STORE_PATH
-              value: /data/ontofly/trace-events.jsonl
-            - name: ONTOAGENT_SNAPSHOT_STORE_PATH
-              value: /data/ontofly/run-snapshots.json
-            - name: ONTOLOGY_REGISTRY_STORE_PATH
-              value: /data/ontofly/ontology-registry.json
             - name: ONTOLOGY_ARTIFACT_STORE_PATH
               value: /data/ontofly/ontology-artifacts
-            - name: ONTOLOGY_GRAPH_STORE_PATH
-              value: /data/ontofly/ontology-graphs
-            - name: ONTOLOGY_VECTOR_STORE_PATH
-              value: /data/ontofly/ontology-vectors.json
+            - name: ONTOLOGY_VECTOR_INDEX
+              value: ontofly-ontology-embeddings
+            - name: ONTOLOGY_OPENSEARCH_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: ontofly-datastores
+                  key: opensearch-endpoint
+            - name: ONTOLOGY_GRAPH_STORE_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: ontofly-datastores
+                  key: graph-store-endpoint
+            - name: ONTOLOGY_GRAPH_STORE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: ontofly-datastores
+                  key: graph-store-username
+            - name: ONTOLOGY_GRAPH_STORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ontofly-datastores
+                  key: graph-store-password
             - name: ALITASENSE_ENABLED
               value: "true"
             - name: ALITASENSE_SSO_ENDPOINT
@@ -104,6 +126,20 @@ spec:
               value: "http://ontofly-web.dev-109.svc:80"
             - name: ALITASENSE_SPEC_REVISION
               value: "4"
+            - name: ONTOAGENT_QUOTA_ACTIVE_CHATS
+              value: "100"
+            - name: ONTOAGENT_QUOTA_ACTIVE_BUILDER_THREADS
+              value: "50"
+            - name: ONTOAGENT_QUOTA_DAILY_RUNS
+              value: "1000"
+            - name: ONTOAGENT_QUOTA_CONVERSATION_MESSAGES
+              value: "10000"
+            - name: ONTOAGENT_QUOTA_MESSAGE_BYTES
+              value: "65536"
+            - name: ONTOAGENT_QUOTA_METADATA_BYTES
+              value: "262144"
+            - name: ONTOAGENT_QUOTA_SNAPSHOT_BYTES
+              value: "1048576"
           volumeMounts:
             - name: data
               mountPath: /data
@@ -130,6 +166,55 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: ontofly-data
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ontofly-api
+  namespace: dev-109
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ontofly
+      app.kubernetes.io/component: api
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ontofly-runtime-cleanup
+  namespace: dev-109
+spec:
+  schedule: "17 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: ontofly
+            app.kubernetes.io/component: runtime-cleanup
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: cleanup
+              image: 10.12.0.78:5000/jewel-dev/ontofly-api:dev-109-nil-fix
+              command:
+                - /usr/local/bin/ontofly-cleanup-runtime
+                - -dry-run=false
+                - -batch-size=500
+                - -max-batches=20
+                - -trace-retention-days=30
+                - -audit-retention-days=365
+              env:
+                - name: ONTOAGENT_MYSQL_DSN
+                  valueFrom:
+                    secretKeyRef:
+                      name: ontofly-mysql
+                      key: dsn
 ---
 apiVersion: v1
 kind: Service
@@ -170,7 +255,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: 10.12.0.78:5000/jewel-dev/ontofly-web:dev-109-alitasense-20260818-1
+          image: 10.12.0.78:5000/jewel-dev/ontofly-web:dev-109-nginx-fix
           imagePullPolicy: Always
           ports:
             - name: http
