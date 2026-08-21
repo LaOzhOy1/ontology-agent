@@ -10,16 +10,19 @@ import (
 	"testing"
 
 	"ontofly/internal/auth"
+	"ontofly/internal/httpapi"
 	"ontofly/internal/requestidentity"
 )
 
 // recordedRequest captures one HTTP call seen by the fake MCP server.
 type recordedRequest struct {
-	method   string
-	apiKey   string
-	username string
-	token    string
-	params   any
+	method    string
+	apiKey    string
+	username  string
+	token     string
+	auth      string
+	requestID string
+	params    any
 }
 
 // fakeMCPHandler answers JSON-RPC requests like a real MCP HTTP server and
@@ -38,9 +41,11 @@ func (h *fakeMCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.requests = append(h.requests, recordedRequest{
 		method: request.Method, apiKey: r.Header.Get("X-API-Key"),
-		username: r.Header.Get(requestidentity.HeaderUsername),
-		token:    r.Header.Get(requestidentity.HeaderToken),
-		params:   request.Params,
+		username:  r.Header.Get(requestidentity.HeaderUsername),
+		token:     r.Header.Get(requestidentity.HeaderToken),
+		auth:      r.Header.Get("Authorization"),
+		requestID: r.Header.Get(httpapi.RequestIDHeader),
+		params:    request.Params,
 	})
 	h.mu.Unlock()
 
@@ -118,7 +123,9 @@ func TestMCPHTTPTransportFullFlow(t *testing.T) {
 		t.Fatalf("tools = %#v, want lookup_ontology", tools)
 	}
 
-	ctx := auth.ContextWithUser(context.Background(), &auth.UserContext{Username: "ada", RawToken: "user-token"})
+	ctx := auth.ContextWithUser(requestContext(t, "builder-request-123"), &auth.UserContext{
+		Username: "ada", RawToken: "user-token",
+	})
 	result, err := pool.CallTool(ctx, "ontology-service", "lookup_ontology", map[string]any{"q": "enterprise"})
 	if err != nil {
 		t.Fatalf("CallTool returned error: %v", err)
@@ -140,12 +147,16 @@ func TestMCPHTTPTransportFullFlow(t *testing.T) {
 	}
 	requests := handler.snapshot()
 	for _, request := range requests[:2] {
-		if request.username != "" || request.token != "" {
+		if request.username != "" || request.token != "" || request.auth != "" {
 			t.Fatalf("%s unexpectedly received user credentials", request.method)
 		}
 	}
 	call := requests[2]
-	if call.method != "tools/call" || call.username != "ada" || call.token != "user-token" {
+	if call.method != "tools/call" ||
+		call.username != "ada" ||
+		call.token != "user-token" ||
+		call.auth != "Bearer user-token" ||
+		call.requestID != "builder-request-123" {
 		t.Fatalf("tools/call headers = %#v", call)
 	}
 	params, _ := call.params.(map[string]any)
@@ -156,6 +167,21 @@ func TestMCPHTTPTransportFullFlow(t *testing.T) {
 	if _, exists := arguments["token"]; exists {
 		t.Fatalf("credentials leaked into tool arguments: %#v", arguments)
 	}
+}
+
+func requestContext(t *testing.T, requestID string) context.Context {
+	t.Helper()
+	var result context.Context
+	handler := httpapi.RequestIDMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		result = r.Context()
+	}))
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set(httpapi.RequestIDHeader, requestID)
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if result == nil {
+		t.Fatal("request context was not captured")
+	}
+	return result
 }
 
 func TestMCPHTTPTransportRejectsIncompleteAuthenticatedIdentity(t *testing.T) {

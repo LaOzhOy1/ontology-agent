@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ontofly/internal/auth"
+	"ontofly/internal/httpapi"
 	"ontofly/internal/requestidentity"
 )
 
@@ -107,6 +108,10 @@ func attachRequestIdentity(ctx context.Context, headers http.Header) error {
 	}
 	headers.Set(requestidentity.HeaderUsername, username)
 	headers.Set(requestidentity.HeaderToken, token)
+	headers.Set("Authorization", "Bearer "+token)
+	if requestID := httpapi.RequestIDFromContext(ctx); requestID != "" {
+		headers.Set(httpapi.RequestIDHeader, requestID)
+	}
 	return nil
 }
 

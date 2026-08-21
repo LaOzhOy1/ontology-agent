@@ -20,6 +20,7 @@ import (
 	ontologymodel "ontofly/internal/ontology/model"
 	ruleengine "ontofly/internal/rule/engine"
 	skilldto "ontofly/internal/skill/dto"
+	"ontofly/internal/tenancy"
 	workflowcode "ontofly/internal/workflow/code"
 	"ontofly/internal/workflow/condition"
 	workflowdto "ontofly/internal/workflow/dto"
@@ -43,6 +44,10 @@ type DSLReader interface {
 
 type runnableDraftReader interface {
 	GetRunnableDraft(ctx context.Context, agentID string) (*agentdsldto.AgentDefinition, error)
+}
+
+type pinnedDefinitionReader interface {
+	GetDefinitionRecord(ctx context.Context, agentUID string, recordID uint64) (*agentdsldto.AgentDefinition, error)
 }
 
 // AgentRunner executes one agent node and resumes suspended ones.
@@ -167,6 +172,29 @@ func (s *Service) Run(
 	return s.run(ctx, agentID, request, agentrunmodel.DefinitionSourcePublished)
 }
 
+// RunPinned executes the immutable definition record selected when a durable
+// conversation Run was accepted.
+func (s *Service) RunPinned(
+	ctx context.Context,
+	runID string,
+	agentUID string,
+	definitionRecordID uint64,
+	request workflowdto.RunRequest,
+) (<-chan observabilitymodel.Event, error) {
+	if strings.TrimSpace(runID) == "" {
+		return nil, fmt.Errorf("run ID is required")
+	}
+	reader, ok := s.dslReader.(pinnedDefinitionReader)
+	if !ok {
+		return nil, fmt.Errorf("pinned definition loading is not supported")
+	}
+	definition, err := reader.GetDefinitionRecord(ctx, agentUID, definitionRecordID)
+	if err != nil {
+		return nil, err
+	}
+	return s.runDefinition(ctx, runID, agentUID, request, agentrunmodel.DefinitionSourcePublished, definitionRecordID, definition)
+}
+
 // RunDraft executes the current editable draft for workflow debugging.
 func (s *Service) RunDraft(
 	ctx context.Context,
@@ -190,10 +218,26 @@ func (s *Service) run(
 	if err != nil {
 		return nil, err
 	}
+	return s.runDefinition(ctx, runID, agentID, request, definitionSource, 0, definition)
+}
+
+func (s *Service) runDefinition(
+	ctx context.Context,
+	runID string,
+	agentID string,
+	request workflowdto.RunRequest,
+	definitionSource agentrunmodel.DefinitionSource,
+	definitionRecordID uint64,
+	definition *agentdsldto.AgentDefinition,
+) (<-chan observabilitymodel.Event, error) {
+	ctx = ensureRunScope(ctx, runID, agentID, request.SessionID)
 	input, err := applyTriggerDefaults(definition, request.Input)
 	if err != nil {
 		events := make(chan observabilitymodel.Event)
-		run := graphRun{runID: runID, agentID: agentID, definitionSource: definitionSource, sessionID: request.SessionID, input: request.Input}
+		run := graphRun{
+			runID: runID, agentID: agentID, definitionSource: definitionSource,
+			definitionRecordID: definitionRecordID, sessionID: request.SessionID, input: request.Input,
+		}
 		go func() {
 			defer close(events)
 			s.emitGraphFailure(withSessionID(ctx, request.SessionID), run, request.Input, err, events)
@@ -208,7 +252,8 @@ func (s *Service) run(
 	ctx = withSessionID(ctx, request.SessionID)
 	run := graphRun{
 		runID: runID, agentID: agentID, definitionSource: definitionSource,
-		sessionID: request.SessionID, input: input,
+		definitionRecordID: definitionRecordID,
+		sessionID:          request.SessionID, input: input,
 		toolRuntime: toolRuntime,
 	}
 	s.initChatVars(ctx, &run, definition)
@@ -312,11 +357,21 @@ func (s *Service) Resume(
 	if snapshot.State != agentrunmodel.RunStateWaitingHuman {
 		return nil, fmt.Errorf("run %q is not waiting for human input", runID)
 	}
+	ctx = ensureRunScope(ctx, snapshot.RunID, snapshot.AgentID, snapshot.SessionID)
 	definitionSource := snapshot.DefinitionSource
 	if definitionSource == "" {
 		definitionSource = agentrunmodel.DefinitionSourcePublished
 	}
-	definition, err := s.loadDefinition(ctx, snapshot.AgentID, definitionSource)
+	var definition *agentdsldto.AgentDefinition
+	if snapshot.DefinitionRecordID != 0 {
+		reader, ok := s.dslReader.(pinnedDefinitionReader)
+		if !ok {
+			return nil, fmt.Errorf("pinned definition loading is not supported")
+		}
+		definition, err = reader.GetDefinitionRecord(ctx, snapshot.AgentID, snapshot.DefinitionRecordID)
+	} else {
+		definition, err = s.loadDefinition(ctx, snapshot.AgentID, definitionSource)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +383,8 @@ func (s *Service) Resume(
 	ctx = withSessionID(ctx, snapshot.SessionID)
 	run := graphRun{
 		runID: snapshot.RunID, agentID: snapshot.AgentID, definitionSource: definitionSource,
-		sessionID: snapshot.SessionID, input: snapshot.Input,
+		definitionRecordID: snapshot.DefinitionRecordID,
+		sessionID:          snapshot.SessionID, input: snapshot.Input,
 		toolRuntime: toolRuntime,
 	}
 	s.initChatVars(ctx, &run, definition)
@@ -394,6 +450,7 @@ func (s *Service) runNodeFromSource(
 	if err != nil {
 		return nil, err
 	}
+	ctx = ensureRunScope(ctx, runID, agentID, request.SessionID)
 	events := make(chan observabilitymodel.Event)
 	ctx = withSessionID(ctx, request.SessionID)
 	run := graphRun{
@@ -425,12 +482,13 @@ func (s *Service) loadDefinition(
 }
 
 type graphRun struct {
-	runID            string
-	agentID          string
-	definitionSource agentrunmodel.DefinitionSource
-	sessionID        string
-	input            any
-	toolRuntime      agentrundto.ToolRuntimeContext
+	runID              string
+	agentID            string
+	definitionSource   agentrunmodel.DefinitionSource
+	definitionRecordID uint64
+	sessionID          string
+	input              any
+	toolRuntime        agentrundto.ToolRuntimeContext
 	// inputOverrides carries user-supplied values for a node's declared input
 	// variables during single-node debug runs. It is nil for full graph runs.
 	inputOverrides map[string]any
@@ -1564,7 +1622,8 @@ func (s *Service) suspendRun(
 		return
 	}
 	snapshot := agentrunmodel.RunSnapshot{
-		RunID: run.runID, AgentID: run.agentID, DefinitionSource: run.definitionSource, SessionID: run.sessionID,
+		RunID: run.runID, AgentID: run.agentID, DefinitionRecordID: run.definitionRecordID,
+		DefinitionSource: run.definitionSource, SessionID: run.sessionID,
 		State: agentrunmodel.RunStateWaitingHuman, SuspendedNode: node.ID, Input: run.input,
 		HumanPrompt: suspension.HumanPrompt, HumanOptions: toSnapshotHumanOptions(suspension.HumanOptions), Messages: toSnapshotMessages(suspension.Messages),
 		PendingTool: toSnapshotToolCall(suspension.PendingTool), Todos: toSnapshotTodos(suspension.Todos), CompletedNodes: completedNodes,
@@ -2225,6 +2284,32 @@ func withSessionID(ctx context.Context, sessionID string) context.Context {
 func requestSessionIDFromContext(ctx context.Context) string {
 	value, _ := ctx.Value(sessionIDContextKey{}).(string)
 	return value
+}
+
+func ensureRunScope(ctx context.Context, runID, agentID, sessionID string) context.Context {
+	if scope, ok := tenancy.RunScopeFromContext(ctx); ok {
+		scope.RunID = runID
+		scope.AgentUID = agentID
+		scope.SessionID = sessionID
+		return tenancy.ContextWithRunScope(ctx, scope)
+	}
+	access, err := tenancy.RequireUser(ctx)
+	if err != nil || access.Role == tenancy.RolePlatformAdmin {
+		return ctx
+	}
+	conversationID := strings.TrimSpace(sessionID)
+	if conversationID == "" {
+		conversationID = runID
+	}
+	return tenancy.ContextWithRunScope(ctx, tenancy.RunScope{
+		OrganizationID:   access.OrganizationID,
+		UserID:           access.UserID,
+		ConversationType: tenancy.ConversationTypeWorkflow,
+		ConversationID:   conversationID,
+		SessionID:        strings.TrimSpace(sessionID),
+		RunID:            runID,
+		AgentUID:         agentID,
+	})
 }
 
 func (s *Service) findNode(definition *agentdsldto.AgentDefinition, nodeID string) (agentdsldto.Node, error) {

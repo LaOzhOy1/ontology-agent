@@ -793,6 +793,9 @@ func TestRunRecordsTraceEvents(t *testing.T) {
 type staticDSLReader struct {
 	definition *agentdsldto.AgentDefinition
 	draft      *agentdsldto.AgentDefinition
+	pinned     *agentdsldto.AgentDefinition
+	pinnedUID  string
+	pinnedID   uint64
 }
 
 type recordingWorkflowSkillDispatcher struct {
@@ -829,6 +832,16 @@ func (r staticDSLReader) GetDraft(ctx context.Context, agentID string) (*agentds
 		return r.draft, nil
 	}
 	return r.definition, nil
+}
+
+func (r *staticDSLReader) GetDefinitionRecord(
+	_ context.Context,
+	agentUID string,
+	recordID uint64,
+) (*agentdsldto.AgentDefinition, error) {
+	r.pinnedUID = agentUID
+	r.pinnedID = recordID
+	return r.pinned, nil
 }
 
 type recordingAgentRunner struct {
