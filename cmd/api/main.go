@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	adminhandler "ontofly/internal/admin/handler"
+	adminrepo "ontofly/internal/admin/repo"
+	adminservice "ontofly/internal/admin/service"
 	"ontofly/internal/agentbuilder"
 	agentdslhandler "ontofly/internal/agentdsl/handler"
 	agentdslrepo "ontofly/internal/agentdsl/repo"
@@ -21,10 +24,18 @@ import (
 	agentrunrepo "ontofly/internal/agentrun/repo"
 	agentrunservice "ontofly/internal/agentrun/service"
 	"ontofly/internal/auth"
+	builderhandler "ontofly/internal/builder/handler"
+	builderrepo "ontofly/internal/builder/repo"
+	builderservice "ontofly/internal/builder/service"
+	chathandler "ontofly/internal/chat/handler"
+	chatrepo "ontofly/internal/chat/repo"
+	chatservice "ontofly/internal/chat/service"
 	chatvarrepo "ontofly/internal/chatvar/repo"
 	chatvarservice "ontofly/internal/chatvar/service"
 	healthhandler "ontofly/internal/health"
+	"ontofly/internal/httpapi"
 	"ontofly/internal/mcpserver"
+	appmetrics "ontofly/internal/metrics"
 	"ontofly/internal/modelprovider"
 	anthropicprovider "ontofly/internal/modelprovider/anthropic"
 	deepseekprovider "ontofly/internal/modelprovider/deepseek"
@@ -35,6 +46,7 @@ import (
 	ontologyproxy "ontofly/internal/ontology/proxy"
 	ontologyrepo "ontofly/internal/ontology/repo"
 	ontologyservice "ontofly/internal/ontology/service"
+	"ontofly/internal/quota"
 	"ontofly/internal/registration"
 	rulerepo "ontofly/internal/rule/repo"
 	sessionhandler "ontofly/internal/session/handler"
@@ -133,6 +145,11 @@ func main() {
 		log.Error(ctx, "load config failed", "error", err)
 		os.Exit(1)
 	}
+	quotaLimits, err := quota.LoadFromEnv()
+	if err != nil {
+		log.Error(ctx, "load quota limits failed", "error", err)
+		os.Exit(1)
+	}
 	manifests, err := modelprovider.LoadManifests(config.ModelProviderPath)
 	if err != nil {
 		log.Error(ctx, "load model provider manifests failed", "error", err)
@@ -165,6 +182,10 @@ func main() {
 		}
 		dslRepo = mysqlDSLRepo
 	} else {
+		if config.AlitaSenseEnabled {
+			log.Error(ctx, "mysql is required when alitasense is enabled")
+			os.Exit(1)
+		}
 		fileRepo := agentdslrepo.NewStoreRepository(config.DefinitionStorePath, config.SeedDSLPaths()...)
 		if err := fileRepo.Migrate(ctx); err != nil {
 			log.Error(ctx, "migrate agent definition store failed", "error", err)
@@ -173,19 +194,37 @@ func main() {
 		dslRepo = fileRepo
 	}
 	dslService := agentdslservice.New(dslRepo, providerRegistry)
-	sessionRepo, err := buildSessionRepository(ctx, config, log)
-	if err != nil {
-		log.Error(ctx, "build session repository failed", "error", err)
-		os.Exit(1)
+	var sessionRepo sessionservice.MessageRepository
+	if mysqlDB != nil {
+		sessionRepo = sessionrepo.NewMySQLRepository(mysqlDB)
+		log.Info(ctx, "using mysql tenant session repository")
+	} else {
+		sessionRepo, err = buildSessionRepository(ctx, config, log)
+		if err != nil {
+			log.Error(ctx, "build session repository failed", "error", err)
+			os.Exit(1)
+		}
 	}
 	sessionService := sessionservice.New(sessionRepo)
-	chatVarRepo, err := buildChatVarRepository(ctx, config, log)
-	if err != nil {
-		log.Error(ctx, "build chat variable repository failed", "error", err)
-		return
+	var chatVarRepo chatvarservice.Repository
+	if mysqlDB != nil {
+		chatVarRepo = chatvarrepo.NewMySQLRepository(mysqlDB)
+		log.Info(ctx, "using mysql tenant chat variable repository")
+	} else {
+		chatVarRepo, err = buildChatVarRepository(ctx, config, log)
+		if err != nil {
+			log.Error(ctx, "build chat variable repository failed", "error", err)
+			return
+		}
 	}
 	chatVarService := chatvarservice.New(chatVarRepo)
-	traceRepo := observabilityrepo.NewFileRepository(config.TraceStorePath)
+	var traceRepo observabilityservice.TraceRepository
+	if mysqlDB != nil {
+		traceRepo = observabilityrepo.NewMySQLRepository(mysqlDB)
+		log.Info(ctx, "using mysql tenant trace repository")
+	} else {
+		traceRepo = observabilityrepo.NewFileRepository(config.TraceStorePath)
+	}
 	traceService := observabilityservice.New(traceRepo)
 	skillService := skillservice.NewStrictOntologySkills(skillservice.OntologyToolConfigFromEnv())
 	if err := uiCatalog.ValidateBindings(skillService.IDs(), mcpServerIDs(config.MCPServers)); err != nil {
@@ -212,14 +251,20 @@ func main() {
 	for _, provider := range providerRegistry.Providers() {
 		agentService.WithAdapter(provider.ID(), provider)
 	}
-	ontologyService, ontologyArtifacts := buildOntologyService(config)
+	ontologyService, ontologyArtifacts := buildOntologyService(config, mysqlDB)
+	dslService.WithOntologyValidator(agentdslservice.NewOntologyRegistryValidator(ontologyService))
 	var ruleRepo rulerepo.Repository
 	if mysqlDB != nil {
 		ruleRepo = rulerepo.NewMySQLRepository(mysqlDB)
 	} else {
 		ruleRepo = rulerepo.NewFileRepository(config.RuleStorePath)
 	}
-	snapshotRepo := agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
+	var snapshotRepo workflowservice.SnapshotStore
+	if mysqlDB != nil {
+		snapshotRepo = agentrunrepo.NewSnapshotMySQLRepository(mysqlDB).WithLimits(quotaLimits)
+	} else {
+		snapshotRepo = agentrunrepo.NewSnapshotFileRepository(config.SnapshotStorePath)
+	}
 	workflowService := workflowservice.NewWithConfig(
 		dslService,
 		agentService,
@@ -232,6 +277,35 @@ func main() {
 	handlerAPIKey := config.APIKey
 	if config.AlitaSenseEnabled {
 		handlerAPIKey = ""
+	}
+	var chatHandler *chathandler.Handler
+	var builderHandler *builderhandler.Handler
+	var adminHandler *adminhandler.Handler
+	if mysqlDB != nil {
+		chatRepository := chatrepo.NewMySQLRepository(mysqlDB).WithLimits(quotaLimits)
+		if recovered, err := chatRepository.RecoverStaleRuns(ctx, time.Now().UTC().Add(-5*time.Minute)); err != nil {
+			log.Error(ctx, "recover stale Chat Runs failed", "error", err)
+			os.Exit(1)
+		} else if recovered > 0 {
+			appmetrics.AddStaleRecoveries(recovered)
+			log.Info(ctx, "recovered stale Chat Runs", "count", recovered)
+		}
+		go runChatRecovery(ctx, chatRepository, log)
+		chatHandler = chathandler.New(chatservice.New(chatRepository, workflowService), handlerAPIKey)
+		builderRepository := builderrepo.NewMySQLRepository(mysqlDB).WithLimits(quotaLimits)
+		if recovered, err := builderRepository.RecoverStaleRuns(ctx, time.Now().UTC().Add(-5*time.Minute)); err != nil {
+			log.Error(ctx, "recover stale Builder Runs failed", "error", err)
+			os.Exit(1)
+		} else if recovered > 0 {
+			appmetrics.AddStaleRecoveries(recovered)
+			log.Info(ctx, "recovered stale Builder Runs", "count", recovered)
+		}
+		go runBuilderRecovery(ctx, builderRepository, log)
+		builderHandler = builderhandler.New(builderservice.New(builderRepository, workflowService), handlerAPIKey)
+		adminHandler = adminhandler.New(
+			adminservice.New(adminrepo.NewMySQLRepository(mysqlDB)),
+			handlerAPIKey,
+		)
 	}
 	workflowHandler := workflowhandler.New(workflowService, handlerAPIKey)
 	resumeHandler := workflowhandler.NewResumeHandler(workflowService, handlerAPIKey)
@@ -258,8 +332,10 @@ func main() {
 	healthHandler := healthhandler.New(ontologyArtifacts)
 
 	mux := http.NewServeMux()
+	metricsHandler := appmetrics.NewHandler(mysqlDB)
 	mux.Handle("/health", healthHandler)
 	mux.Handle("/health/", healthHandler)
+	mux.Handle("/metrics", metricsHandler)
 	mux.Handle("/model-providers", modelHandler)
 	mux.Handle("/ui-catalog", uiCatalogHandler)
 	mux.Handle("/tools/debug", skillDebugHandler)
@@ -270,10 +346,32 @@ func main() {
 	mux.Handle("/api/rules/", ontologyProxy)
 	mux.Handle("/agents", agentDSLHandler) // GET /agents lists the space's agents.
 	mux.Handle("/agents/", routeAgentRequests(workflowHandler, agentDSLHandler))
-	mux.Handle("/sessions/", sessionHandler)
-	mux.Handle("/runs/", routeRunRequests(resumeHandler, traceHandler))
+	mux.HandleFunc("/platform/system-agents/", agentDSLHandler.ServePlatformHTTP)
+	if config.AlitaSenseEnabled {
+		mux.HandleFunc("/sessions/", func(w http.ResponseWriter, r *http.Request) {
+			httpapi.WriteError(w, r, http.StatusNotFound, httpapi.CodeNotFound, "resource not found")
+		})
+	} else {
+		mux.Handle("/sessions/", sessionHandler)
+	}
+	if config.AlitaSenseEnabled {
+		mux.Handle("/runs/", traceHandler)
+	} else {
+		mux.Handle("/runs/", routeRunRequests(resumeHandler, traceHandler))
+	}
 	mux.Handle("/logs/runs", traceHandler)
 	mux.Handle("/logs/runs/", traceHandler)
+	if chatHandler != nil {
+		mux.Handle("/chats", chatHandler)
+		mux.Handle("/chats/", chatHandler)
+	}
+	if builderHandler != nil {
+		mux.Handle("/builder/threads", builderHandler)
+		mux.Handle("/builder/threads/", builderHandler)
+	}
+	if adminHandler != nil {
+		mux.Handle("/admin/", adminHandler)
+	}
 	mux.Handle("/", workflowHandler)
 
 	// rootHandler is the outermost handler; in AlitaSense mode it exposes the
@@ -285,6 +383,7 @@ func main() {
 		// is registered on the outer mux ahead of the JWT-protected routes.
 		outer := http.NewServeMux()
 		outer.HandleFunc(registration.HealthPath, registration.HealthHandler)
+		outer.Handle("/metrics", metricsHandler)
 		outer.Handle("/", auth.JWTMiddleware(config.AlitaSenseSSOEndpoint, alitaSenseApplicationCode)(mux))
 		rootHandler = outer
 
@@ -302,6 +401,7 @@ func main() {
 			}
 		}()
 	}
+	rootHandler = httpapi.RequestIDMiddleware(rootHandler)
 
 	server := &http.Server{
 		Addr:              config.Addr,
@@ -313,6 +413,44 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Error(ctx, "api server failed", "error", err)
 		os.Exit(1)
+	}
+}
+
+func runChatRecovery(ctx context.Context, repository *chatrepo.MySQLRepository, log *logger.Logger) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			recovered, err := repository.RecoverStaleRuns(ctx, time.Now().UTC().Add(-5*time.Minute))
+			if err != nil {
+				log.Error(ctx, "periodic stale Chat Run recovery failed", "error", err)
+			} else if recovered > 0 {
+				appmetrics.AddStaleRecoveries(recovered)
+				log.Info(ctx, "recovered stale Chat Runs", "count", recovered)
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func runBuilderRecovery(ctx context.Context, repository *builderrepo.MySQLRepository, log *logger.Logger) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			recovered, err := repository.RecoverStaleRuns(ctx, time.Now().UTC().Add(-5*time.Minute))
+			if err != nil {
+				log.Error(ctx, "periodic stale Builder Run recovery failed", "error", err)
+			} else if recovered > 0 {
+				appmetrics.AddStaleRecoveries(recovered)
+				log.Info(ctx, "recovered stale Builder Runs", "count", recovered)
+			}
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -500,8 +638,13 @@ func loadConfig(path string) (Config, error) {
 	return config, nil
 }
 
-func buildOntologyService(config Config) (*ontologyservice.Service, ontologyservice.ArtifactStore) {
-	registry := ontologyrepo.NewFileRepository(config.OntologyRegistryStorePath)
+func buildOntologyService(config Config, mysqlDB *sql.DB) (*ontologyservice.Service, ontologyservice.ArtifactStore) {
+	var registry ontologyservice.Registry
+	if mysqlDB != nil {
+		registry = ontologyrepo.NewMySQLRepository(mysqlDB)
+	} else {
+		registry = ontologyrepo.NewFileRepository(config.OntologyRegistryStorePath)
+	}
 	artifacts := ontologyservice.NewFileArtifactStore(config.OntologyArtifactStorePath)
 	var graphStore ontologyservice.GraphStore = ontologyservice.NewFileGraphStore(config.OntologyGraphStorePath)
 	if endpoint := strings.TrimSpace(os.Getenv("ONTOLOGY_GRAPH_STORE_ENDPOINT")); endpoint != "" {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 )
 
 // Logger writes structured-enough local service logs without external dependencies.
@@ -33,6 +34,30 @@ func (l *Logger) write(ctx context.Context, level string, message string, fields
 	if l == nil || l.writer == nil {
 		return
 	}
-	l.writer.Printf("level=%s message=%q fields=%v", level, message, fields)
+	l.writer.Printf("level=%s message=%q fields=%v", level, message, sanitizeFields(fields))
 	_ = ctx
+}
+
+func sanitizeFields(fields []any) []any {
+	sanitized := append([]any(nil), fields...)
+	for index := 0; index+1 < len(sanitized); index += 2 {
+		key, ok := sanitized[index].(string)
+		if ok && sensitiveKey(key) {
+			sanitized[index+1] = "[REDACTED]"
+		}
+	}
+	return sanitized
+}
+
+func sensitiveKey(key string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(key, "-", "_"))
+	for _, fragment := range []string{
+		"authorization", "token", "jwt", "api_key", "apikey", "password",
+		"secret", "dsn", "content", "prompt", "message_body", "tool_arguments",
+	} {
+		if strings.Contains(normalized, fragment) {
+			return true
+		}
+	}
+	return false
 }
