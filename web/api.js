@@ -25,7 +25,7 @@ export function createAPI(baseURL, apiKey, options = {}) {
     const response = await fetchAPI(url, requestOptions);
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error ?? `HTTP ${response.status}`);
+      throw new Error(apiErrorMessage(payload, `HTTP ${response.status}`));
     }
     return response.json();
   }
@@ -34,20 +34,22 @@ export function createAPI(baseURL, apiKey, options = {}) {
     const response = await fetchAPI(url, requestOptions);
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error ?? `HTTP ${response.status}`);
+      throw new Error(apiErrorMessage(payload, `HTTP ${response.status}`));
     }
   }
 
   async function requestEventStream(url, payload, options = {}) {
+    const headers = authHeaders({ Accept: "text/event-stream", "Content-Type": "application/json" }, apiKey);
+    if (options.requestID) headers["X-Request-ID"] = options.requestID;
     const response = await fetchAPI(url, {
       method: "POST",
-      headers: authHeaders({ Accept: "text/event-stream", "Content-Type": "application/json" }, apiKey),
+      headers,
       body: JSON.stringify(payload),
       signal: options.signal,
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error ?? `SSE request failed: HTTP ${response.status}`);
+      throw new Error(apiErrorMessage(payload, `SSE request failed: HTTP ${response.status}`));
     }
     if (!response.body) throw new Error("SSE request failed: empty response body");
     return response;
@@ -76,6 +78,92 @@ export function createAPI(baseURL, apiKey, options = {}) {
       return requestJSON(`${baseURL}/logs/runs${search ? `?${search}` : ""}`, { headers: jsonHeaders });
     },
     getRun: (runID) => requestJSON(`${baseURL}/logs/runs/${encodeURIComponent(runID)}`, { headers: jsonHeaders }),
+    createChat: (agentID, title = "") =>
+      requestJSON(`${baseURL}/chats`, {
+        method: "POST",
+        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agent_id: agentID,
+          title: title || undefined,
+        }),
+      }),
+    listChats: (query = {}) => {
+      const search = conversationQuery(query);
+      return requestJSON(`${baseURL}/chats${search}`, { headers: jsonHeaders });
+    },
+    getChat: (chatID) =>
+      requestJSON(`${baseURL}/chats/${encodeURIComponent(chatID)}`, { headers: jsonHeaders }),
+    listChatMessages: (chatID, query = {}) => {
+      const search = conversationQuery(query, "before");
+      return requestJSON(
+        `${baseURL}/chats/${encodeURIComponent(chatID)}/messages${search}`,
+        { headers: jsonHeaders },
+      );
+    },
+    archiveChat: (chatID) =>
+      requestNoContent(`${baseURL}/chats/${encodeURIComponent(chatID)}`, {
+        method: "DELETE",
+        headers: jsonHeaders,
+      }),
+    sendChatMessage: (chatID, content, clientRequestID, variables = {}, options = {}) =>
+      requestEventStream(
+        `${baseURL}/chats/${encodeURIComponent(chatID)}/messages`,
+        {
+          content,
+          client_request_id: clientRequestID,
+          variables: Object.keys(variables).length ? variables : undefined,
+        },
+        { ...options, requestID: clientRequestID },
+      ),
+    resumeChatRun: (chatID, runID, humanInput, option, options = {}) =>
+      requestEventStream(
+        `${baseURL}/chats/${encodeURIComponent(chatID)}/runs/${encodeURIComponent(runID)}/resume`,
+        { human_input: humanInput, option },
+        { ...options, requestID: runID },
+      ),
+    createBuilderThread: (targetAgentID = "", title = "") =>
+      requestJSON(`${baseURL}/builder/threads`, {
+        method: "POST",
+        headers: { ...jsonHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_agent_id: targetAgentID || undefined,
+          title: title || undefined,
+        }),
+      }),
+    listBuilderThreads: (query = {}) => {
+      const search = conversationQuery(query);
+      return requestJSON(`${baseURL}/builder/threads${search}`, { headers: jsonHeaders });
+    },
+    getBuilderThread: (threadID) =>
+      requestJSON(`${baseURL}/builder/threads/${encodeURIComponent(threadID)}`, { headers: jsonHeaders }),
+    listBuilderTurns: (threadID, query = {}) => {
+      const search = conversationQuery(query, "before");
+      return requestJSON(
+        `${baseURL}/builder/threads/${encodeURIComponent(threadID)}/turns${search}`,
+        { headers: jsonHeaders },
+      );
+    },
+    archiveBuilderThread: (threadID) =>
+      requestNoContent(`${baseURL}/builder/threads/${encodeURIComponent(threadID)}`, {
+        method: "DELETE",
+        headers: jsonHeaders,
+      }),
+    sendBuilderMessage: (threadID, content, clientRequestID, ontologyID = "", options = {}) =>
+      requestEventStream(
+        `${baseURL}/builder/threads/${encodeURIComponent(threadID)}/messages`,
+        {
+          content,
+          client_request_id: clientRequestID,
+          ontology_id: ontologyID || undefined,
+        },
+        { ...options, requestID: clientRequestID },
+      ),
+    resumeBuilderRun: (threadID, runID, humanInput, option, options = {}) =>
+      requestEventStream(
+        `${baseURL}/builder/threads/${encodeURIComponent(threadID)}/runs/${encodeURIComponent(runID)}/resume`,
+        { human_input: humanInput, option },
+        { ...options, requestID: runID },
+      ),
     getAgentDraft: (agentID) => requestJSON(`${baseURL}/agents/${encodeURIComponent(agentID)}/draft`, { headers: jsonHeaders }),
     saveAgentDraft: (agentID, definition) =>
       requestJSON(`${baseURL}/agents/${encodeURIComponent(agentID)}/draft`, {
@@ -152,6 +240,15 @@ export function createAPI(baseURL, apiKey, options = {}) {
   };
 }
 
+function conversationQuery(values, cursorKey = "cursor") {
+  const query = new URLSearchParams();
+  if (values.status) query.set("status", values.status);
+  if (values[cursorKey]) query.set(cursorKey, values[cursorKey]);
+  if (values.limit) query.set("limit", String(values.limit));
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
 function ontologyQuery({ namespace, version, applyRules } = {}) {
   const query = new URLSearchParams();
   if (namespace) query.set("namespace", namespace);
@@ -163,6 +260,12 @@ function ontologyQuery({ namespace, version, applyRules } = {}) {
 
 function hasOverrides(overrides) {
   return Boolean(overrides) && Object.keys(overrides).length > 0;
+}
+
+function apiErrorMessage(payload, fallback) {
+  if (typeof payload?.error === "string" && payload.error) return payload.error;
+  if (typeof payload?.error?.message === "string" && payload.error.message) return payload.error.message;
+  return fallback;
 }
 
 export async function consumeEventStream(response, onEvent) {

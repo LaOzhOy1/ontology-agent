@@ -68,6 +68,16 @@ import { createOntologyBindingPanel, normalizeOntologyBinding } from "./ontology
 import { createAutoSaveController } from "./auto-save.js";
 import { detectRuntimeBasePath, isDeployedMode } from "./base-path.js";
 import { createBuilderView } from "./builder-view.js";
+import { buildBuilderRunInput } from "./builder-input.js";
+import {
+  CHAT_SESSION_STORAGE_KEY,
+  applyChatStreamEnvelope,
+  createChatSession,
+  messageFromChatRecord,
+  newChatRequestID,
+  normalizeChatSession,
+  pendingResumeFromChatMessages,
+} from "./chat-session.js";
 import {
   createRequirementSession,
   normalizeRequirementSession,
@@ -202,6 +212,7 @@ const els = {
   sortFilter: document.querySelector("#sortFilter"),
   createDialog: document.querySelector("#createDialog"),
   closeCreateDialog: document.querySelector("#closeCreateDialog"),
+  ontologySelect: document.querySelector("#ontologySelect"),
   ontologyFileInput: document.querySelector("#ontologyFileInput"),
   mappingFileInput: document.querySelector("#mappingFileInput"),
   dslFileInput: document.querySelector("#dslFileInput"),
@@ -276,6 +287,13 @@ const els = {
   workflowRunInputHint: document.querySelector("#workflowRunInputHint"),
   workflowRunAgentMeta: document.querySelector("#workflowRunAgentMeta"),
   workflowRunSessionMeta: document.querySelector("#workflowRunSessionMeta"),
+  publishedChatHistoryButton: document.querySelector("#publishedChatHistoryButton"),
+  publishedChatHistory: document.querySelector("#publishedChatHistory"),
+  publishedChatHistoryClose: document.querySelector("#publishedChatHistoryClose"),
+  publishedChatHistoryList: document.querySelector("#publishedChatHistoryList"),
+  publishedChatHistoryMore: document.querySelector("#publishedChatHistoryMore"),
+  publishedChatNewButton: document.querySelector("#publishedChatNewButton"),
+  publishedChatLoadOlder: document.querySelector("#publishedChatLoadOlder"),
   workflowChatEmpty: document.querySelector("#workflowChatEmpty"),
   workflowChatEmptyTitle: document.querySelector("#workflowChatEmpty strong"),
   workflowChatEmptyDescription: document.querySelector("#workflowChatEmpty p"),
@@ -332,9 +350,22 @@ let workflowSendMode = "debug";
 let requirementSession = loadRequirementSession();
 let requirementAbortController = null;
 let requirementWatchdogTimer = null;
+let restoredChatSession = loadPublishedChatSession();
+const publishedChatState = {
+  agentUID: "",
+  agentID: "",
+  chatID: "",
+  chats: [],
+  nextCursor: "",
+  nextBefore: "",
+  recoveryTimer: null,
+  abortController: null,
+  loading: false,
+};
 
 let agentSummaries = [];
 let pendingCreationFiles = null;
+let pendingOntologyBinding = null;
 const runLogsView = createRunLogsView({ api, onBack: showSpace });
 const ontologyView = createOntologyView({ api, onBack: showSpace, onToast: showToast });
 const builderView = createBuilderView({
@@ -480,7 +511,18 @@ function bindSpaceEvents() {
     if (event.target === els.createDialog) closeCreateDialog();
   });
   els.closeWorkflowRunDialog.addEventListener("click", closeWorkflowRunDialog);
-  els.cancelWorkflowRun.addEventListener("click", clearWorkflowDebugChat);
+  els.cancelWorkflowRun.addEventListener("click", () => {
+    if (workflowChatMode === "published") {
+      void createPublishedChat();
+      return;
+    }
+    clearWorkflowDebugChat();
+  });
+  els.publishedChatHistoryButton.addEventListener("click", togglePublishedChatHistory);
+  els.publishedChatHistoryClose.addEventListener("click", closePublishedChatHistory);
+  els.publishedChatNewButton.addEventListener("click", () => void createPublishedChat());
+  els.publishedChatHistoryMore.addEventListener("click", () => void loadPublishedChatList(true));
+  els.publishedChatLoadOlder.addEventListener("click", () => void loadPublishedChatMessages(true));
   els.maximizeWorkflowRunDialog.addEventListener("click", toggleWorkflowDebugMaximize);
   els.workflowRunForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -545,6 +587,13 @@ function bindSpaceEvents() {
   });
   document.querySelectorAll("[data-create-action]").forEach((button) => {
     button.addEventListener("click", () => void handleCreateAction(button.dataset.createAction));
+  });
+  document.querySelectorAll("[data-source-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll("[data-source-tab]").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      document.querySelectorAll("[data-source-panel]").forEach((p) => { p.hidden = p.dataset.sourcePanel !== tab.dataset.sourceTab; });
+    });
   });
   els.dslFileInput.addEventListener("change", importDSLFile);
   els.agentSearch.addEventListener("input", () => renderAgentList(els.agentSearch.value));
@@ -846,12 +895,49 @@ function openCreateDialog() {
   els.dslFileInput.value = "";
   els.createDialog.hidden = false;
   syncDialogBodyState();
+  loadOntologySelectOptions();
   window.setTimeout(() => els.createDialog.querySelector("[data-create-action]")?.focus(), 0);
 }
 
 function closeCreateDialog() {
   els.createDialog.hidden = true;
   syncDialogBodyState();
+}
+
+async function loadOntologySelectOptions() {
+  const select = els.ontologySelect;
+  select.innerHTML = `<option value="">${t("create.selectLoading")}</option>`;
+  try {
+    const data = await api.listOntologies();
+    const ontologies = (data.ontologies || []).filter((o) => o.status === "published");
+    if (ontologies.length === 0) {
+      select.innerHTML = `<option value="">${t("create.selectEmpty")}</option>`;
+      return;
+    }
+    select.innerHTML = `<option value="">${t("create.selectPlaceholder")}</option>`;
+    for (const ont of ontologies) {
+      const option = document.createElement("option");
+      option.value = ont.ontology_id;
+      option.dataset.version = ont.version || "1";
+      option.textContent = `${ont.title || ont.ontology_id} (v${ont.version || "1"})`;
+      select.append(option);
+    }
+  } catch {
+    select.innerHTML = `<option value="">${t("create.selectError")}</option>`;
+  }
+}
+
+function getSelectedOntologySource() {
+  const activeTab = els.createDialog.querySelector(".create-source-tab.active");
+  const mode = activeTab?.dataset.sourceTab || "registry";
+  if (mode === "registry") {
+    const select = els.ontologySelect;
+    const value = select.value;
+    if (!value) return null;
+    const option = select.selectedOptions[0];
+    return { mode: "binding", ontologyId: value, version: option?.dataset.version || "1" };
+  }
+  return { mode: "upload" };
 }
 
 function openWorkflowRunDialog(mode = "debug") {
@@ -875,6 +961,8 @@ function openWorkflowRunDialog(mode = "debug") {
   els.workflowRunAgentMeta.textContent = state.agentId;
   els.workflowRunSessionMeta.textContent = state.sessionId || "—";
   els.workflowRunDialog.classList.toggle("published-chat", workflowChatMode === "published");
+  els.publishedChatHistoryButton.hidden = workflowChatMode !== "published";
+  if (workflowChatMode !== "published") closePublishedChatHistory();
   els.workflowSendMode.hidden = workflowChatMode === "published";
   els.workflowRunDialogTitle.textContent = t(workflowChatMode === "published" ? "workflowRun.chatTitle" : "workflowRun.previewTitle");
   syncWorkflowSendModeUI();
@@ -894,6 +982,11 @@ function closeWorkflowRunDialog() {
   workflowChatMaximized = false;
   els.workflowRunDialog.classList.remove("is-maximized", "published-chat");
   els.workflowRunDialog.setAttribute("aria-modal", "false");
+  els.publishedChatHistoryButton.hidden = true;
+  closePublishedChatHistory();
+  clearTimeout(publishedChatState.recoveryTimer);
+  publishedChatState.abortController?.abort();
+  publishedChatState.abortController = null;
   document.body.classList.remove("published-chat-page");
   if (wasPublished) {
     els.spaceView.classList.add("active");
@@ -909,80 +1002,297 @@ function openPublishedChat(agent) {
   if (!(agent.state === "published" || agent.has_published)) return;
   closeCreateDialog();
   closeNodeRunDialog();
+  publishedChatState.agentUID = agent.agent_uid || agent.agent_id;
+  publishedChatState.agentID = agent.agent_id;
+  publishedChatState.chatID = "";
+  publishedChatState.chats = [];
+  publishedChatState.nextCursor = "";
+  publishedChatState.nextBefore = "";
   state.agentId = agent.agent_id;
   state.agentName = agentDisplayName(agent.agent_id);
-  state.sessionId = `session-${Date.now().toString(36).slice(-6)}`;
-  state.debugInput = "";
+  state.sessionId = "";
+  state.debugInput = restoredChatSession.agentUID === publishedChatState.agentUID
+    ? restoredChatSession.inputDraft
+    : "";
   state.timeline = [];
   nodeRunMap = {};
   pendingResume = null;
   resetWorkflowDebugMessages();
   openWorkflowRunDialog("published");
+  void restorePublishedChat();
 }
 
 async function runPublishedChat() {
   if (!String(state.debugInput ?? "").trim()) return;
-  if (!state.agentId) return;
+  if (!publishedChatState.agentUID || activeRunMode === "workflow") return;
+  try {
+    await ensurePublishedChat();
+  } catch (error) {
+    showToast(error.message ?? String(error), "error");
+    return;
+  }
   const runInputText = state.debugInput;
-  const runInput = parseRunInput(runInputText);
   appendWorkflowChatMessage("user", runInputText);
   const replyMessageId = appendWorkflowChatMessage("assistant", "", "running");
+  const reply = workflowChatMessages.find((message) => message.id === replyMessageId);
   workflowChatPendingReplyId = replyMessageId;
-  updateWorkflowChatMessage(replyMessageId, { contentKey: "workflowRun.thinking", contentValues: {} });
+  updateWorkflowChatMessage(replyMessageId, {
+    contentKey: "workflowRun.thinking",
+    contentValues: {},
+    clientRequestID: newChatRequestID(),
+  });
   state.debugInput = "";
   els.debugInput.value = "";
+  persistPublishedChatSession();
   pendingResume = null;
   els.runSummary.textContent = t("run.connecting");
   setRunBusy("workflow", true);
   render();
   try {
-    await streamWorkflowRun({ input: runInput, mode: "published" });
-    const failedEvent = state.timeline.find((event) => event.status === "failed");
-    if (failedEvent) {
-      const message = failedEvent.error || t("run.backendReportedFailure");
+    publishedChatState.abortController = new AbortController();
+    const response = await api.sendChatMessage(
+      publishedChatState.chatID,
+      runInputText,
+      reply.clientRequestID,
+      {},
+      { signal: publishedChatState.abortController.signal },
+    );
+    await consumePublishedChatStream(response, reply);
+  } catch (error) {
+    if (!reply.runId) {
+      const message = error.message ?? String(error);
       els.runSummary.textContent = t("run.backendFailed", { error: message });
       updateWorkflowChatMessage(replyMessageId, {
-        content: message,
-        contentKey: "",
-        status: "failed",
-        nodeCount: workflowChatNodeCount(),
-      });
-      workflowChatPendingReplyId = null;
-      workflowChatStreamNodeId = null;
-    } else if (pendingResume) {
-      updateWorkflowChatMessage(replyMessageId, {
-        content: "",
-        contentKey: "run.waitingHuman",
-        contentValues: { prompt: pendingResume.prompt },
-        status: "waiting",
-        nodeCount: workflowChatNodeCount(),
+        content: message, contentKey: "", status: "failed",
       });
     } else {
-      els.runSummary.textContent = t("run.backendCompleted");
-      updateWorkflowChatMessage(replyMessageId, {
-        ...workflowChatOutput(),
-        status: "completed",
-        nodeCount: workflowChatNodeCount(),
-      });
-      workflowChatPendingReplyId = null;
-      workflowChatStreamNodeId = null;
+      reply.contentKey = "workflowRun.thinking";
+      reply.contentValues = {};
+      reply.status = "running";
+      updateWorkflowChatMessage(replyMessageId, reply);
+      schedulePublishedChatRecovery();
     }
-  } catch (error) {
-    const message = error.message ?? String(error);
-    els.runSummary.textContent = t("run.backendFailed", { error: message });
-    updateWorkflowChatMessage(replyMessageId, {
-      content: message,
-      contentKey: "",
-      status: "failed",
-      nodeCount: workflowChatNodeCount(),
-    });
-    workflowChatPendingReplyId = null;
-    workflowChatStreamNodeId = null;
   } finally {
+    publishedChatState.abortController = null;
     setRunBusy("workflow", false);
-    hasSuccessfulWorkflowRun = successfulBackendRun(state.timeline, true, false);
-    syncActionAvailability();
+    try {
+      await loadPublishedChatMessages();
+      await loadPublishedChatList();
+    } catch {
+      schedulePublishedChatRecovery();
+    }
   }
+}
+
+async function restorePublishedChat() {
+  try {
+    await loadPublishedChatList();
+    let selected = null;
+    if (
+      restoredChatSession.agentUID === publishedChatState.agentUID
+      && restoredChatSession.chatID
+    ) {
+      try {
+        const result = await api.getChat(restoredChatSession.chatID);
+        if (
+          result.chat?.status === "active"
+          && result.chat.agent_uid === publishedChatState.agentUID
+        ) {
+          selected = result.chat;
+          publishedChatState.chats = uniqueChats([selected, ...publishedChatState.chats]);
+        }
+      } catch {
+        selected = null;
+      }
+    }
+    selected ??= publishedChatState.chats.find((chat) => (
+      chat.status === "active" && chat.agent_uid === publishedChatState.agentUID
+    ));
+    if (!selected) {
+      await createPublishedChat();
+      return;
+    }
+    await selectPublishedChat(selected);
+  } catch (error) {
+    showToast(error.message ?? String(error), "error");
+  }
+}
+
+async function ensurePublishedChat() {
+  if (publishedChatState.chatID) return;
+  await createPublishedChat();
+}
+
+async function createPublishedChat() {
+  if (!publishedChatState.agentUID || publishedChatState.loading) return;
+  publishedChatState.loading = true;
+  try {
+    const result = await api.createChat(
+      publishedChatState.agentUID,
+      agentDisplayName(publishedChatState.agentID),
+    );
+    const chat = result.chat;
+    publishedChatState.agentUID = chat.agent_uid || publishedChatState.agentUID;
+    publishedChatState.chats = [
+      chat,
+      ...publishedChatState.chats.filter((candidate) => candidate.chat_id !== chat.chat_id),
+    ];
+    await selectPublishedChat(chat);
+  } finally {
+    publishedChatState.loading = false;
+  }
+}
+
+async function loadPublishedChatList(append = false) {
+  if (!publishedChatState.agentUID) return;
+  const page = await api.listChats({
+    status: "active",
+    cursor: append ? publishedChatState.nextCursor : "",
+    limit: 100,
+  });
+  const matching = (page.chats ?? []).filter((chat) => (
+    chat.agent_uid === publishedChatState.agentUID
+  ));
+  publishedChatState.chats = append
+    ? uniqueChats([...publishedChatState.chats, ...matching])
+    : uniqueChats(matching);
+  publishedChatState.nextCursor = page.next_cursor || "";
+  renderPublishedChatHistory();
+}
+
+async function selectPublishedChat(chat) {
+  clearTimeout(publishedChatState.recoveryTimer);
+  publishedChatState.chatID = chat.chat_id;
+  state.sessionId = chat.chat_id;
+  els.workflowRunSessionMeta.textContent = chat.chat_id;
+  resetWorkflowDebugMessages();
+  pendingResume = null;
+  publishedChatState.nextBefore = "";
+  persistPublishedChatSession();
+  renderPublishedChatHistory();
+  await loadPublishedChatMessages();
+  closePublishedChatHistory();
+}
+
+async function loadPublishedChatMessages(appendOlder = false) {
+  if (!publishedChatState.chatID) return;
+  const page = await api.listChatMessages(publishedChatState.chatID, {
+    before: appendOlder ? publishedChatState.nextBefore : "",
+    limit: 100,
+  });
+  const loaded = [...(page.messages ?? [])].reverse().map(messageFromChatRecord);
+  workflowChatMessages = appendOlder
+    ? [...loaded, ...workflowChatMessages]
+    : loaded;
+  workflowChatMessageSequence = workflowChatMessages.length;
+  publishedChatState.nextBefore = page.next_before || "";
+  els.publishedChatLoadOlder.hidden = !publishedChatState.nextBefore;
+  pendingResume = pendingResumeFromChatMessages(workflowChatMessages);
+  workflowChatPendingReplyId = pendingResume?.replyID
+    ?? workflowChatMessages.findLast((message) => message.status === "running")?.id
+    ?? null;
+  renderWorkflowDebugChat();
+  if (workflowChatMessages.some((message) => message.status === "running")) {
+    schedulePublishedChatRecovery();
+  }
+}
+
+async function archivePublishedChat(chatID) {
+  await api.archiveChat(chatID);
+  publishedChatState.chats = publishedChatState.chats.filter((chat) => chat.chat_id !== chatID);
+  if (publishedChatState.chatID === chatID) {
+    publishedChatState.chatID = "";
+    const next = publishedChatState.chats[0];
+    if (next) await selectPublishedChat(next);
+    else await createPublishedChat();
+  }
+  renderPublishedChatHistory();
+}
+
+function renderPublishedChatHistory() {
+  els.publishedChatHistoryList.innerHTML = "";
+  for (const chat of publishedChatState.chats) {
+    const row = document.createElement("div");
+    row.className = `published-chat-history-row${chat.chat_id === publishedChatState.chatID ? " active" : ""}`;
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "published-chat-history-select";
+    const title = document.createElement("strong");
+    title.textContent = chat.title || agentDisplayName(publishedChatState.agentID);
+    const updated = document.createElement("small");
+    updated.textContent = new Date(chat.updated_at).toLocaleString(currentLocale(), {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    });
+    select.append(title, updated);
+    select.addEventListener("click", () => void selectPublishedChat(chat));
+    const archive = document.createElement("button");
+    archive.type = "button";
+    archive.className = "icon-button published-chat-history-archive";
+    archive.setAttribute("aria-label", t("workflowRun.archiveConversation"));
+    archive.title = t("workflowRun.archiveConversation");
+    archive.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M8 7V5h8v2M7 7l1 12h8l1-12M10 11v5M14 11v5" /></svg>';
+    archive.addEventListener("click", () => void archivePublishedChat(chat.chat_id));
+    row.append(select, archive);
+    els.publishedChatHistoryList.append(row);
+  }
+  els.publishedChatHistoryMore.hidden = !publishedChatState.nextCursor;
+}
+
+function consumePublishedChatStream(response, reply) {
+  return consumeEventStream(response, (envelope) => {
+    const workflowEvent = envelope.workflow_event
+      ? normalizeRunEvent(envelope.workflow_event)
+      : null;
+    const resumed = applyChatStreamEnvelope(reply, envelope, workflowEvent);
+    if (resumed) {
+      pendingResume = {
+        ...resumed,
+        prompt: resumed.prompt || t("run.humanConfirmation"),
+      };
+    } else if (envelope.type === "run_completed") {
+      pendingResume = null;
+    }
+    if (workflowEvent?.status === "success") reply.nodeCount += 1;
+    reply.contentKey = "";
+    reply.contentValues = {};
+    updateWorkflowChatMessage(reply.id, reply);
+    if (envelope.type === "run_completed") els.runSummary.textContent = t("run.backendCompleted");
+    if (envelope.type === "run_failed" || envelope.type === "run_interrupted") {
+      els.runSummary.textContent = t("run.backendFailed", {
+        error: envelope.error_message || envelope.error_code,
+      });
+    }
+  });
+}
+
+function schedulePublishedChatRecovery() {
+  clearTimeout(publishedChatState.recoveryTimer);
+  if (workflowChatMode !== "published" || !publishedChatState.chatID) return;
+  publishedChatState.recoveryTimer = window.setTimeout(async () => {
+    try {
+      await loadPublishedChatMessages();
+      await loadPublishedChatList();
+    } catch {
+      schedulePublishedChatRecovery();
+    }
+  }, 2000);
+}
+
+function togglePublishedChatHistory() {
+  els.publishedChatHistory.hidden = !els.publishedChatHistory.hidden;
+}
+
+function closePublishedChatHistory() {
+  els.publishedChatHistory.hidden = true;
+}
+
+function uniqueChats(chats) {
+  const seen = new Set();
+  return chats.filter((chat) => {
+    if (!chat?.chat_id || seen.has(chat.chat_id)) return false;
+    seen.add(chat.chat_id);
+    return true;
+  });
 }
 
 function clearWorkflowDebugChat() {
@@ -1593,22 +1903,31 @@ function appendWorkflowChatThinkDelta(event) {
 
 async function handleCreateAction(action) {
   try {
-    pendingCreationFiles = await readOntologyFilePair(
-      els.ontologyFileInput.files?.[0],
-      els.mappingFileInput.files?.[0],
-    );
+    const source = getSelectedOntologySource();
+    if (source && source.mode === "binding") {
+      // Use ontology_binding from registry
+      pendingCreationFiles = null;
+      pendingOntologyBinding = { ontology_id: source.ontologyId, version: source.version };
+    } else {
+      // Upload mode - require files
+      pendingCreationFiles = await readOntologyFilePair(
+        els.ontologyFileInput.files?.[0],
+        els.mappingFileInput.files?.[0],
+      );
+      pendingOntologyBinding = null;
+    }
     if (action === "import") {
       els.dslFileInput.click();
       return;
     }
     await flushDraftBeforeTransition();
-    resetToNewAgent(action === "template", pendingCreationFiles);
+    resetToNewAgent(action === "template", pendingCreationFiles, pendingOntologyBinding);
   } catch (error) {
     showToast(ttlFileErrorMessage(error), "error");
   }
 }
 
-function resetToNewAgent(fromTemplate, files) {
+function resetToNewAgent(fromTemplate, files, ontologyBinding) {
   const next = structuredClone(initialState);
   const suffix = Date.now().toString(36);
   next.agentId = `agent-${suffix}`;
@@ -1616,8 +1935,15 @@ function resetToNewAgent(fromTemplate, files) {
   next.sessionId = `session-${suffix.slice(-5)}`;
   next.saveHistory = [];
   next.timeline = [];
-  next.ontologyFile = files.ontology;
-  next.mappingFile = files.mapping;
+  if (ontologyBinding) {
+    next.ontologyBinding = ontologyBinding;
+    next.ontologyFile = null;
+    next.mappingFile = null;
+  } else if (files) {
+    next.ontologyFile = files.ontology;
+    next.mappingFile = files.mapping;
+    next.ontologyBinding = null;
+  }
   if (!fromTemplate) {
     const agentNode = next.nodes.find((node) => node.type === "agent");
     agentNode.config.system_prompt = "";
@@ -1637,10 +1963,17 @@ async function importDSLFile() {
   els.dslFileInput.value = "";
   if (!file) return;
   try {
-    const files = pendingCreationFiles ?? await readOntologyFilePair(
-      els.ontologyFileInput.files?.[0],
-      els.mappingFileInput.files?.[0],
-    );
+    const source = getSelectedOntologySource();
+    let files = null;
+    let binding = null;
+    if (source && source.mode === "binding") {
+      binding = { ontology_id: source.ontologyId, version: source.version };
+    } else {
+      files = pendingCreationFiles ?? await readOntologyFilePair(
+        els.ontologyFileInput.files?.[0],
+        els.mappingFileInput.files?.[0],
+      );
+    }
     const parsed = JSON.parse(await file.text());
     const dsl = parsed.definition ?? parsed.dsl ?? parsed;
     validateImportedDSL(dsl);
@@ -1653,8 +1986,14 @@ async function importDSLFile() {
     draftAutoSave.reset();
     resetWorkflowDebugMessages();
     applyDSLToEditor(dsl);
-    state.ontologyFile = files.ontology;
-    state.mappingFile = files.mapping;
+    if (binding) {
+      state.ontologyBinding = binding;
+      state.ontologyFile = null;
+      state.mappingFile = null;
+    } else if (files) {
+      state.ontologyFile = files.ontology;
+      state.mappingFile = files.mapping;
+    }
     lastSyncedHash = null;
     selectedNodeId = state.nodes.find((node) => node.type === "agent")?.id ?? state.nodes[0]?.id ?? null;
     closeCreateDialog();
@@ -1878,6 +2217,7 @@ function bindEvents() {
   });
   els.debugInput.addEventListener("input", () => {
     state.debugInput = els.debugInput.value;
+    if (workflowChatMode === "published") persistPublishedChatSession();
   });
 
   els.saveDraftButton.addEventListener("click", () => void saveDraft("manual"));
@@ -5121,6 +5461,11 @@ async function runRequirementChange() {
     "该需求由用户在目标 Agent 编辑器内明确下发，视为已确认执行，无需再次请求人工确认。",
     "只保存草稿，不要发布；修改完成后简要说明变更结果。",
   ].join("\n");
+  const builderInput = buildBuilderRunInput(request, {
+    targetAgentID: state.agentId,
+    ontologyBinding: state.ontologyBinding,
+    ontologyRef: state.ontologyRef,
+  });
 
   try {
     const draftSave = await saveDraft("requirement");
@@ -5132,7 +5477,7 @@ async function runRequirementChange() {
     const response = await api.streamRun(
       "agent-builder",
       "",
-      request,
+      builderInput,
       requirementSession.sessionId,
       null,
       { signal: requirementAbortController.signal },
@@ -5309,6 +5654,29 @@ function loadRequirementSession() {
     return session;
   } catch {
     return null;
+  }
+}
+
+function persistPublishedChatSession() {
+  restoredChatSession = normalizeChatSession({
+    agentUID: publishedChatState.agentUID,
+    chatID: publishedChatState.chatID,
+    inputDraft: els.debugInput?.value ?? state.debugInput,
+  });
+  try {
+    localStorage.setItem(CHAT_SESSION_STORAGE_KEY, JSON.stringify(restoredChatSession));
+  } catch {
+    // Chat messages and Run state remain authoritative in MySQL.
+  }
+}
+
+function loadPublishedChatSession() {
+  try {
+    return normalizeChatSession(JSON.parse(
+      localStorage.getItem(CHAT_SESSION_STORAGE_KEY) || "null",
+    ));
+  } catch {
+    return createChatSession();
   }
 }
 
@@ -5597,6 +5965,10 @@ function renderResumePrompt() {
 }
 
 async function resumeRun(runId, humanInput, option) {
+  if (workflowChatMode === "published" && publishedChatState.chatID) {
+    await resumePublishedChatRun(runId, humanInput, option);
+    return;
+  }
   const replyMessageId = workflowChatPendingReplyId;
   const resumeTimelineStart = state.timeline.length;
   els.runSummary.textContent = t("run.resuming");
@@ -5668,6 +6040,48 @@ async function resumeRun(runId, humanInput, option) {
     if (replyMessageId) setRunBusy("workflow", false);
     hasSuccessfulWorkflowRun = successfulBackendRun(state.timeline, backendCompleted, Boolean(pendingResume));
     syncActionAvailability();
+  }
+}
+
+async function resumePublishedChatRun(runId, humanInput, option) {
+  const replyMessageId = pendingResume?.replyID || workflowChatPendingReplyId;
+  const reply = workflowChatMessages.find((message) => message.id === replyMessageId);
+  if (!reply || activeRunMode === "workflow") return;
+  pendingResume = null;
+  reply.status = "running";
+  reply.contentKey = "workflowRun.thinking";
+  reply.contentValues = {};
+  updateWorkflowChatMessage(reply.id, reply);
+  setRunBusy("workflow", true);
+  try {
+    publishedChatState.abortController = new AbortController();
+    const response = await api.resumeChatRun(
+      publishedChatState.chatID,
+      runId,
+      humanInput,
+      option,
+      { signal: publishedChatState.abortController.signal },
+    );
+    await consumePublishedChatStream(response, reply);
+  } catch (error) {
+    if (!reply.runId) {
+      reply.status = "failed";
+      reply.content = error.message ?? String(error);
+      reply.contentKey = "";
+      updateWorkflowChatMessage(reply.id, reply);
+    } else {
+      reply.status = "running";
+      schedulePublishedChatRecovery();
+    }
+  } finally {
+    publishedChatState.abortController = null;
+    setRunBusy("workflow", false);
+    try {
+      await loadPublishedChatMessages();
+      await loadPublishedChatList();
+    } catch {
+      schedulePublishedChatRecovery();
+    }
   }
 }
 

@@ -12,6 +12,13 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
     back: document.querySelector("#builderBackButton"),
     target: document.querySelector("#builderTargetAgent"),
     options: document.querySelector("#builderAgentOptions"),
+    historyButton: document.querySelector("#builderHistoryButton"),
+    history: document.querySelector("#builderHistory"),
+    historyClose: document.querySelector("#builderHistoryClose"),
+    historyList: document.querySelector("#builderHistoryList"),
+    historyMore: document.querySelector("#builderHistoryMore"),
+    newThread: document.querySelector("#builderNewThread"),
+    loadOlder: document.querySelector("#builderLoadOlder"),
     refresh: document.querySelector("#builderRefreshPreview"),
     openEditor: document.querySelector("#builderOpenEditor"),
     messages: document.querySelector("#builderMessages"),
@@ -28,23 +35,41 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
   const restored = loadBuilderSession();
   const state = {
     ...(restored ?? createBuilderSession()),
+    messages: [],
+    pendingResume: null,
     running: false,
     abortController: null,
+    active: false,
+    recoveryTimer: null,
+    threads: [],
+    nextCursor: "",
+    nextBefore: "",
   };
   const entryTarget = new URLSearchParams(window.location.search).get("target");
   els.target.value = entryTarget || state.targetID;
-  let messageSequence = state.messages.length;
-  for (const message of state.messages) {
-    if (message.status === "running") {
-      message.status = "stopped";
-      message.text = message.text || t("builder.interrupted");
-    }
-  }
+  els.input.value = state.inputDraft;
+  let messageSequence = 0;
   persistSession();
 
   els.back.addEventListener("click", onBack);
+  els.historyButton.addEventListener("click", () => {
+    els.history.hidden = !els.history.hidden;
+  });
+  els.historyClose.addEventListener("click", () => {
+    els.history.hidden = true;
+  });
+  els.historyMore.addEventListener("click", () => void loadThreadList(true));
+  els.newThread.addEventListener("click", startNewThread);
+  els.loadOlder.addEventListener("click", () => void loadTurns(true));
   els.refresh.addEventListener("click", () => void refreshPreview());
   els.target.addEventListener("change", () => {
+    if (state.targetID !== targetID()) {
+      state.threadID = "";
+      state.messages = [];
+      state.pendingResume = null;
+      renderMessages();
+      renderThreadHistory();
+    }
     state.targetID = targetID();
     persistSession();
     void refreshPreview();
@@ -66,19 +91,144 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
     event.preventDefault();
     els.form.requestSubmit();
   });
+  els.input.addEventListener("input", () => {
+    state.inputDraft = els.input.value;
+    persistSession();
+  });
 
   async function activate() {
+    state.active = true;
+    document.body.classList.add("builder-page");
     els.view.classList.add("active");
-    els.sessionStatus.textContent = state.sessionID;
     renderMessages();
     syncComposer();
+    await restoreThread();
     await loadAgentOptions();
     await refreshPreview();
     window.setTimeout(() => els.input.focus(), 0);
   }
 
   function deactivate() {
+    state.active = false;
+    document.body.classList.remove("builder-page");
+    clearTimeout(state.recoveryTimer);
+    els.history.hidden = true;
     els.view.classList.remove("active");
+  }
+
+  async function restoreThread() {
+    try {
+      await loadThreadList();
+      let thread = null;
+      if (state.threadID) {
+        const result = await api.getBuilderThread(state.threadID);
+        thread = result.thread;
+        state.threads = uniqueThreads([thread, ...state.threads]);
+      } else if (!entryTarget) {
+        thread = state.threads[0] ?? null;
+      }
+      if (!thread) {
+        updateSessionStatus();
+        return;
+      }
+      await selectThread(thread);
+    } catch {
+      state.threadID = "";
+      state.messages = [];
+      state.pendingResume = null;
+      renderMessages();
+      updateSessionStatus();
+      persistSession();
+    }
+  }
+
+  async function loadThreadList(append = false) {
+    const page = await api.listBuilderThreads({
+      status: "active",
+      cursor: append ? state.nextCursor : "",
+      limit: 100,
+    });
+    state.threads = append
+      ? uniqueThreads([...state.threads, ...(page.threads ?? [])])
+      : uniqueThreads(page.threads ?? []);
+    state.nextCursor = page.next_cursor || "";
+    renderThreadHistory();
+  }
+
+  async function selectThread(thread) {
+    clearTimeout(state.recoveryTimer);
+    state.threadID = thread.thread_id;
+    state.targetID = thread.target_agent_uid || thread.title || state.targetID;
+    els.target.value = state.targetID;
+    state.nextBefore = "";
+    await loadTurns();
+    renderThreadHistory();
+    els.history.hidden = true;
+    persistSession();
+    await refreshPreview();
+  }
+
+  function startNewThread() {
+    clearTimeout(state.recoveryTimer);
+    state.threadID = "";
+    state.messages = [];
+    state.pendingResume = null;
+    state.nextBefore = "";
+    renderMessages();
+    renderThreadHistory();
+    updateSessionStatus();
+    syncComposer();
+    persistSession();
+    els.history.hidden = true;
+    els.input.focus();
+  }
+
+  async function archiveThread(threadID) {
+    await api.archiveBuilderThread(threadID);
+    state.threads = state.threads.filter((thread) => thread.thread_id !== threadID);
+    if (state.threadID === threadID) {
+      const next = state.threads[0];
+      if (next) await selectThread(next);
+      else startNewThread();
+    }
+    renderThreadHistory();
+  }
+
+  async function loadTurns(appendOlder = false) {
+    if (!state.threadID) return;
+    const previousHeight = els.messages.scrollHeight;
+    const previousTop = els.messages.scrollTop;
+    const page = await api.listBuilderTurns(state.threadID, {
+      before: appendOlder ? state.nextBefore : "",
+      limit: 100,
+    });
+    const loaded = [...(page.turns ?? [])].reverse().map(messageFromTurn);
+    state.messages = appendOlder ? [...loaded, ...state.messages] : loaded;
+    state.nextBefore = page.next_before || "";
+    els.loadOlder.hidden = !state.nextBefore;
+    messageSequence = state.messages.length;
+    state.pendingResume = pendingResumeFromMessages(state.messages);
+    renderMessages(!appendOlder);
+    if (appendOlder) {
+      els.messages.scrollTop = previousTop + (els.messages.scrollHeight - previousHeight);
+    }
+    updateSessionStatus();
+    syncComposer();
+    persistSession();
+    if (state.messages.some((message) => message.status === "running")) scheduleRecovery();
+  }
+
+  function scheduleRecovery() {
+    clearTimeout(state.recoveryTimer);
+    if (!state.active || !state.threadID) return;
+    state.recoveryTimer = window.setTimeout(async () => {
+      try {
+        await loadTurns();
+        await loadThreadList();
+      } catch {
+        scheduleRecovery();
+      }
+    }, 2000);
   }
 
   async function loadAgentOptions() {
@@ -99,35 +249,104 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
     const input = els.input.value.trim();
     const agentID = targetID();
     if (!input || !agentID || state.running || state.pendingResume) return;
+    const target = await loadTargetDefinition(agentID);
+    try {
+      await ensureThread(agentID, target);
+    } catch (error) {
+      showToast(t("builder.failed", { error: error.message ?? String(error) }), "error");
+      return;
+    }
     appendMessage({ role: "user", text: input });
     const reply = appendMessage({ role: "assistant", text: "", think: "", todos: [], status: "running" });
     els.input.value = "";
+    state.inputDraft = "";
     setRunning(true);
-    const request = `目标 Agent ID：${agentID}\n\n用户需求：${input}`;
     try {
       state.abortController = new AbortController();
-      const response = await api.streamRun("agent-builder", "", request, state.sessionID, null, {
-        signal: state.abortController.signal,
-      });
+      const definition = target?.definition;
+      const ontologyID = definition?.ontology_binding?.ontology_id ?? definition?.ontology_ref?.ontology_id ?? "";
+      const response = await api.sendBuilderMessage(
+        state.threadID,
+        input,
+        newClientRequestID(),
+        ontologyID,
+        { signal: state.abortController.signal },
+      );
       await consumeBuilderStream(response, reply);
     } catch (error) {
       finishWithError(reply, error);
     } finally {
       state.abortController = null;
       setRunning(false);
-      updateMessage(reply);
+      try {
+        await loadTurns();
+        await loadThreadList();
+      } catch {
+        updateMessage(reply);
+        scheduleRecovery();
+      }
       persistSession();
       if (reply.status === "completed") await refreshPreview();
       await loadAgentOptions();
     }
   }
 
-  async function consumeBuilderStream(response, reply) {
-    await consumeEventStream(response, (raw) => applyEvent(reply, normalizeRunEvent(raw)));
-    if (reply.status === "running") {
-      reply.status = "completed";
-      if (!reply.text) reply.text = t("builder.completed");
+  async function loadTargetDefinition(agentID) {
+    try {
+      return await api.getAgentDraft(agentID);
+    } catch {
+      return null;
     }
+  }
+
+  async function ensureThread(agentID, target) {
+    if (state.threadID) return;
+    const targetAgentID = target?.agent_uid || target?.definition ? agentID : "";
+    const result = await api.createBuilderThread(targetAgentID, agentID);
+    state.threadID = result.thread.thread_id;
+    state.threads = uniqueThreads([result.thread, ...state.threads]);
+    renderThreadHistory();
+    updateSessionStatus();
+    persistSession();
+  }
+
+  async function consumeBuilderStream(response, reply) {
+    await consumeEventStream(response, (raw) => applyStreamEnvelope(reply, raw));
+  }
+
+  function applyStreamEnvelope(reply, envelope) {
+    if (envelope.run_id) reply.runID = envelope.run_id;
+    if (envelope.message_id) reply.persistedID = envelope.message_id;
+    if (envelope.workflow_event) {
+      applyEvent(reply, normalizeRunEvent(envelope.workflow_event));
+      return;
+    }
+    switch (envelope.type) {
+      case "run_completed":
+        reply.status = "completed";
+        reply.text = envelope.content || reply.text || t("builder.completed");
+        state.pendingResume = null;
+        break;
+      case "run_waiting_human":
+        reply.status = "waiting";
+        state.pendingResume ??= {
+          runID: envelope.run_id,
+          replyID: reply.id,
+          prompt: t("builder.confirmPrompt"),
+          options: [],
+        };
+        break;
+      case "run_failed":
+        reply.status = "failed";
+        reply.text = envelope.error_message || reply.text;
+        break;
+      case "run_interrupted":
+        reply.status = "stopped";
+        reply.text = envelope.error_message || reply.text || t("builder.interrupted");
+        break;
+    }
+    updateMessage(reply);
+    persistSession();
   }
 
   function applyEvent(reply, event) {
@@ -144,7 +363,7 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
     }
     if (event.status === "waiting_human") {
       state.pendingResume = {
-        runID: event.run_id,
+        runID: reply.runID || event.run_id,
         replyID: reply.id,
         prompt: extractHumanPrompt(event),
         options: extractHumanOptions(event),
@@ -175,15 +394,44 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
     return record;
   }
 
-  function renderMessages() {
+  function renderMessages(scroll = true) {
     els.empty.hidden = state.messages.length > 0;
     for (const node of [...els.messages.children]) {
-      if (node !== els.empty) node.remove();
+      if (node !== els.empty && node !== els.loadOlder) node.remove();
     }
     for (const message of state.messages) {
       appendMessageElement(message, false);
     }
-    els.messages.scrollTop = els.messages.scrollHeight;
+    if (scroll) els.messages.scrollTop = els.messages.scrollHeight;
+  }
+
+  function renderThreadHistory() {
+    els.historyList.innerHTML = "";
+    for (const thread of state.threads) {
+      const row = document.createElement("div");
+      row.className = `builder-history-row${thread.thread_id === state.threadID ? " active" : ""}`;
+      const select = document.createElement("button");
+      select.type = "button";
+      select.className = "builder-history-select";
+      const title = document.createElement("strong");
+      title.textContent = thread.title || thread.target_agent_uid || t("builder.newSession");
+      const updated = document.createElement("small");
+      updated.textContent = new Date(thread.updated_at).toLocaleString(currentLocale(), {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      });
+      select.append(title, updated);
+      select.addEventListener("click", () => void selectThread(thread));
+      const archive = document.createElement("button");
+      archive.type = "button";
+      archive.className = "icon-button builder-history-archive";
+      archive.setAttribute("aria-label", t("builder.archiveThread"));
+      archive.title = t("builder.archiveThread");
+      archive.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M8 7V5h8v2M7 7l1 12h8l1-12M10 11v5M14 11v5" /></svg>';
+      archive.addEventListener("click", () => void archiveThread(thread.thread_id));
+      row.append(select, archive);
+      els.historyList.append(row);
+    }
+    els.historyMore.hidden = !state.nextCursor;
   }
 
   function appendMessageElement(message, scroll = true) {
@@ -299,14 +547,25 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
     setRunning(true);
     try {
       state.abortController = new AbortController();
-      const response = await api.resumeRun(runID, humanInput, option, { signal: state.abortController.signal });
+      const response = await api.resumeBuilderRun(
+        state.threadID,
+        runID,
+        humanInput,
+        option,
+        { signal: state.abortController.signal },
+      );
       await consumeBuilderStream(response, reply);
     } catch (error) {
       finishWithError(reply, error);
     } finally {
       state.abortController = null;
       setRunning(false);
-      updateMessage(reply);
+      try {
+        await loadTurns();
+      } catch {
+        updateMessage(reply);
+        scheduleRecovery();
+      }
       persistSession();
       if (reply.status === "completed") await refreshPreview();
       await loadAgentOptions();
@@ -429,36 +688,99 @@ export function createBuilderView({ api, onBack, onOpenEditor, showToast }) {
 
   function syncComposer() {
     const waiting = Boolean(state.pendingResume);
-    els.send.disabled = waiting;
+    const backgroundActive = state.messages.some((message) => message.status === "running");
+    els.send.disabled = waiting || (!state.running && backgroundActive);
     els.send.classList.toggle("is-running", state.running);
     els.send.classList.toggle("builder-stop", state.running);
     els.sendLabel.textContent = t(state.running ? "builder.stop" : "workflowRun.send");
-    els.input.disabled = state.running || waiting;
+    els.input.disabled = state.running || waiting || backgroundActive;
   }
 
   function persistSession() {
     state.targetID = targetID();
+    state.inputDraft = els.input.value;
     try {
       localStorage.setItem(BUILDER_SESSION_STORAGE_KEY, JSON.stringify({
-        version: 1,
-        sessionID: state.sessionID,
+        version: 2,
+        threadID: state.threadID,
         targetID: state.targetID,
-        messages: state.messages,
-        pendingResume: state.pendingResume,
+        inputDraft: state.inputDraft,
+        createdAt: state.createdAt,
       }));
     } catch {
-      // Browser storage is optional; backend session memory remains authoritative.
+      // Browser storage is optional; Builder Threads remain authoritative.
     }
   }
 
   function localeChanged() {
-    els.sessionStatus.textContent = state.sessionID;
+    updateSessionStatus();
     renderMessages();
     syncComposer();
     void refreshPreview();
   }
 
+  function updateSessionStatus() {
+    els.sessionStatus.textContent = state.threadID || t("builder.newSession");
+  }
+
   return { activate, deactivate, refreshPreview, localeChanged };
+}
+
+function messageFromTurn(turn) {
+  const metadata = turn.metadata && typeof turn.metadata === "object" ? turn.metadata : {};
+  const waiting = turn.role === "assistant" && turn.status === "streaming" && metadata.waiting_human;
+  return {
+    id: turn.turn_id,
+    persistedID: turn.turn_id,
+    runID: turn.run_id ?? "",
+    role: turn.role === "user" ? "user" : "assistant",
+    text: String(turn.content ?? ""),
+    think: String(metadata.think ?? ""),
+    todos: Array.isArray(metadata.todos) ? metadata.todos : [],
+    waitingOutput: waiting ? metadata.waiting_human : null,
+    status: waiting ? "waiting" : builderMessageStatus(turn.status),
+    createdAt: Date.parse(turn.created_at) || Date.now(),
+  };
+}
+
+function builderMessageStatus(status) {
+  switch (status) {
+    case "streaming":
+    case "pending":
+      return "running";
+    case "failed":
+      return "failed";
+    case "interrupted":
+      return "stopped";
+    default:
+      return "completed";
+  }
+}
+
+function pendingResumeFromMessages(messages) {
+  const reply = [...messages].reverse().find((message) => message.status === "waiting" && message.runID);
+  if (!reply) return null;
+  const output = reply.waitingOutput && typeof reply.waitingOutput === "object" ? reply.waitingOutput : {};
+  return {
+    runID: reply.runID,
+    replyID: reply.id,
+    prompt: String(output.human_prompt ?? ""),
+    options: Array.isArray(output.options) ? output.options : [],
+  };
+}
+
+function uniqueThreads(threads) {
+  const seen = new Set();
+  return threads.filter((thread) => {
+    if (!thread?.thread_id || seen.has(thread.thread_id)) return false;
+    seen.add(thread.thread_id);
+    return true;
+  });
+}
+
+function newClientRequestID() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `builder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
 function loadBuilderSession() {

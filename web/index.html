@@ -124,15 +124,34 @@
           <label for="builderTargetAgent" data-i18n="builder.target">目标 Agent ID</label>
           <input id="builderTargetAgent" type="text" value="new-agent" list="builderAgentOptions" />
           <datalist id="builderAgentOptions"></datalist>
+          <button id="builderHistoryButton" class="icon-button compact" type="button" aria-label="会话历史" title="会话历史" data-i18n-aria-label="builder.history" data-i18n-title="builder.history">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+          </button>
           <button id="builderRefreshPreview" class="icon-button compact" type="button" aria-label="刷新预览" title="刷新预览" data-i18n-aria-label="builder.refresh" data-i18n-title="builder.refresh">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M7.5 7.5A7 7 0 0 1 19 10M5 14a7 7 0 0 0 11.5 2.5" /></svg>
           </button>
           <button id="builderOpenEditor" class="button secondary" type="button" data-i18n="builder.openEditor">在编辑器中打开</button>
         </div>
       </header>
+      <aside id="builderHistory" class="builder-history" aria-label="Builder 会话历史" data-i18n-aria-label="builder.history" hidden="hidden">
+        <header>
+          <strong data-i18n="builder.history">会话历史</strong>
+          <div>
+            <button id="builderNewThread" class="icon-button compact" type="button" aria-label="新会话" title="新会话" data-i18n-aria-label="builder.newThread" data-i18n-title="builder.newThread">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <button id="builderHistoryClose" class="icon-button compact" type="button" aria-label="关闭" data-i18n-aria-label="common.close">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+            </button>
+          </div>
+        </header>
+        <div id="builderHistoryList" class="builder-history-list"></div>
+        <button id="builderHistoryMore" class="button secondary compact-button" type="button" data-i18n="builder.loadMore">加载更多</button>
+      </aside>
       <main class="builder-workbench">
         <section class="builder-chat-pane" aria-label="Agent Builder 对话" data-i18n-aria-label="builder.chatLabel">
           <div id="builderMessages" class="builder-messages" aria-live="polite">
+            <button id="builderLoadOlder" class="button secondary compact-button builder-load-older" type="button" data-i18n="builder.loadOlder" hidden="hidden">加载更早消息</button>
             <div id="builderEmpty" class="builder-empty">
               <span class="builder-empty-icon"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3" /><path d="M12 4v3M8 13h8M12 9v8" /></svg></span>
               <h2 data-i18n="builder.emptyTitle">描述你要制作的 Agent</h2>
@@ -772,18 +791,33 @@
         </div>
         <fieldset class="create-source-files">
           <legend data-i18n="create.sourcesTitle">本体数据源（必填）</legend>
-          <p data-i18n="create.sourcesDescription">创建前读取本体 TBox 与 R2RML 映射；可参考 OntoBiz 的 合并new4.ttl 和 kk_fixed.ttl。</p>
-          <div class="create-source-grid">
+          <div class="create-source-tabs">
+            <button type="button" class="create-source-tab active" data-source-tab="registry" data-i18n="create.sourceRegistry">选择已有本体</button>
+            <button type="button" class="create-source-tab" data-source-tab="upload" data-i18n="create.sourceUpload">手动上传</button>
+          </div>
+          <div class="create-source-panel" data-source-panel="registry">
             <label class="create-source-field">
-              <span data-i18n="create.ontologyFile">TTL 本体文件</span>
-              <input id="ontologyFileInput" type="file" accept=".ttl,text/turtle" required="required" />
-              <small data-i18n="create.ontologyHint">应包含 owl:Class、owl:ObjectProperty 等本体声明。</small>
+              <span data-i18n="create.selectOntology">已发布本体</span>
+              <select id="ontologySelect">
+                <option value="" data-i18n="create.selectPlaceholder">加载中...</option>
+              </select>
+              <small data-i18n="create.selectHint">选择本体管理系统中已发布的本体。</small>
             </label>
-            <label class="create-source-field">
-              <span data-i18n="create.mappingFile">Mapping 映射文件</span>
-              <input id="mappingFileInput" type="file" accept=".ttl,text/turtle" required="required" />
-              <small data-i18n="create.mappingHint">应为包含 rr:TriplesMap 的 R2RML Turtle 文件。</small>
-            </label>
+          </div>
+          <div class="create-source-panel" data-source-panel="upload" hidden>
+            <p data-i18n="create.sourcesDescription">创建前读取本体 TBox 与 R2RML 映射；可参考 OntoBiz 的 合并new4.ttl 和 kk_fixed.ttl。</p>
+            <div class="create-source-grid">
+              <label class="create-source-field">
+                <span data-i18n="create.ontologyFile">TTL 本体文件</span>
+                <input id="ontologyFileInput" type="file" accept=".ttl,text/turtle" />
+                <small data-i18n="create.ontologyHint">应包含 owl:Class、owl:ObjectProperty 等本体声明。</small>
+              </label>
+              <label class="create-source-field">
+                <span data-i18n="create.mappingFile">Mapping 映射文件</span>
+                <input id="mappingFileInput" type="file" accept=".ttl,text/turtle" />
+                <small data-i18n="create.mappingHint">应为包含 rr:TriplesMap 的 R2RML Turtle 文件。</small>
+              </label>
+            </div>
           </div>
         </fieldset>
         <div class="create-options">
@@ -831,6 +865,9 @@
           <h2 id="workflowRunDialogTitle" data-i18n="workflowRun.previewTitle">调试预览</h2>
         </div>
         <div class="workflow-debug-tools">
+          <button id="publishedChatHistoryButton" class="icon-button workflow-debug-tool" type="button" aria-label="会话历史" title="会话历史" data-i18n-aria-label="workflowRun.history" data-i18n-title="workflowRun.history" hidden="hidden">
+            <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+          </button>
           <button id="cancelWorkflowRun" class="icon-button workflow-debug-tool" type="button" aria-label="新对话" title="新对话" data-i18n-aria-label="workflowRun.newConversation" data-i18n-title="workflowRun.newConversation">
             <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.35-5.65M4 4v5h5" /></svg>
           </button>
@@ -846,12 +883,28 @@
         <span><span data-i18n="workflowRun.application">应用</span><strong id="workflowRunAgentMeta">default-data-query-agent</strong></span>
         <span><span data-i18n="workflowRun.session">会话</span><strong id="workflowRunSessionMeta">session-a</strong></span>
       </div>
+      <aside id="publishedChatHistory" class="published-chat-history" aria-label="会话历史" data-i18n-aria-label="workflowRun.history" hidden="hidden">
+        <header>
+          <strong data-i18n="workflowRun.history">会话历史</strong>
+          <div>
+            <button id="publishedChatNewButton" class="icon-button workflow-debug-tool" type="button" aria-label="新对话" title="新对话" data-i18n-aria-label="workflowRun.newConversation" data-i18n-title="workflowRun.newConversation">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <button id="publishedChatHistoryClose" class="icon-button workflow-debug-tool" type="button" aria-label="关闭" data-i18n-aria-label="common.close">
+              <svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" /></svg>
+            </button>
+          </div>
+        </header>
+        <div id="publishedChatHistoryList" class="published-chat-history-list"></div>
+        <button id="publishedChatHistoryMore" class="button secondary compact-button" type="button" data-i18n="workflowRun.loadMore">加载更多</button>
+      </aside>
       <div class="workflow-chat-body">
         <div id="workflowChatEmpty" class="workflow-chat-empty">
           <span class="workflow-chat-empty-icon"><svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4zM9 9h6M9 12h4" /></svg></span>
           <strong data-i18n="workflowRun.emptyTitle">在这里调试完整工作流</strong>
           <p data-i18n="workflowRun.emptyDescription">发送消息后将执行当前草稿，并在画布与节点面板同步展示调用过程。</p>
         </div>
+        <button id="publishedChatLoadOlder" class="button secondary compact-button published-chat-load-older" type="button" data-i18n="workflowRun.loadOlder" hidden="hidden">加载更早消息</button>
         <div id="workflowChatMessages" class="workflow-chat-messages" role="log" aria-live="polite"></div>
       </div>
       <form id="workflowRunForm" class="workflow-chat-composer">

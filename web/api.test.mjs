@@ -78,6 +78,131 @@ test("resume run forwards the abort signal", async () => {
   assert.equal(requestSignal, controller.signal);
 });
 
+test("Builder Thread API uses durable conversation routes", async () => {
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    const streaming = options?.headers?.Accept === "text/event-stream";
+    return new Response(streaming ? "data: [DONE]\n\n" : JSON.stringify({ threads: [], turns: [] }), {
+      status: 200,
+      headers: { "Content-Type": streaming ? "text/event-stream" : "application/json" },
+    });
+  };
+  try {
+    const api = createAPI("http://127.0.0.1:8080", "test-key");
+    await api.createBuilderThread("agent/a", "Builder");
+    await api.listBuilderThreads({ status: "active", cursor: "next/value", limit: 20 });
+    await api.listBuilderTurns("thread/a", { before: "older/value", limit: 50 });
+    await api.sendBuilderMessage("thread/a", "build it", "request-1", "ontology-1");
+    await api.resumeBuilderRun("thread/a", "run/a", "approved", { id: "yes" });
+    await api.archiveBuilderThread("thread/a");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requests[0].url, "http://127.0.0.1:8080/builder/threads");
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    target_agent_id: "agent/a",
+    title: "Builder",
+  });
+  assert.equal(
+    requests[1].url,
+    "http://127.0.0.1:8080/builder/threads?status=active&cursor=next%2Fvalue&limit=20",
+  );
+  assert.equal(
+    requests[2].url,
+    "http://127.0.0.1:8080/builder/threads/thread%2Fa/turns?before=older%2Fvalue&limit=50",
+  );
+  assert.equal(requests[3].url, "http://127.0.0.1:8080/builder/threads/thread%2Fa/messages");
+  assert.deepEqual(JSON.parse(requests[3].options.body), {
+    content: "build it",
+    client_request_id: "request-1",
+    ontology_id: "ontology-1",
+  });
+  assert.equal(requests[3].options.headers["X-Request-ID"], "request-1");
+  assert.equal(
+    requests[4].url,
+    "http://127.0.0.1:8080/builder/threads/thread%2Fa/runs/run%2Fa/resume",
+  );
+  assert.equal(requests[4].options.headers["X-Request-ID"], "run/a");
+  assert.equal(requests[5].options.method, "DELETE");
+});
+
+test("Chat API uses durable conversation routes and stable request IDs", async () => {
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (String(url).endsWith("/messages") || String(url).includes("/resume")) {
+      return new Response("event: run_completed\ndata: {}\n\n", {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    if (options?.method === "DELETE") return new Response(null, { status: 204 });
+    return new Response(JSON.stringify({ chat: {}, chats: [], messages: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const api = createAPI("http://127.0.0.1:8080", "test-key");
+    await api.createChat("agent/a", "Analysis");
+    await api.listChats({ status: "active", cursor: "next/value", limit: 20 });
+    await api.getChat("chat/a");
+    await api.listChatMessages("chat/a", { before: "older/value", limit: 50 });
+    await api.sendChatMessage("chat/a", "hello", "request-1", { market: "HK" });
+    await api.resumeChatRun("chat/a", "run/a", "approved", { id: "yes" });
+    await api.archiveChat("chat/a");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requests[0].url, "http://127.0.0.1:8080/chats");
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    agent_id: "agent/a",
+    title: "Analysis",
+  });
+  assert.equal(
+    requests[1].url,
+    "http://127.0.0.1:8080/chats?status=active&cursor=next%2Fvalue&limit=20",
+  );
+  assert.equal(requests[2].url, "http://127.0.0.1:8080/chats/chat%2Fa");
+  assert.equal(
+    requests[3].url,
+    "http://127.0.0.1:8080/chats/chat%2Fa/messages?before=older%2Fvalue&limit=50",
+  );
+  assert.deepEqual(JSON.parse(requests[4].options.body), {
+    content: "hello",
+    client_request_id: "request-1",
+    variables: { market: "HK" },
+  });
+  assert.equal(requests[4].options.headers["X-Request-ID"], "request-1");
+  assert.equal(
+    requests[5].url,
+    "http://127.0.0.1:8080/chats/chat%2Fa/runs/run%2Fa/resume",
+  );
+  assert.equal(requests[5].options.headers["X-Request-ID"], "run/a");
+  assert.equal(requests[6].options.method, "DELETE");
+});
+
+test("API surfaces stable error envelope messages", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { code: "not_found", message: "resource not found", request_id: "request-1" },
+  }), {
+    status: 404,
+    headers: { "Content-Type": "application/json" },
+  });
+  try {
+    const api = createAPI("http://127.0.0.1:8080", "test-key");
+    await assert.rejects(() => api.getChat("missing"), /resource not found/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("run logs use authenticated list and detail routes", async () => {
   const requests = [];
   const originalFetch = globalThis.fetch;

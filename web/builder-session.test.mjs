@@ -3,22 +3,26 @@ import test from "node:test";
 
 import { createBuilderSession, normalizeBuilderSession } from "./builder-session.js";
 
-test("builder sessions keep a stable session id and target", () => {
+test("builder session cache stores only selection and unsent draft", () => {
   const session = createBuilderSession(1000);
-  assert.equal(session.sessionID, "builder-rs");
+  assert.equal(session.threadID, "");
   assert.equal(session.targetID, "new-agent");
+  assert.equal(session.inputDraft, "");
+  assert.equal(session.createdAt, 1000);
 });
 
-test("builder session restore normalizes messages and pending approval", () => {
+test("builder session restore drops legacy authoritative conversation data", () => {
   const session = normalizeBuilderSession({
-    sessionID: " builder-a ",
+    threadID: " thread-a ",
     targetID: " demo ",
+    inputDraft: " unfinished ",
     messages: [{ role: "assistant", text: "plan", status: "waiting" }],
     pendingResume: { runID: "run-a", replyID: "message-a", prompt: "approve?" },
   });
-  assert.equal(session.sessionID, "builder-a");
+  assert.equal(session.threadID, "thread-a");
   assert.equal(session.targetID, "demo");
-  assert.equal(session.messages[0].status, "waiting");
-  assert.equal(session.pendingResume.runID, "run-a");
-  assert.equal(normalizeBuilderSession({}), null);
+  assert.equal(session.inputDraft, " unfinished ");
+  assert.equal("messages" in session, false);
+  assert.equal("pendingResume" in session, false);
+  assert.equal(normalizeBuilderSession(null), null);
 });
