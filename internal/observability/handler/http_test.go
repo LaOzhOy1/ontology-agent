@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"ontofly/internal/httpapi"
 	"ontofly/internal/observability/dto"
+	"ontofly/internal/tenancy"
 )
 
 func TestHandlerListsRunsAndReturnsDetail(t *testing.T) {
@@ -42,31 +44,62 @@ func TestHandlerListsRunsAndReturnsDetail(t *testing.T) {
 }
 
 func TestHandlerRejectsInvalidRunQuery(t *testing.T) {
-	handler := New(&recordingTraceService{}, "")
+	handler := httpapi.RequestIDMiddleware(New(&recordingTraceService{}, ""))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/logs/runs?page=zero", nil))
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", response.Code)
 	}
+	var payload httpapi.ErrorResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if payload.Error.Code != httpapi.CodeInvalidRequest || payload.Error.RequestID == "" {
+		t.Fatalf("error payload = %+v", payload)
+	}
+}
+
+func TestHandlerForwardsOrganizationAndMapsForbidden(t *testing.T) {
+	service := &recordingTraceService{err: tenancy.ErrForbidden}
+	handler := httpapi.RequestIDMiddleware(New(service, ""))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(
+		http.MethodGet, "/logs/runs/run-a?organization_id=org-a", nil,
+	))
+	if response.Code != http.StatusForbidden || service.organizationID != "org-a" {
+		t.Fatalf("status = %d organization_id = %q", response.Code, service.organizationID)
+	}
+	var payload httpapi.ErrorResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if payload.Error.Code != httpapi.CodeForbidden {
+		t.Fatalf("error payload = %+v", payload)
+	}
 }
 
 type recordingTraceService struct {
-	query       dto.RunQuery
-	list        dto.RunList
-	detail      *dto.RunDetail
-	detailRunID string
+	query          dto.RunQuery
+	list           dto.RunList
+	detail         *dto.RunDetail
+	detailRunID    string
+	organizationID string
+	err            error
 }
 
-func (s *recordingTraceService) ListTrace(context.Context, string) ([]dto.TraceEvent, error) {
-	return nil, nil
+func (s *recordingTraceService) ListTrace(_ context.Context, _ string, organizationID string) ([]dto.TraceEvent, error) {
+	s.organizationID = organizationID
+	return nil, s.err
 }
 
 func (s *recordingTraceService) ListRuns(_ context.Context, query dto.RunQuery) (dto.RunList, error) {
 	s.query = query
-	return s.list, nil
+	s.organizationID = query.OrganizationID
+	return s.list, s.err
 }
 
-func (s *recordingTraceService) GetRun(_ context.Context, runID string) (*dto.RunDetail, error) {
+func (s *recordingTraceService) GetRun(_ context.Context, runID, organizationID string) (*dto.RunDetail, error) {
 	s.detailRunID = runID
-	return s.detail, nil
+	s.organizationID = organizationID
+	return s.detail, s.err
 }

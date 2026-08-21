@@ -12,10 +12,17 @@ const (
 
 // Message stores one session message.
 type Message struct {
-	ID        int64
-	SessionID string
-	Role      string
-	Content   string
-	ToolCalls string
-	CreatedAt time.Time
+	ID               int64
+	SessionID        string
+	OrganizationID   string
+	UserID           string
+	ConversationType string
+	ConversationID   string
+	RunID            string
+	AgentUID         string
+	Role             string
+	Content          string
+	ToolCalls        string
+	ExpiresAt        *time.Time
+	CreatedAt        time.Time
 }

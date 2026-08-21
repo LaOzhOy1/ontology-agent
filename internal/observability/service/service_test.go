@@ -52,14 +52,14 @@ func TestGetRunReturnsOrderedDetailAndNotFound(t *testing.T) {
 		{RunID: "run-a", NodeID: "end", Status: model.EventStatusCompleted, Timestamp: base.Add(time.Second)},
 		{RunID: "run-a", NodeID: "trigger", Status: model.EventStatusStarted, Timestamp: base},
 	}})
-	detail, err := service.GetRun(context.Background(), "run-a")
+	detail, err := service.GetRun(context.Background(), "run-a", "")
 	if err != nil {
 		t.Fatalf("GetRun returned error: %v", err)
 	}
 	if len(detail.Events) != 2 || detail.Events[0].NodeID != "trigger" || detail.Events[1].NodeID != "end" {
 		t.Fatalf("ordered events = %#v", detail.Events)
 	}
-	if _, err := service.GetRun(context.Background(), "missing"); !errors.Is(err, ErrRunNotFound) {
+	if _, err := service.GetRun(context.Background(), "missing", ""); !errors.Is(err, ErrRunNotFound) {
 		t.Fatalf("missing error = %v, want ErrRunNotFound", err)
 	}
 }
@@ -86,7 +86,7 @@ func (r *memoryTraceRepository) RecordEvent(_ context.Context, event model.Event
 	return nil
 }
 
-func (r *memoryTraceRepository) ListTrace(_ context.Context, runID string) ([]model.Event, error) {
+func (r *memoryTraceRepository) ListTrace(_ context.Context, runID, _ string) ([]model.Event, error) {
 	result := []model.Event{}
 	for _, event := range r.events {
 		if event.RunID == runID {
@@ -96,6 +96,6 @@ func (r *memoryTraceRepository) ListTrace(_ context.Context, runID string) ([]mo
 	return result, nil
 }
 
-func (r *memoryTraceRepository) ListEvents(_ context.Context) ([]model.Event, error) {
+func (r *memoryTraceRepository) ListEvents(_ context.Context, _ string) ([]model.Event, error) {
 	return append([]model.Event(nil), r.events...), nil
 }

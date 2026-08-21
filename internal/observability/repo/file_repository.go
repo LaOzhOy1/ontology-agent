@@ -56,7 +56,7 @@ func (r *FileRepository) RecordEvent(ctx context.Context, event model.Event) err
 }
 
 // ListTrace returns all events for one run.
-func (r *FileRepository) ListTrace(ctx context.Context, runID string) ([]model.Event, error) {
+func (r *FileRepository) ListTrace(ctx context.Context, runID, _ string) ([]model.Event, error) {
 	_ = ctx
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -75,7 +75,7 @@ func (r *FileRepository) ListTrace(ctx context.Context, runID string) ([]model.E
 
 // ListEvents returns all persisted events so the service can build run-level
 // projections and apply filters consistently across repository implementations.
-func (r *FileRepository) ListEvents(ctx context.Context) ([]model.Event, error) {
+func (r *FileRepository) ListEvents(ctx context.Context, _ string) ([]model.Event, error) {
 	_ = ctx
 	r.mu.Lock()
 	defer r.mu.Unlock()

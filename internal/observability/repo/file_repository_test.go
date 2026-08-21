@@ -42,7 +42,7 @@ func TestFileRepositoryRecordsAndListsTrace(t *testing.T) {
 		t.Fatalf("RecordEvent returned error: %v", err)
 	}
 
-	events, err := repo.ListTrace(ctx, "run-a")
+	events, err := repo.ListTrace(ctx, "run-a", "")
 	if err != nil {
 		t.Fatalf("ListTrace returned error: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestFileRepositoryRecordsAndListsTrace(t *testing.T) {
 	if events[0].AgentID != "agent-a" {
 		t.Fatalf("agent_id = %q, want agent-a", events[0].AgentID)
 	}
-	allEvents, err := repo.ListEvents(ctx)
+	allEvents, err := repo.ListEvents(ctx, "")
 	if err != nil {
 		t.Fatalf("ListEvents returned error: %v", err)
 	}

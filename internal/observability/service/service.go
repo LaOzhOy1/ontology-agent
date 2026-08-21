@@ -10,13 +10,14 @@ import (
 
 	"ontofly/internal/observability/dto"
 	"ontofly/internal/observability/model"
+	"ontofly/internal/tenancy"
 )
 
 // TraceRepository persists and queries node-level trace events.
 type TraceRepository interface {
 	RecordEvent(ctx context.Context, event model.Event) error
-	ListTrace(ctx context.Context, runID string) ([]model.Event, error)
-	ListEvents(ctx context.Context) ([]model.Event, error)
+	ListTrace(ctx context.Context, runID, organizationID string) ([]model.Event, error)
+	ListEvents(ctx context.Context, organizationID string) ([]model.Event, error)
 }
 
 // ErrRunNotFound is returned when a requested run has no persisted events.
@@ -45,6 +46,16 @@ func (s *Service) RecordEvent(ctx context.Context, event model.Event) error {
 	if event.Status == "" {
 		return fmt.Errorf("status is required")
 	}
+	if scope, ok := tenancy.RunScopeFromContext(ctx); ok {
+		event.OrganizationID = scope.OrganizationID
+		event.UserID = scope.UserID
+		event.ConversationType = scope.ConversationType
+		event.ConversationID = scope.ConversationID
+		event.AgentUID = scope.AgentUID
+		if event.RunID == "" {
+			event.RunID = scope.RunID
+		}
+	}
 	if err := s.repo.RecordEvent(ctx, event); err != nil {
 		return fmt.Errorf("record trace event: %w", err)
 	}
@@ -52,11 +63,11 @@ func (s *Service) RecordEvent(ctx context.Context, event model.Event) error {
 }
 
 // ListTrace returns all events for one run.
-func (s *Service) ListTrace(ctx context.Context, runID string) ([]dto.TraceEvent, error) {
+func (s *Service) ListTrace(ctx context.Context, runID, organizationID string) ([]dto.TraceEvent, error) {
 	if strings.TrimSpace(runID) == "" {
 		return nil, fmt.Errorf("run_id is required")
 	}
-	events, err := s.repo.ListTrace(ctx, runID)
+	events, err := s.repo.ListTrace(ctx, runID, strings.TrimSpace(organizationID))
 	if err != nil {
 		return nil, fmt.Errorf("list trace events: %w", err)
 	}
@@ -70,7 +81,7 @@ func (s *Service) ListTrace(ctx context.Context, runID string) ([]dto.TraceEvent
 
 // ListRuns returns a filtered, newest-first page of run log summaries.
 func (s *Service) ListRuns(ctx context.Context, query dto.RunQuery) (dto.RunList, error) {
-	events, err := s.repo.ListEvents(ctx)
+	events, err := s.repo.ListEvents(ctx, strings.TrimSpace(query.OrganizationID))
 	if err != nil {
 		return dto.RunList{}, fmt.Errorf("list trace events: %w", err)
 	}
@@ -96,12 +107,12 @@ func (s *Service) ListRuns(ctx context.Context, query dto.RunQuery) (dto.RunList
 }
 
 // GetRun returns one run summary and the complete ordered node trace.
-func (s *Service) GetRun(ctx context.Context, runID string) (*dto.RunDetail, error) {
+func (s *Service) GetRun(ctx context.Context, runID, organizationID string) (*dto.RunDetail, error) {
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return nil, fmt.Errorf("run_id is required")
 	}
-	events, err := s.repo.ListTrace(ctx, runID)
+	events, err := s.repo.ListTrace(ctx, runID, strings.TrimSpace(organizationID))
 	if err != nil {
 		return nil, fmt.Errorf("list trace events: %w", err)
 	}
@@ -118,7 +129,9 @@ func (s *Service) GetRun(ctx context.Context, runID string) (*dto.RunDetail, err
 
 func traceEventDTO(event model.Event) dto.TraceEvent {
 	return dto.TraceEvent{
-		RunID: event.RunID, AgentID: event.AgentID, NodeID: event.NodeID, NodeType: event.NodeType,
+		RunID: event.RunID, OrganizationID: event.OrganizationID, UserID: event.UserID,
+		ConversationType: event.ConversationType, ConversationID: event.ConversationID,
+		AgentID: event.AgentID, AgentUID: event.AgentUID, NodeID: event.NodeID, NodeType: event.NodeType,
 		Status: event.Status, Timestamp: event.Timestamp, Input: event.Input, Output: event.Output,
 		Process: event.Process, Error: event.Error, DurationMS: event.DurationMS,
 	}
@@ -153,7 +166,10 @@ func summarizeRun(events []model.Event) dto.RunSummary {
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Timestamp.Before(ordered[j].Timestamp) })
 	first, last := ordered[0], ordered[len(ordered)-1]
 	summary := dto.RunSummary{
-		RunID: first.RunID, AgentID: first.AgentID, StartedAt: first.Timestamp, UpdatedAt: last.Timestamp,
+		RunID: first.RunID, OrganizationID: first.OrganizationID, UserID: first.UserID,
+		ConversationType: first.ConversationType, ConversationID: first.ConversationID,
+		AgentID: first.AgentID, AgentUID: first.AgentUID,
+		StartedAt: first.Timestamp, UpdatedAt: last.Timestamp,
 		DurationMS: max(0, last.Timestamp.Sub(first.Timestamp).Milliseconds()),
 	}
 	nodeStatuses := make(map[string]model.EventStatus)
@@ -161,6 +177,9 @@ func summarizeRun(events []model.Event) dto.RunSummary {
 	for _, event := range ordered {
 		if summary.AgentID == "" && event.AgentID != "" {
 			summary.AgentID = event.AgentID
+		}
+		if summary.AgentUID == "" && event.AgentUID != "" {
+			summary.AgentUID = event.AgentUID
 		}
 		if event.NodeID != "" {
 			nodes[event.NodeID] = struct{}{}

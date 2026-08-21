@@ -11,15 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"ontofly/internal/httpapi"
 	"ontofly/internal/observability/dto"
 	observabilityservice "ontofly/internal/observability/service"
 )
 
 // TraceService reads execution traces.
 type TraceService interface {
-	ListTrace(ctx context.Context, runID string) ([]dto.TraceEvent, error)
+	ListTrace(ctx context.Context, runID, organizationID string) ([]dto.TraceEvent, error)
 	ListRuns(ctx context.Context, query dto.RunQuery) (dto.RunList, error)
-	GetRun(ctx context.Context, runID string) (*dto.RunDetail, error)
+	GetRun(ctx context.Context, runID, organizationID string) (*dto.RunDetail, error)
 }
 
 // Handler routes trace query requests.
@@ -44,11 +45,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.authorized(r) {
-		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		httpapi.WriteError(w, r, http.StatusUnauthorized, httpapi.CodeUnauthorized, "unauthorized")
 		return
 	}
 	if r.Method != http.MethodGet {
-		h.writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		httpapi.WriteError(w, r, http.StatusMethodNotAllowed, httpapi.CodeInvalidRequest, "method not allowed")
 		return
 	}
 
@@ -61,42 +62,50 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if runID, ok := h.parseTracePath(r.URL.Path); ok {
-		events, err := h.service.ListTrace(r.Context(), runID)
+		events, err := h.service.ListTrace(
+			r.Context(), runID, strings.TrimSpace(r.URL.Query().Get("organization_id")),
+		)
 		if err != nil {
-			h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			h.writeServiceError(w, r, err)
 			return
 		}
 		h.writeJSON(w, http.StatusOK, map[string]any{"events": events})
 		return
 	}
-	h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	httpapi.WriteError(w, r, http.StatusNotFound, httpapi.CodeNotFound, "resource not found")
 }
 
 func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 	query, err := parseRunQuery(r)
 	if err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		httpapi.WriteError(w, r, http.StatusBadRequest, httpapi.CodeInvalidRequest, err.Error())
 		return
 	}
 	result, err := h.service.ListRuns(r.Context(), query)
 	if err != nil {
-		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		h.writeServiceError(w, r, err)
 		return
 	}
 	h.writeJSON(w, http.StatusOK, result)
 }
 
 func (h *Handler) getRun(w http.ResponseWriter, r *http.Request, runID string) {
-	detail, err := h.service.GetRun(r.Context(), runID)
+	detail, err := h.service.GetRun(
+		r.Context(), runID, strings.TrimSpace(r.URL.Query().Get("organization_id")),
+	)
 	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, observabilityservice.ErrRunNotFound) {
-			status = http.StatusNotFound
-		}
-		h.writeJSON(w, status, map[string]string{"error": err.Error()})
+		h.writeServiceError(w, r, err)
 		return
 	}
 	h.writeJSON(w, http.StatusOK, detail)
+}
+
+func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, observabilityservice.ErrRunNotFound) {
+		httpapi.WriteError(w, r, http.StatusNotFound, httpapi.CodeNotFound, "resource not found")
+		return
+	}
+	httpapi.WriteServiceError(w, r, err)
 }
 
 func parseRunQuery(r *http.Request) (dto.RunQuery, error) {
@@ -121,7 +130,8 @@ func parseRunQuery(r *http.Request) (dto.RunQuery, error) {
 		return dto.RunQuery{}, fmt.Errorf("start must not be after end")
 	}
 	return dto.RunQuery{
-		AgentID: values.Get("agent_id"), RunID: values.Get("run_id"), NodeID: values.Get("node_id"),
+		OrganizationID: values.Get("organization_id"),
+		AgentID:        values.Get("agent_id"), RunID: values.Get("run_id"), NodeID: values.Get("node_id"),
 		Status: values.Get("status"), StartAt: startAt, EndAt: endAt, Page: page, PageSize: pageSize,
 	}, nil
 }
