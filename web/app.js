@@ -145,6 +145,7 @@ const initialState = {
   semanticBundleRef: null,
   ontologyRef: null,
   ontologyBinding: null,
+  fundaryPipeline: null,
   ontologyFile: null,
   mappingFile: null,
   chatVariables: [],
@@ -5192,6 +5193,7 @@ async function loadAgentIntoEditor(agentId) {
     state.semanticBundleRef = null;
     state.ontologyRef = null;
     state.ontologyBinding = null;
+    state.fundaryPipeline = null;
     state.ontologyFile = null;
     state.mappingFile = null;
     state.viewport = fallback.viewport;
@@ -5221,6 +5223,7 @@ function applyDSLToEditor(dsl) {
   state.semanticBundleRef = dsl.semantic_bundle_ref ?? null;
   state.ontologyRef = dsl.ontology_ref ?? null;
   state.ontologyBinding = normalizeOntologyBinding(dsl.ontology_binding);
+  state.fundaryPipeline = dsl.fundary_pipeline ?? null;
   state.ontologyFile = dsl.ontology_file ?? null;
   state.mappingFile = dsl.mapping_file ?? null;
   state.chatVariables = normalizeChatVariables(dsl.chat_variables);
@@ -6151,6 +6154,7 @@ function loadStoredDraft() {
           semanticBundleRef: dsl.semantic_bundle_ref ?? null,
           ontologyRef: dsl.ontology_ref ?? null,
           ontologyBinding: normalizeOntologyBinding(dsl.ontology_binding),
+          fundaryPipeline: dsl.fundary_pipeline ?? null,
           ontologyFile: dsl.ontology_file ?? null,
           mappingFile: dsl.mapping_file ?? null,
           chatVariables: normalizeChatVariables(dsl.chat_variables),

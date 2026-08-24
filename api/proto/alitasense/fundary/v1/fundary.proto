@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package alitasense.fundary.pipeline.v1;
+
+// FundaryPipelineService exposes data pipeline ontology and mapping artifacts
+// to other registered AlitaSense applications (primarily Ontofly).
+//
+// Consumers build this Stub on a TLS channel to the fixed Manager 8543
+// endpoint and send their current user application_access JWT.
+// Manager authorizes the method via RPC Grant, discovers fundary-service
+// through Consul, and proxies the Protobuf frames transparently.
+//
+// Contract version: 1
+// Consul service name: fundary-service
+// Audience: fundary-service
+service FundaryPipelineService {
+  // Lists pipelines visible to the current user/organization.
+  rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse);
+
+  // Returns a specific pipeline with its binding metadata.
+  rpc GetPipeline(GetPipelineRequest) returns (Pipeline);
+
+  // Returns the compiled ontology class list for a pipeline's schema.
+  // Ontofly uses this to populate the Agent's class vocabulary.
+  rpc GetOntologyClasses(GetOntologyClassesRequest) returns (GetOntologyClassesResponse);
+
+  // Streams the complete ontology TTL for a pipeline's schema.
+  // Ontofly uses this as input to CompileCapabilityCatalog.
+  rpc DownloadOntologyTTL(DownloadOntologyTTLRequest) returns (stream DownloadTTLChunk);
+
+  // Returns the complete R2RML mapping document for a pipeline.
+  // Ontofly uses this as input to CompileCapabilityCatalog.
+  rpc GetPipelineRML(GetPipelineRMLRequest) returns (GetPipelineRMLResponse);
+
+  // Returns pre-compiled CapabilityCatalog JSON for a pipeline.
+  // This is the preferred path: Ontofly receives the fully compiled catalog
+  // and does not need to run the compiler locally.
+  rpc GetCapabilityCatalog(GetCapabilityCatalogRequest) returns (GetCapabilityCatalogResponse);
+}
+
+// ─── Pipeline ────────────────────────────────────────────────────────
+
+message ListPipelinesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListPipelinesResponse {
+  repeated PipelineSummary pipelines = 1;
+  string next_page_token = 2;
+}
+
+message PipelineSummary {
+  string id = 1;
+  string name = 2;
+  string schema_id = 3;
+  string status = 4;
+  int32 triples_map_count = 5;
+  string created_at = 6;
+  string updated_at = 7;
+}
+
+message GetPipelineRequest {
+  string pipeline_id = 1;
+}
+
+message Pipeline {
+  string id = 1;
+  string name = 2;
+  string schema_id = 3;
+  string status = 4;
+  repeated DatasourceBinding datasource_bindings = 5;
+  string rml_doc_id = 6;
+  string created_at = 7;
+  string updated_at = 8;
+}
+
+message DatasourceBinding {
+  string datasource_id = 1;
+  repeated string tables = 2;
+}
+
+// ─── Ontology ────────────────────────────────────────────────────────
+
+message GetOntologyClassesRequest {
+  // schema_id is the ontowing project ID bound to the pipeline.
+  string schema_id = 1;
+}
+
+message GetOntologyClassesResponse {
+  repeated OntologyClass classes = 1;
+}
+
+message OntologyClass {
+  string uri = 1;
+  string label = 2;
+  repeated OntologyProperty properties = 3;
+}
+
+message OntologyProperty {
+  string uri = 1;
+  string label = 2;
+  // "datatype" or "object"
+  string kind = 3;
+  string range_uri = 4;
+}
+
+message DownloadOntologyTTLRequest {
+  string schema_id = 1;
+}
+
+message DownloadTTLChunk {
+  oneof payload {
+    DownloadTTLMetadata metadata = 1;
+    bytes chunk = 2;
+  }
+}
+
+message DownloadTTLMetadata {
+  string schema_id = 1;
+  string content_type = 2;
+  string sha256 = 3;
+  int64 size_bytes = 4;
+}
+
+// ─── R2RML Mapping ───────────────────────────────────────────────────
+
+message GetPipelineRMLRequest {
+  string pipeline_id = 1;
+}
+
+message GetPipelineRMLResponse {
+  string pipeline_id = 1;
+  // Complete R2RML Turtle content.
+  string rml_content = 2;
+  string sha256 = 3;
+  int32 triples_map_count = 4;
+}
+
+// ─── Capability Catalog ──────────────────────────────────────────────
+
+message GetCapabilityCatalogRequest {
+  string pipeline_id = 1;
+  // When true, business rules are applied to the catalog before returning.
+  bool apply_rules = 2;
+}
+
+message GetCapabilityCatalogResponse {
+  string pipeline_id = 1;
+  string schema_id = 2;
+  // CapabilityCatalog serialized as JSON.
+  // Ontofly can deserialize directly into ontologymodel.CapabilityCatalog.
+  bytes catalog_json = 3;
+  string compiler_version = 4;
+  string ontology_sha256 = 5;
+  string mapping_sha256 = 6;
+  int32 capability_count = 7;
+  int32 term_count = 8;
+  int32 query_path_count = 9;
+}

@@ -1,4 +1,4 @@
-.PHONY: run run-ontology run-all test test-integration build web check migrate-up migrate-status runtime-cleanup-dry-run runtime-cleanup agent-tenancy-dry-run agent-tenancy-apply reconcile-tenancy user-cleanup-dry-run user-cleanup
+.PHONY: run run-ontology run-all test test-integration build web check generate-fundary-proto migrate-up migrate-status runtime-cleanup-dry-run runtime-cleanup agent-tenancy-dry-run agent-tenancy-apply reconcile-tenancy user-cleanup-dry-run user-cleanup
 
 run:
 	export http_proxy=http://127.0.0.1:7892; \
@@ -26,6 +26,16 @@ test:
 
 check: test
 	go vet ./...
+
+generate-fundary-proto:
+	cd api/proto/alitasense/fundary/v1 && protoc -I . \
+		--go_out=../../../../../internal/fundary/pb \
+		--go_opt=paths=source_relative \
+		--go_opt='Mfundary.proto=ontofly/internal/fundary/pb;pipelinev1' \
+		--go-grpc_out=../../../../../internal/fundary/pb \
+		--go-grpc_opt=paths=source_relative \
+		--go-grpc_opt='Mfundary.proto=ontofly/internal/fundary/pb;pipelinev1' \
+		fundary.proto
 
 test-integration:
 	@if [ -z "$$ONTOAGENT_MYSQL_DSN" ] && [ -z "$$ONTOAGENT_POSTGRES_DSN" ]; then \

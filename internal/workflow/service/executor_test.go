@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	agentdsldto "ontofly/internal/agentdsl/dto"
 	agentrundto "ontofly/internal/agentrun/dto"
 	agentrunmodel "ontofly/internal/agentrun/model"
+	"ontofly/internal/fundary"
 	observabilitymodel "ontofly/internal/observability/model"
 	ontologymodel "ontofly/internal/ontology/model"
 	skilldto "ontofly/internal/skill/dto"
@@ -41,6 +43,86 @@ func TestOntologyToolRuntimePrefersPublishedRegistryArtifacts(t *testing.T) {
 	}
 	if store.namespace != "default" || store.ontologyID != "business" || store.version != "2" {
 		t.Fatalf("resolved key = %s/%s@%s", store.namespace, store.ontologyID, store.version)
+	}
+}
+
+type recordingFundaryCatalogLoader struct {
+	response   *fundary.CatalogResponse
+	err        error
+	pipelineID string
+	applyRules bool
+}
+
+func (l *recordingFundaryCatalogLoader) GetCapabilityCatalog(
+	_ context.Context,
+	pipelineID string,
+	applyRules bool,
+) (*fundary.CatalogResponse, error) {
+	l.pipelineID = pipelineID
+	l.applyRules = applyRules
+	return l.response, l.err
+}
+
+func TestOntologyToolRuntimeLoadsFundaryCatalog(t *testing.T) {
+	catalogJSON, err := json.Marshal(ontologymodel.CapabilityCatalog{
+		SchemaVersion: "1",
+		Capabilities:  []ontologymodel.QueryCapability{{ID: "capability:fundary"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader := &recordingFundaryCatalogLoader{response: &fundary.CatalogResponse{
+		PipelineID:      "pipeline-a",
+		SchemaID:        "schema-a",
+		CatalogJSON:     catalogJSON,
+		CompilerVersion: "fundary/v0.1",
+		CapabilityCount: 1,
+	}}
+	store := &recordingOntologyArtifactStore{}
+	service := New(nil, nil, nil).
+		WithFundaryCatalogs(loader).
+		WithOntologyArtifacts(store)
+
+	runtime, err := service.ontologyToolRuntime(
+		context.Background(),
+		"agent",
+		"session",
+		&agentdsldto.AgentDefinition{
+			FundaryPipeline: &agentdsldto.FundaryPipelineBinding{PipelineID: "pipeline-a", SchemaID: "schema-a"},
+			OntologyRef:     &agentdsldto.OntologyReference{Namespace: "default", OntologyID: "ignored", Version: "1"},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ontologyToolRuntime returned error: %v", err)
+	}
+	if loader.pipelineID != "pipeline-a" || !loader.applyRules {
+		t.Fatalf("Fundary request = pipeline %q, apply_rules %v", loader.pipelineID, loader.applyRules)
+	}
+	if runtime.Capabilities == nil ||
+		len(runtime.Capabilities.Capabilities) != 1 ||
+		runtime.Capabilities.Capabilities[0].ID != "capability:fundary" {
+		t.Fatalf("runtime capabilities = %#v", runtime.Capabilities)
+	}
+	if runtime.SemanticBundleID != "pipeline-a" || runtime.SemanticBundleVersion != "fundary/v0.1" {
+		t.Fatalf("runtime bundle = %#v", runtime)
+	}
+	if store.ontologyID != "" {
+		t.Fatalf("ontology_ref fallback was used: %#v", store)
+	}
+}
+
+func TestOntologyToolRuntimeRejectsInvalidFundaryCatalog(t *testing.T) {
+	loader := &recordingFundaryCatalogLoader{response: &fundary.CatalogResponse{
+		PipelineID:  "pipeline-a",
+		CatalogJSON: []byte(`{"capabilities":[]}`),
+	}}
+	_, err := New(nil, nil, nil).
+		WithFundaryCatalogs(loader).
+		ontologyToolRuntime(context.Background(), "agent", "session", &agentdsldto.AgentDefinition{
+			FundaryPipeline: &agentdsldto.FundaryPipelineBinding{PipelineID: "pipeline-a"},
+		})
+	if err == nil || !strings.Contains(err.Error(), "schema_version is required") {
+		t.Fatalf("error = %v, want missing schema_version", err)
 	}
 }
 

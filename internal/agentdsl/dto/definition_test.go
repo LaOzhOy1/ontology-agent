@@ -89,6 +89,31 @@ func TestAgentDefinitionUnmarshalsOntologyBindingFromJSON(t *testing.T) {
 	}
 }
 
+func TestAgentDefinitionFundaryPipelineRoundTrip(t *testing.T) {
+	definition := AgentDefinition{
+		ID: "agent-a",
+		FundaryPipeline: &FundaryPipelineBinding{
+			PipelineID: "pipeline-a",
+			SchemaID:   "schema-a",
+		},
+		Nodes: []Node{},
+		Edges: []Edge{},
+	}
+	data, err := json.Marshal(definition)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded AgentDefinition
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if decoded.FundaryPipeline == nil ||
+		decoded.FundaryPipeline.PipelineID != "pipeline-a" ||
+		decoded.FundaryPipeline.SchemaID != "schema-a" {
+		t.Fatalf("fundary_pipeline = %#v", decoded.FundaryPipeline)
+	}
+}
+
 func TestAgentDefinitionGroupsRoundTrip(t *testing.T) {
 	definition := AgentDefinition{
 		ID:     "agent-a",

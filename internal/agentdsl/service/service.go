@@ -180,13 +180,16 @@ func (s *Service) UpdateDraft(ctx context.Context, agentID string, request dto.U
 	if err != nil {
 		return nil, err
 	}
-	if !exists && definition.OntologyBinding == nil && definition.OntologyRef == nil && definition.OntologyFile == nil && definition.MappingFile == nil {
-		return nil, fmt.Errorf("ontology_binding, ontology_ref, or ontology_file and mapping_file are required when creating an agent")
+	if !exists && definition.FundaryPipeline == nil && definition.OntologyBinding == nil && definition.OntologyRef == nil && definition.OntologyFile == nil && definition.MappingFile == nil {
+		return nil, fmt.Errorf("fundary_pipeline, ontology_binding, ontology_ref, or ontology_file and mapping_file are required when creating an agent")
 	}
 	if err := normalizeOntologyReference(definition.OntologyRef); err != nil {
 		return nil, err
 	}
 	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
+		return nil, err
+	}
+	if err := normalizeFundaryPipeline(definition.FundaryPipeline); err != nil {
 		return nil, err
 	}
 	if err := s.validateOntologyExists(ctx, definition.OntologyBinding); err != nil {
@@ -260,6 +263,18 @@ func normalizeOntologyBinding(binding *model.OntologyBinding) error {
 		}
 	}
 	binding.MappingIDs = mappingIDs
+	return nil
+}
+
+func normalizeFundaryPipeline(binding *model.FundaryPipelineBinding) error {
+	if binding == nil {
+		return nil
+	}
+	binding.PipelineID = strings.TrimSpace(binding.PipelineID)
+	binding.SchemaID = strings.TrimSpace(binding.SchemaID)
+	if binding.PipelineID == "" {
+		return fmt.Errorf("fundary_pipeline.pipeline_id is required")
+	}
 	return nil
 }
 
@@ -338,8 +353,8 @@ func (s *Service) Publish(ctx context.Context, agentID string) (*dto.Version, er
 		return nil, fmt.Errorf("draft is not publishable: %w", err)
 	}
 	// Require ontology_binding for non-builder agents at publish time.
-	if draft.OntologyBinding == nil && draft.OntologyFile == nil && !strings.HasPrefix(agentID, "agent-builder") {
-		return nil, fmt.Errorf("draft is not publishable: ontology_binding is required")
+	if draft.FundaryPipeline == nil && draft.OntologyBinding == nil && draft.OntologyFile == nil && !strings.HasPrefix(agentID, "agent-builder") {
+		return nil, fmt.Errorf("draft is not publishable: fundary_pipeline or ontology_binding is required")
 	}
 	if err := s.validateOntologyExists(ctx, draft.OntologyBinding); err != nil {
 		return nil, fmt.Errorf("draft is not publishable: %w", err)
@@ -439,6 +454,9 @@ func (s *Service) UpdateSystemAgentDraft(
 	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
 		return nil, err
 	}
+	if err := normalizeFundaryPipeline(definition.FundaryPipeline); err != nil {
+		return nil, err
+	}
 	if err := s.validateOntologyExists(ctx, definition.OntologyBinding); err != nil {
 		return nil, err
 	}
@@ -468,9 +486,9 @@ func (s *Service) PublishSystemAgent(ctx context.Context, agentRef string) (*dto
 	if err := s.validate(draft); err != nil {
 		return nil, fmt.Errorf("draft is not publishable: %w", err)
 	}
-	if draft.OntologyBinding == nil && draft.OntologyFile == nil &&
+	if draft.FundaryPipeline == nil && draft.OntologyBinding == nil && draft.OntologyFile == nil &&
 		!strings.HasPrefix(draft.ID, "agent-builder") {
-		return nil, fmt.Errorf("draft is not publishable: ontology_binding is required")
+		return nil, fmt.Errorf("draft is not publishable: fundary_pipeline or ontology_binding is required")
 	}
 	if err := s.validateOntologyExists(ctx, draft.OntologyBinding); err != nil {
 		return nil, fmt.Errorf("draft is not publishable: %w", err)
@@ -637,6 +655,9 @@ func (s *Service) validate(definition *model.AgentDefinition) error {
 		}
 	}
 	if err := normalizeOntologyBinding(definition.OntologyBinding); err != nil {
+		return err
+	}
+	if err := normalizeFundaryPipeline(definition.FundaryPipeline); err != nil {
 		return err
 	}
 	if definition.Execution.FailureStrategy == "" {

@@ -190,6 +190,7 @@ export function draftPayload(state) {
       ...(state.semanticBundleRef ? { semantic_bundle_ref: normalizeSemanticBundleRef(state.semanticBundleRef) } : {}),
       ...(state.ontologyRef ? { ontology_ref: normalizeOntologyRef(state.ontologyRef) } : {}),
       ...(normalizeOntologyBinding(state.ontologyBinding) ? { ontology_binding: normalizeOntologyBinding(state.ontologyBinding) } : {}),
+      ...(normalizeFundaryPipeline(state.fundaryPipeline) ? { fundary_pipeline: normalizeFundaryPipeline(state.fundaryPipeline) } : {}),
       ...(state.ontologyFile ? { ontology_file: normalizeTTLFile(state.ontologyFile) } : {}),
       ...(state.mappingFile ? { mapping_file: normalizeTTLFile(state.mappingFile) } : {}),
       ...((state.chatVariables ?? []).length ? { chat_variables: normalizeChatVariables(state.chatVariables) } : {}),
@@ -216,6 +217,16 @@ function normalizeOntologyRef(reference = {}) {
     namespace: String(reference.namespace ?? "default").trim() || "default",
     ontology_id: String(reference.ontology_id ?? "").trim(),
     version: String(reference.version ?? "1").trim() || "1",
+  };
+}
+
+function normalizeFundaryPipeline(binding) {
+  const pipelineID = String(binding?.pipeline_id ?? "").trim();
+  if (!pipelineID) return null;
+  const schemaID = String(binding?.schema_id ?? "").trim();
+  return {
+    pipeline_id: pipelineID,
+    ...(schemaID ? { schema_id: schemaID } : {}),
   };
 }
 
@@ -296,6 +307,7 @@ export function normalizeState(nextState) {
   if (!("debugInput" in nextState)) nextState.debugInput = "hello";
   if (!("failureStrategy" in nextState)) nextState.failureStrategy = "fail_fast";
   if (!("semanticBundleRef" in nextState)) nextState.semanticBundleRef = null;
+  nextState.fundaryPipeline = normalizeFundaryPipeline(nextState.fundaryPipeline);
   nextState.ontologyBinding = normalizeOntologyBinding(nextState.ontologyBinding);
   nextState.ontologyFile = normalizeTTLFile(nextState.ontologyFile);
   nextState.mappingFile = normalizeTTLFile(nextState.mappingFile);

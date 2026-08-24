@@ -17,6 +17,7 @@
   "ontology_service_base_url": "http://localhost:8081",
   "ontology_service_api_key": "ontology-dev-key",
   "ontology_service_timeout_ms": 30000,
+  "fundary_grpc_address": "",
   "postgres_dsn": "",
   "max_parallel_nodes": 4,
   "demo_mode": false,

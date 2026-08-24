@@ -33,6 +33,7 @@ type AgentDefinition struct {
 	SemanticBundleRef    *SemanticBundleReference `json:"semantic_bundle_ref,omitempty"` // Deprecated: superseded by OntologyBinding; kept for the legacy skill-based ontology path until Phase 5.
 	OntologyRef          *OntologyReference       `json:"ontology_ref,omitempty"`        // Deprecated: superseded by OntologyBinding; kept for the legacy skill-based ontology path until Phase 5.
 	OntologyBinding      *OntologyBinding         `json:"ontology_binding,omitempty"`
+	FundaryPipeline      *FundaryPipelineBinding  `json:"fundary_pipeline,omitempty"`
 	OntologyFile         *TTLFile                 `json:"ontology_file,omitempty"`
 	MappingFile          *TTLFile                 `json:"mapping_file,omitempty"`
 	ChatVariables        []ChatVariableDecl       `json:"chat_variables,omitempty"`
@@ -68,6 +69,12 @@ type OntologyBinding struct {
 	OntologyID string   `json:"ontology_id"`
 	Version    string   `json:"version,omitempty"`
 	MappingIDs []string `json:"mapping_ids,omitempty"`
+}
+
+// FundaryPipelineBinding selects one Fundary data pipeline at run time.
+type FundaryPipelineBinding struct {
+	PipelineID string `json:"pipeline_id"`
+	SchemaID   string `json:"schema_id,omitempty"`
 }
 
 // TTLFile is an uploaded Turtle document embedded in the Agent definition.

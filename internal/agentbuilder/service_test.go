@@ -126,6 +126,33 @@ func TestSaveAgentDraftPreservesExistingOntology(t *testing.T) {
 	}
 }
 
+func TestSaveAgentDraftPreservesExistingFundaryPipeline(t *testing.T) {
+	service := &fakeService{drafts: map[string]agentdto.AgentDefinition{
+		"existing": {
+			ID:              "existing",
+			FundaryPipeline: &agentdto.FundaryPipelineBinding{PipelineID: "pipeline-a", SchemaID: "schema-a"},
+			Nodes:           []agentdto.Node{{ID: "trigger", Type: agentdto.NodeTypeTrigger}, {ID: "end", Type: agentdto.NodeTypeEnd}},
+			Edges:           []agentdto.Edge{{From: "trigger", To: "end"}},
+		},
+	}}
+	save := builderTool(t, service, "save_agent_draft")
+	_, err := save.Call(context.Background(), map[string]any{
+		"agent_id": "existing",
+		"definition": map[string]any{
+			"id":    "existing",
+			"nodes": []any{map[string]any{"id": "trigger", "type": "trigger"}, map[string]any{"id": "end", "type": "end"}},
+			"edges": []any{map[string]any{"from": "trigger", "to": "end"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := service.drafts["existing"].FundaryPipeline
+	if binding == nil || binding.PipelineID != "pipeline-a" || binding.SchemaID != "schema-a" {
+		t.Fatalf("fundary pipeline was not preserved: %#v", binding)
+	}
+}
+
 func TestSaveAgentDraftRejectsOntologyChanges(t *testing.T) {
 	service := &fakeService{drafts: map[string]agentdto.AgentDefinition{
 		"existing": {

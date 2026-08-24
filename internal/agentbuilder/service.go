@@ -550,6 +550,9 @@ func preserveExistingOntology(existing, candidate *agentdto.AgentDefinition) err
 	if err := preserveOntologyField("ontology_binding", existing.OntologyBinding, &candidate.OntologyBinding); err != nil {
 		return err
 	}
+	if err := preserveOntologyField("fundary_pipeline", existing.FundaryPipeline, &candidate.FundaryPipeline); err != nil {
+		return err
+	}
 	if err := preserveOntologyField("ontology_file", existing.OntologyFile, &candidate.OntologyFile); err != nil {
 		return err
 	}

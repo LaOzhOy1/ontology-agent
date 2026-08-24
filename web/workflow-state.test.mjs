@@ -75,6 +75,26 @@ test("ontology_binding serializes at the DSL top level and survives normalizeSta
   assert.equal(unbound.dsl.ontology_binding, undefined);
 });
 
+test("fundary_pipeline is preserved at the DSL top level", () => {
+  const payload = draftPayload({
+    agentId: "fundary-agent",
+    agentName: "Fundary Agent",
+    sessionId: "session-a",
+    failureStrategy: "fail_fast",
+    fundaryPipeline: {
+      pipeline_id: " pipeline-a ",
+      schema_id: " schema-a ",
+    },
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: [],
+    edges: [],
+  });
+  assert.deepEqual(payload.dsl.fundary_pipeline, {
+    pipeline_id: "pipeline-a",
+    schema_id: "schema-a",
+  });
+});
+
 test("groups serialize at the DSL top level and are omitted when empty", () => {
   const payload = draftPayload({
     agentId: "agent-a",

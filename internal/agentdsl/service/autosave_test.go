@@ -112,6 +112,26 @@ func TestUpdateDraftAcceptsOntologyBindingForANewAgent(t *testing.T) {
 	}
 }
 
+func TestUpdateDraftAcceptsFundaryPipelineForANewAgent(t *testing.T) {
+	draft := validDefinition()
+	draft.ID = "fundary-agent"
+	draft.FundaryPipeline = &model.FundaryPipelineBinding{
+		PipelineID: " pipeline-a ",
+		SchemaID:   " schema-a ",
+	}
+	service := New(&memoryDraftRepository{})
+
+	result, err := service.UpdateDraft(context.Background(), draft.ID, dto.UpdateDraftRequest{Definition: *service.toDTO(draft)})
+	if err != nil {
+		t.Fatalf("UpdateDraft returned error: %v", err)
+	}
+	if result.FundaryPipeline == nil ||
+		result.FundaryPipeline.PipelineID != "pipeline-a" ||
+		result.FundaryPipeline.SchemaID != "schema-a" {
+		t.Fatalf("fundary_pipeline = %#v", result.FundaryPipeline)
+	}
+}
+
 func TestIncompleteDraftCanAutosaveButCannotRunOrPublish(t *testing.T) {
 	draft := validDefinition()
 	draft.Nodes[1].AgentConfig.Provider = ""

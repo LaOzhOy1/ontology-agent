@@ -32,6 +32,7 @@ import (
 	chatservice "ontofly/internal/chat/service"
 	chatvarrepo "ontofly/internal/chatvar/repo"
 	chatvarservice "ontofly/internal/chatvar/service"
+	"ontofly/internal/fundary"
 	healthhandler "ontofly/internal/health"
 	"ontofly/internal/httpapi"
 	"ontofly/internal/mcpserver"
@@ -110,6 +111,7 @@ type Config struct {
 	OntologyServiceBaseURL      string                            `json:"ontology_service_base_url"`
 	OntologyServiceAPIKey       string                            `json:"ontology_service_api_key"`
 	OntologyServiceTimeoutMS    int                               `json:"ontology_service_timeout_ms"`
+	FundaryGRPCAddress          string                            `json:"fundary_grpc_address"`
 	AlitaSenseEnabled           bool                              `json:"alitasense_enabled"`
 	AlitaSenseSSOEndpoint       string                            `json:"alitasense_sso_endpoint"`
 	AlitaSenseUpstreamOrigin    string                            `json:"alitasense_upstream_origin"`
@@ -272,6 +274,19 @@ func main() {
 		config.MaxParallelNodes,
 		traceService,
 	).WithSnapshotStore(snapshotRepo).WithChatVariableStore(chatVarService).WithOntologyArtifacts(ontologyService).WithSkillDispatcher(skillService).WithRuleRepository(ruleRepo)
+	if config.FundaryGRPCAddress != "" {
+		fundaryClient, err := fundary.New(config.FundaryGRPCAddress)
+		if err != nil {
+			log.Error(ctx, "build Fundary gRPC client failed", "error", err)
+			os.Exit(1)
+		}
+		defer func() {
+			if err := fundaryClient.Close(); err != nil {
+				log.Error(ctx, "close Fundary gRPC client failed", "error", err)
+			}
+		}()
+		workflowService.WithFundaryCatalogs(fundaryClient)
+	}
 	// In AlitaSense mode the outer JWT middleware authenticates requests;
 	// per-handler X-API-Key checks are disabled by passing an empty key.
 	handlerAPIKey := config.APIKey
@@ -604,6 +619,9 @@ func loadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("parse ONTOLOGY_SERVICE_TIMEOUT_MS: must be a positive integer")
 		}
 		config.OntologyServiceTimeoutMS = timeoutMS
+	}
+	if value := strings.TrimSpace(os.Getenv("FUNDARY_GRPC_ADDRESS")); value != "" {
+		config.FundaryGRPCAddress = value
 	}
 	if value := os.Getenv("ONTOAGENT_DEMO_MODE"); value != "" {
 		demoMode, parseErr := strconv.ParseBool(value)

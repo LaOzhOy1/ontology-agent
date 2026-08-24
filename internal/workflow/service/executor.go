@@ -16,6 +16,7 @@ import (
 	agentdsldto "ontofly/internal/agentdsl/dto"
 	agentrundto "ontofly/internal/agentrun/dto"
 	agentrunmodel "ontofly/internal/agentrun/model"
+	"ontofly/internal/fundary"
 	observabilitymodel "ontofly/internal/observability/model"
 	ontologymodel "ontofly/internal/ontology/model"
 	ruleengine "ontofly/internal/rule/engine"
@@ -85,6 +86,11 @@ type SkillDispatcher interface {
 	Dispatch(ctx context.Context, request skilldto.DispatchRequest) (*skilldto.DispatchResponse, error)
 }
 
+// FundaryCatalogLoader resolves a pipeline to its pre-compiled capability catalog.
+type FundaryCatalogLoader interface {
+	GetCapabilityCatalog(ctx context.Context, pipelineID string, applyRules bool) (*fundary.CatalogResponse, error)
+}
+
 // Service coordinates workflow execution.
 type Service struct {
 	dslReader         DSLReader
@@ -96,6 +102,7 @@ type Service struct {
 	snapshotStore     SnapshotStore
 	chatVarStore      ChatVariableStore
 	ontologyArtifacts OntologyArtifactStore
+	fundaryCatalogs   FundaryCatalogLoader
 	skillDispatcher   SkillDispatcher
 	ruleRepo          ruleengine.ActiveRuleLister
 }
@@ -103,6 +110,12 @@ type Service struct {
 // WithOntologyArtifacts connects runtime Agent bindings to published registry artifacts.
 func (s *Service) WithOntologyArtifacts(store OntologyArtifactStore) *Service {
 	s.ontologyArtifacts = store
+	return s
+}
+
+// WithFundaryCatalogs enables fundary_pipeline bindings.
+func (s *Service) WithFundaryCatalogs(loader FundaryCatalogLoader) *Service {
+	s.fundaryCatalogs = loader
 	return s
 }
 
@@ -1747,6 +1760,64 @@ func (s *Service) ontologyToolRuntime(
 			Version:    definition.OntologyBinding.Version,
 			MappingIDs: append([]string(nil), definition.OntologyBinding.MappingIDs...),
 		}
+	}
+	if definition.FundaryPipeline != nil {
+		if s.fundaryCatalogs == nil {
+			return runtime, fmt.Errorf("Fundary catalog client is not configured")
+		}
+		response, err := s.fundaryCatalogs.GetCapabilityCatalog(
+			ctx, definition.FundaryPipeline.PipelineID, true,
+		)
+		if err != nil {
+			return runtime, fmt.Errorf(
+				"resolve fundary_pipeline %q: %w",
+				definition.FundaryPipeline.PipelineID, err,
+			)
+		}
+		if response.PipelineID != "" && response.PipelineID != definition.FundaryPipeline.PipelineID {
+			return runtime, fmt.Errorf(
+				"resolve fundary_pipeline %q: response pipeline ID is %q",
+				definition.FundaryPipeline.PipelineID, response.PipelineID,
+			)
+		}
+		if definition.FundaryPipeline.SchemaID != "" &&
+			response.SchemaID != definition.FundaryPipeline.SchemaID {
+			return runtime, fmt.Errorf(
+				"resolve fundary_pipeline %q: response schema ID is %q, want %q",
+				definition.FundaryPipeline.PipelineID,
+				response.SchemaID,
+				definition.FundaryPipeline.SchemaID,
+			)
+		}
+		var catalog ontologymodel.CapabilityCatalog
+		if err := json.Unmarshal(response.CatalogJSON, &catalog); err != nil {
+			return runtime, fmt.Errorf(
+				"decode fundary_pipeline %q capability catalog: %w",
+				definition.FundaryPipeline.PipelineID, err,
+			)
+		}
+		if strings.TrimSpace(catalog.SchemaVersion) == "" {
+			return runtime, fmt.Errorf(
+				"decode fundary_pipeline %q capability catalog: schema_version is required",
+				definition.FundaryPipeline.PipelineID,
+			)
+		}
+		runtime.Capabilities = &catalog
+		runtime.SemanticBundleID = definition.FundaryPipeline.PipelineID
+		runtime.SemanticBundleVersion = response.CompilerVersion
+		if s.logger != nil {
+			s.logger.Info(
+				ctx,
+				"loaded Fundary capability catalog",
+				"pipeline_id", definition.FundaryPipeline.PipelineID,
+				"schema_id", response.SchemaID,
+				"compiler_version", response.CompilerVersion,
+				"capability_count", response.CapabilityCount,
+				"term_count", response.TermCount,
+				"query_path_count", response.QueryPathCount,
+			)
+		}
+		return runtime, nil
 	}
 	if definition.OntologyRef != nil {
 		if s.ontologyArtifacts == nil {
