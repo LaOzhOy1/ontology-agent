@@ -2,10 +2,12 @@ package fundary
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 
 	"ontofly/internal/auth"
@@ -69,5 +71,47 @@ func TestClientGetCapabilityCatalogRequiresAuthenticatedUser(t *testing.T) {
 	_, err := client.GetCapabilityCatalog(context.Background(), "pipeline-a", true)
 	if err == nil {
 		t.Fatal("expected missing authenticated user error")
+	}
+}
+
+func TestDialTargetSupportsManagerInsecureTLS(t *testing.T) {
+	target, option, err := dialTarget("grpcs+insecure://manager.test:8543")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != "manager.test:8543" || option == nil {
+		t.Fatalf("target = %q, option = %#v", target, option)
+	}
+}
+
+func TestClientConnectsWithManagerInsecureTLS(t *testing.T) {
+	certificate, err := testTLSCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS12,
+	})))
+	handler := &testFundaryServer{}
+	pipelinev1.RegisterFundaryPipelineServiceServer(server, handler)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	client, err := New("grpcs+insecure://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := auth.ContextWithUser(context.Background(), &auth.UserContext{RawToken: "manager-user-token"})
+	if _, err := client.GetCapabilityCatalog(ctx, "pipeline-a", true); err != nil {
+		t.Fatalf("GetCapabilityCatalog returned error: %v", err)
+	}
+	if handler.authorization != "Bearer manager-user-token" {
+		t.Fatalf("authorization metadata = %q", handler.authorization)
 	}
 }

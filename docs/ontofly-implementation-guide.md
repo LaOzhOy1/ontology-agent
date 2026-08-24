@@ -342,18 +342,16 @@ if definition.FundaryPipeline != nil {
 ```python
 FUNDARY_GRPC_ADDRESS = env(
     "FUNDARY_GRPC_ADDRESS",
-    default="alita-fundary.dev-109.svc:18643",
+    default="grpcs+insecure://alitasense-manager.dev-109.svc:8543",
 )
 ```
 
 环境变量示例：
 
 ```bash
-# dev-109 集群内开发直连
-FUNDARY_GRPC_ADDRESS=alita-fundary.dev-109.svc:18643
-
-# 生产/受控环境通过 Manager 代理
-# FUNDARY_GRPC_ADDRESS=alitasense-manager.dev-109.svc:8543
+# 统一通过 Manager 8543；Manager 再从 Consul passing-only Catalog 发现 Fundary。
+# 8543 使用临时自签名证书，按平台应用 RPC 契约启用加密但不校验证书。
+FUNDARY_GRPC_ADDRESS=grpcs+insecure://alitasense-manager.dev-109.svc:8543
 ```
 
 建议同时复用现有 gRPC 超时、TLS CA、连接复用和关闭机制，不再增加一套独立生命周期。

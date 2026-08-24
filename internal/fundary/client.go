@@ -40,7 +40,9 @@ type Client struct {
 }
 
 // New creates a Fundary client. Plain addresses and grpc:// targets use
-// plaintext; grpcs:// targets use TLS.
+// plaintext, grpcs:// targets use verified TLS, and grpcs+insecure:// targets
+// use encrypted transport without certificate verification as required by the
+// Manager 8543 application RPC contract.
 func New(address string) (*Client, error) {
 	target, dialOption, err := dialTarget(address)
 	if err != nil {
@@ -61,6 +63,16 @@ func dialTarget(address string) (string, grpc.DialOption, error) {
 	address = strings.TrimSpace(address)
 	if address == "" {
 		return "", nil, fmt.Errorf("fundary gRPC address is required")
+	}
+	if target, found := strings.CutPrefix(address, "grpcs+insecure://"); found {
+		if strings.TrimSpace(target) == "" {
+			return "", nil, fmt.Errorf("fundary gRPC address is required")
+		}
+		creds := credentials.NewTLS(&tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, // Manager 8543 uses a process-local self-signed certificate.
+		})
+		return target, grpc.WithTransportCredentials(creds), nil
 	}
 	if target, found := strings.CutPrefix(address, "grpcs://"); found {
 		if strings.TrimSpace(target) == "" {

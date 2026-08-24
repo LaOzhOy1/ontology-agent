@@ -126,6 +126,8 @@ spec:
               value: "http://ontofly-web.dev-109.svc:80"
             - name: ALITASENSE_SPEC_REVISION
               value: "4"
+            - name: FUNDARY_GRPC_ADDRESS
+              value: "grpcs+insecure://alitasense-manager.dev-109.svc:8543"
             - name: ONTOAGENT_QUOTA_ACTIVE_CHATS
               value: "100"
             - name: ONTOAGENT_QUOTA_ACTIVE_BUILDER_THREADS
